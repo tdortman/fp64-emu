@@ -1,0 +1,912 @@
+#include "fp64_emu/bfp64.cuh"
+#include "fp64_emu/df64.cuh"
+#include "fp64_emu/tc_fp64.cuh"
+#include "fp64_emu/tf72.cuh"
+#include "fp64_emu/ufp64.cuh"
+
+#include <cuda/buffer>
+#include <cuda/devices>
+#include <cuda/launch>
+#include <cuda/memory_pool>
+#include <cuda/stream>
+#include <nvbench/nvbench.cuh>
+
+#include <cstdint>
+
+using namespace fp64_emu;
+
+// Compute-bound micro-op throughput benchmarks.
+// All accumulators and inputs are data-dependent to prevent compiler CSE or hoisting.
+
+static constexpr int kBlockSize = 256;
+static constexpr int kGridBlocks = 1120;  // 16 blocks/SM on 70-SM RTX 5070 Ti
+static constexpr std::size_t kThreads = static_cast<std::size_t>(kGridBlocks) * kBlockSize;
+
+// --- ADD ---
+template <int ITERS>
+__global__ void k_add_native(double* out, double b) {
+    double a0 = 1.1 + threadIdx.x * 1e-4, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = __dadd_rn(a0, b);
+        a1 = __dadd_rn(a1, b);
+        a2 = __dadd_rn(a2, b);
+        a3 = __dadd_rn(a3, b);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = a0 + a1 + a2 + a3;
+}
+
+template <int ITERS>
+__global__ void k_add_df64(double* out, double b) {
+    df64 db = df64_from_double(b);
+    df64 a0 = df64_from_double(1.1 + threadIdx.x * 1e-4);
+    df64 a1 = df64_from_double(1.2 + threadIdx.x * 1e-4);
+    df64 a2 = df64_from_double(1.3 + threadIdx.x * 1e-4);
+    df64 a3 = df64_from_double(1.4 + threadIdx.x * 1e-4);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = df64_add_sota(a0, db);
+        a1 = df64_add_sota(a1, db);
+        a2 = df64_add_sota(a2, db);
+        a3 = df64_add_sota(a3, db);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(a0) + df64_to_double(a1) + df64_to_double(a2) + df64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_add_tf72(double* out, double b) {
+    tf72 tb = tf72_from_double(b);
+    tf72 a0 = tf72_from_double(1.1 + threadIdx.x * 1e-4);
+    tf72 a1 = tf72_from_double(1.2 + threadIdx.x * 1e-4);
+    tf72 a2 = tf72_from_double(1.3 + threadIdx.x * 1e-4);
+    tf72 a3 = tf72_from_double(1.4 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = tf72_add_sota(a0, tb);
+        a1 = tf72_add_sota(a1, tb);
+        a2 = tf72_add_sota(a2, tb);
+        a3 = tf72_add_sota(a3, tb);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        tf72_to_double(a0) + tf72_to_double(a1) + tf72_to_double(a2) + tf72_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_add_ufp64(double* out, double b) {
+    ufp64 ub = ufp64_from_double(b);
+    ufp64 a0 = ufp64_from_double(1.1 + threadIdx.x * 1e-4);
+    ufp64 a1 = ufp64_from_double(1.2 + threadIdx.x * 1e-4);
+    ufp64 a2 = ufp64_from_double(1.3 + threadIdx.x * 1e-4);
+    ufp64 a3 = ufp64_from_double(1.4 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_add(a0, ub);
+        a1 = ufp64_add(a1, ub);
+        a2 = ufp64_add(a2, ub);
+        a3 = ufp64_add(a3, ub);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_add_bfp64(double* out, int64_t b0, int64_t b1) {
+    int64_t a0 = (1LL << 50) + threadIdx.x, a1 = a0 + 17LL, a2 = a0 + 31LL, a3 = a0 + 53LL;
+    _Pragma("unroll 16")
+    for (int i = 0; i < ITERS; ++i) {
+        asm volatile("add.s64 %0, %0, %1;" : "+l"(a0) : "l"(b0));
+        asm volatile("add.s64 %0, %0, %1;" : "+l"(a1) : "l"(b1));
+        asm volatile("add.s64 %0, %0, %1;" : "+l"(a2) : "l"(b0));
+        asm volatile("add.s64 %0, %0, %1;" : "+l"(a3) : "l"(b1));
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1);
+}
+
+// --- MUL ---
+template <int ITERS>
+__global__ void k_mul_native(double* out, double b) {
+    double a0 = 1.0001 + threadIdx.x * 1e-6, a1 = a0 + 1e-4, a2 = a0 + 2e-4, a3 = a0 + 3e-4;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = __dmul_rn(a0, b);
+        a1 = __dmul_rn(a1, b);
+        a2 = __dmul_rn(a2, b);
+        a3 = __dmul_rn(a3, b);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = a0 + a1 + a2 + a3;
+}
+
+template <int ITERS>
+__global__ void k_mul_df64(double* out, double b) {
+    df64 db = df64_from_double(b);
+    df64 a0 = df64_from_double(1.0001 + threadIdx.x * 1e-6);
+    df64 a1 = df64_from_double(1.0002 + threadIdx.x * 1e-6);
+    df64 a2 = df64_from_double(1.0003 + threadIdx.x * 1e-6);
+    df64 a3 = df64_from_double(1.0004 + threadIdx.x * 1e-6);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = df64_mul_sota(a0, db);
+        a1 = df64_mul_sota(a1, db);
+        a2 = df64_mul_sota(a2, db);
+        a3 = df64_mul_sota(a3, db);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(a0) + df64_to_double(a1) + df64_to_double(a2) + df64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_mul_tf72(double* out, double b) {
+    tf72 tb = tf72_from_double(b);
+    tf72 a0 = tf72_from_double(1.0001 + threadIdx.x * 1e-6);
+    tf72 a1 = tf72_from_double(1.0002 + threadIdx.x * 1e-6);
+    tf72 a2 = tf72_from_double(1.0003 + threadIdx.x * 1e-6);
+    tf72 a3 = tf72_from_double(1.0004 + threadIdx.x * 1e-6);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = tf72_mul_sota(a0, tb);
+        a1 = tf72_mul_sota(a1, tb);
+        a2 = tf72_mul_sota(a2, tb);
+        a3 = tf72_mul_sota(a3, tb);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        tf72_to_double(a0) + tf72_to_double(a1) + tf72_to_double(a2) + tf72_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_mul_ufp64(double* out, double b) {
+    ufp64 ub = ufp64_from_double(b);
+    ufp64 a0 = ufp64_from_double(1.0001 + threadIdx.x * 1e-6);
+    ufp64 a1 = ufp64_from_double(1.0002 + threadIdx.x * 1e-6);
+    ufp64 a2 = ufp64_from_double(1.0003 + threadIdx.x * 1e-6);
+    ufp64 a3 = ufp64_from_double(1.0004 + threadIdx.x * 1e-6);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_mul(a0, ub);
+        a1 = ufp64_mul(a1, ub);
+        a2 = ufp64_mul(a2, ub);
+        a3 = ufp64_mul(a3, ub);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_mul_bfp64(double* out, double b) {
+    int64_t ib = double_to_bfp64<58>(b, 1);
+    int64_t a0 = double_to_bfp64<58>(1.0001 + threadIdx.x * 1e-6, 1);
+    int64_t a1 = double_to_bfp64<58>(1.0002 + threadIdx.x * 1e-6, 1);
+    int64_t a2 = double_to_bfp64<58>(1.0003 + threadIdx.x * 1e-6, 1);
+    int64_t a3 = double_to_bfp64<58>(1.0004 + threadIdx.x * 1e-6, 1);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = bfp64_mul<58>(a0, ib);
+        a1 = bfp64_mul<58>(a1, ib);
+        a2 = bfp64_mul<58>(a2, ib);
+        a3 = bfp64_mul<58>(a3, ib);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1);
+}
+
+// Dual-pipe uFP64 mul: 4 uFP64 muls on INT32 pipe + 1 native DMUL on FP64 pipe.
+template <int ITERS>
+__global__ void k_mul_ufp64_dualpipe(double* out, double b) {
+    ufp64 ub = ufp64_from_double(b);
+    ufp64 a0 = ufp64_from_double(1.0001 + threadIdx.x * 1e-6);
+    ufp64 a1 = ufp64_from_double(1.0002 + threadIdx.x * 1e-6);
+    ufp64 a2 = ufp64_from_double(1.0003 + threadIdx.x * 1e-6);
+    ufp64 a3 = ufp64_from_double(1.0004 + threadIdx.x * 1e-6);
+    double d0 = 1.0005 + threadIdx.x * 1e-6;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_mul(a0, ub);
+        a1 = ufp64_mul(a1, ub);
+        d0 = __dmul_rn(d0, b);
+        a2 = ufp64_mul(a2, ub);
+        a3 = ufp64_mul(a3, ub);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3) + d0;
+}
+
+// Dual-pipe BFP64 mul: 4 BFP64 muls + 1 native DMUL per iteration.
+template <int ITERS>
+__global__ void k_mul_bfp64_dualpipe(double* out, double b) {
+    int64_t ib = double_to_bfp64<58>(b, 1);
+    int64_t a0 = double_to_bfp64<58>(1.0001 + threadIdx.x * 1e-6, 1);
+    int64_t a1 = double_to_bfp64<58>(1.0002 + threadIdx.x * 1e-6, 1);
+    int64_t a2 = double_to_bfp64<58>(1.0003 + threadIdx.x * 1e-6, 1);
+    int64_t a3 = double_to_bfp64<58>(1.0004 + threadIdx.x * 1e-6, 1);
+    double d0 = 1.0005 + threadIdx.x * 1e-6;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = bfp64_mul<58>(a0, ib);
+        a1 = bfp64_mul<58>(a1, ib);
+        d0 = __dmul_rn(d0, b);
+        a2 = bfp64_mul<58>(a2, ib);
+        a3 = bfp64_mul<58>(a3, ib);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1) + d0;
+}
+
+// --- FMA ---
+template <int ITERS>
+__global__ void k_fma_native(double* out, double b, double c) {
+    double a0 = 1.0 + threadIdx.x * 1e-5, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = fma(a0, b, c);
+        a1 = fma(a1, b, c);
+        a2 = fma(a2, b, c);
+        a3 = fma(a3, b, c);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = a0 + a1 + a2 + a3;
+}
+
+template <int ITERS>
+__global__ void k_fma_df64_kouya(double* out, double b, double c) {
+    df64 db = df64_from_double(b), dc = df64_from_double(c);
+    df64 a0 = df64_from_double(1.0 + threadIdx.x * 1e-5);
+    df64 a1 = df64_from_double(1.1 + threadIdx.x * 1e-5);
+    df64 a2 = df64_from_double(1.2 + threadIdx.x * 1e-5);
+    df64 a3 = df64_from_double(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = df64_fma_kouya2026(a0, db, dc);
+        a1 = df64_fma_kouya2026(a1, db, dc);
+        a2 = df64_fma_kouya2026(a2, db, dc);
+        a3 = df64_fma_kouya2026(a3, db, dc);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(a0) + df64_to_double(a1) + df64_to_double(a2) + df64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_fma_df64_opt(double* out, double b, double c) {
+    df64 db = df64_from_double(b), dc = df64_from_double(c);
+    df64 a0 = df64_from_double(1.0 + threadIdx.x * 1e-5);
+    df64 a1 = df64_from_double(1.1 + threadIdx.x * 1e-5);
+    df64 a2 = df64_from_double(1.2 + threadIdx.x * 1e-5);
+    df64 a3 = df64_from_double(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = df64_fma_opt(a0, db, dc);
+        a1 = df64_fma_opt(a1, db, dc);
+        a2 = df64_fma_opt(a2, db, dc);
+        a3 = df64_fma_opt(a3, db, dc);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(a0) + df64_to_double(a1) + df64_to_double(a2) + df64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_fma_df64_lazy(double* out, double b, double c) {
+    df64 db = df64_from_double(b), dc = df64_from_double(c);
+    df64 a0 = df64_from_double(1.0 + threadIdx.x * 1e-5);
+    df64 a1 = df64_from_double(1.1 + threadIdx.x * 1e-5);
+    df64 a2 = df64_from_double(1.2 + threadIdx.x * 1e-5);
+    df64 a3 = df64_from_double(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = df64_fma_lazy(dc, db, a0);
+        a1 = df64_fma_lazy(dc, db, a1);
+        a2 = df64_fma_lazy(dc, db, a2);
+        a3 = df64_fma_lazy(dc, db, a3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(a0) + df64_to_double(a1) + df64_to_double(a2) + df64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_fma_tf72_kouya(double* out, double b, double c) {
+    tf72 tb = tf72_from_double(b), tc = tf72_from_double(c);
+    tf72 a0 = tf72_from_double(1.0 + threadIdx.x * 1e-5);
+    tf72 a1 = tf72_from_double(1.1 + threadIdx.x * 1e-5);
+    tf72 a2 = tf72_from_double(1.2 + threadIdx.x * 1e-5);
+    tf72 a3 = tf72_from_double(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = tf72_fma_kouya2026(a0, tb, tc);
+        a1 = tf72_fma_kouya2026(a1, tb, tc);
+        a2 = tf72_fma_kouya2026(a2, tb, tc);
+        a3 = tf72_fma_kouya2026(a3, tb, tc);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        tf72_to_double(a0) + tf72_to_double(a1) + tf72_to_double(a2) + tf72_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_fma_ufp64(double* out, double b, double c) {
+    ufp64 ub = ufp64_from_double(b), uc = ufp64_from_double(c);
+    ufp64 a0 = ufp64_from_double(1.0 + threadIdx.x * 1e-5);
+    ufp64 a1 = ufp64_from_double(1.1 + threadIdx.x * 1e-5);
+    ufp64 a2 = ufp64_from_double(1.2 + threadIdx.x * 1e-5);
+    ufp64 a3 = ufp64_from_double(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_fma(a0, ub, uc);
+        a1 = ufp64_fma(a1, ub, uc);
+        a2 = ufp64_fma(a2, ub, uc);
+        a3 = ufp64_fma(a3, ub, uc);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+// BFP64 split-accumulator FMA with 4 independent live accumulators.
+template <int ITERS>
+__global__ void k_fma_bfp64_split(double* out, double b) {
+    int64_t ib = double_to_bfp64<58>(b, 1);
+    int32_t b1, b0;
+    bfp64_split(ib, b1, b0);
+    bfp64_split_acc acc0, acc1, acc2, acc3;
+    acc0.clear();
+    acc1.clear();
+    acc2.clear();
+    acc3.clear();
+    int32_t x0_1 = 0x1000000 + threadIdx.x, x0_0 = 0x1234567 + threadIdx.x;
+    int32_t x1_1 = 0x2000000 + threadIdx.x, x1_0 = 0x2345678 + threadIdx.x;
+    int32_t x2_1 = 0x3000000 + threadIdx.x, x2_0 = 0x3456789 + threadIdx.x;
+    int32_t x3_1 = 0x4000000 + threadIdx.x, x3_0 = 0x456789a + threadIdx.x;
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.hi) : "r"(x0_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.hi) : "r"(x1_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.hi) : "r"(x2_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.hi) : "r"(x3_1), "r"(b1));
+
+        x0_1 ^= 1;
+        x1_1 ^= 1;
+        x2_1 ^= 1;
+        x3_1 ^= 1;
+    }
+    int64_t s =
+        acc0.finalize<58>() + acc1.finalize<58>() + acc2.finalize<58>() + acc3.finalize<58>();
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(s, 2);
+}
+
+// Dual-pipe BFP64 + native DFMA (8:1 ratio across INT32 and FP64 pipes).
+template <int ITERS>
+__global__ void k_fma_bfp64_dualpipe(double* out, double b, double c) {
+    int64_t ib = double_to_bfp64<58>(b, 1);
+    int32_t b1, b0;
+    bfp64_split(ib, b1, b0);
+    bfp64_split_acc acc0, acc1, acc2, acc3;
+    acc0.clear();
+    acc1.clear();
+    acc2.clear();
+    acc3.clear();
+    int32_t x0_1 = 0x1000000 + threadIdx.x, x0_0 = 0x1234567 + threadIdx.x;
+    int32_t x1_1 = 0x2000000 + threadIdx.x, x1_0 = 0x2345678 + threadIdx.x;
+    int32_t x2_1 = 0x3000000 + threadIdx.x, x2_0 = 0x3456789 + threadIdx.x;
+    int32_t x3_1 = 0x4000000 + threadIdx.x, x3_0 = 0x456789a + threadIdx.x;
+    double d0 = 1.0 + threadIdx.x * 1e-5;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.hi) : "r"(x0_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.hi) : "r"(x1_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.hi) : "r"(x2_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.hi) : "r"(x3_1), "r"(b1));
+
+        d0 = fma(d0, b, c);
+
+        x0_1 ^= 1;
+        x1_1 ^= 1;
+        x2_1 ^= 1;
+        x3_1 ^= 1;
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.hi) : "r"(x0_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.mid) : "r"(x1_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc1.hi) : "r"(x1_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.mid) : "r"(x2_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc2.hi) : "r"(x2_1), "r"(b1));
+
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_1), "r"(b0));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_0), "r"(b1));
+        asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.hi) : "r"(x3_1), "r"(b1));
+    }
+    int64_t s =
+        acc0.finalize<58>() + acc1.finalize<58>() + acc2.finalize<58>() + acc3.finalize<58>();
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(s, 2) + d0;
+}
+
+// TC-FP64 (mma.sync.m16n8k32.s8) sustained FMA ceiling: 2 MMAs/iter = 4 FP64 FMAs/thread.
+template <int ITERS>
+__global__ void k_fma_tc_fp64(double* out, uint32_t a_seed, uint32_t b_seed) {
+    int lane = threadIdx.x & 31;
+    uint32_t a0 = a_seed ^ lane, a1 = a0 ^ 0x01010101u, a2 = a0 ^ 0x02020202u,
+             a3 = a0 ^ 0x03030303u;
+    tc_b_frag bf = {b_seed, b_seed ^ 0x01010101u};
+    tc_fp64_acc acc0, acc1;
+    acc0.clear();
+    acc1.clear();
+    _Pragma("unroll 8")
+    for (int i = 0; i < ITERS; ++i) {
+        acc0.mma(a0, a1, a2, a3, bf);
+        acc1.mma(a0, a1, a2, a3, bf);
+    }
+    int64_t r0, r1, r2, r3;
+    acc0.finalize_pair(r0, r1, lane);
+    acc1.finalize_pair(r2, r3, lane);
+    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<kTcFracBits>(r0 + r1 + r2 + r3, 2);
+}
+
+// Warp-specialised tri-pipe FMA across Tensor, INT32, and native FP64 pipes:
+//   - Warps 0..3 (4 warps): TC-FP64 (10 FMAs/thread/iter)
+//   - Warps 4..6 (3 warps): BFP64 split-acc (12 FMAs/thread/iter)
+//   - Warp 7     (1 warp):  native DFMA (4 FMAs/thread/iter)
+// Block average: 10 >=53-bit FP64 FMAs/thread/iter.
+template <int ITERS>
+__global__ void k_fma_tripipe(double* out, uint32_t a_seed, uint32_t b_seed, double db, double dc) {
+    int warp_id = threadIdx.x >> 5;
+    int lane = threadIdx.x & 31;
+    int gid = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (warp_id < 4) {
+        uint32_t a0 = a_seed ^ lane, a1 = a0 ^ 0x01010101u, a2 = a0 ^ 0x02020202u,
+                 a3 = a0 ^ 0x03030303u;
+        tc_b_frag bf = {b_seed, b_seed ^ 0x01010101u};
+        tc_fp64_acc t0, t1, t2, t3;
+        t0.clear();
+        t1.clear();
+        t2.clear();
+        t3.clear();
+        _Pragma("unroll 4")
+        for (int i = 0; i < ITERS; ++i) {
+            t0.mma(a0, a1, a2, a3, bf);
+            t1.mma(a0, a1, a2, a3, bf);
+            t2.mma(a0, a1, a2, a3, bf);
+            t3.mma(a0, a1, a2, a3, bf);
+            t0.mma(a0, a1, a2, a3, bf);
+        }
+        int64_t r0, r1, r2, r3, r4, r5, r6, r7;
+        t0.finalize_pair(r0, r1, lane);
+        t1.finalize_pair(r2, r3, lane);
+        t2.finalize_pair(r4, r5, lane);
+        t3.finalize_pair(r6, r7, lane);
+        out[gid] = bfp64_to_double<kTcFracBits>(r0 + r1 + r2 + r3 + r4 + r5 + r6 + r7, 2);
+    } else if (warp_id < 7) {
+        int64_t ib = double_to_bfp64<58>(db, 1);
+        int32_t b1, b0;
+        bfp64_split(ib, b1, b0);
+        bfp64_split_acc ba0, ba1, ba2, ba3;
+        ba0.clear();
+        ba1.clear();
+        ba2.clear();
+        ba3.clear();
+        int32_t x0_1 = 0x1000000 + threadIdx.x, x0_0 = 0x1234567 + threadIdx.x;
+        int32_t x1_1 = 0x2000000 + threadIdx.x, x1_0 = 0x2345678 + threadIdx.x;
+        int32_t x2_1 = 0x3000000 + threadIdx.x, x2_0 = 0x3456789 + threadIdx.x;
+        int32_t x3_1 = 0x4000000 + threadIdx.x, x3_0 = 0x456789a + threadIdx.x;
+        _Pragma("unroll 4")
+        for (int i = 0; i < ITERS * 3; ++i) {
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba0.mid) : "r"(x0_1), "r"(b0));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba0.mid) : "r"(x0_0), "r"(b1));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba0.hi) : "r"(x0_1), "r"(b1));
+
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba1.mid) : "r"(x1_1), "r"(b0));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba1.mid) : "r"(x1_0), "r"(b1));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba1.hi) : "r"(x1_1), "r"(b1));
+
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba2.mid) : "r"(x2_1), "r"(b0));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba2.mid) : "r"(x2_0), "r"(b1));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba2.hi) : "r"(x2_1), "r"(b1));
+
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.mid) : "r"(x3_1), "r"(b0));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.mid) : "r"(x3_0), "r"(b1));
+            asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.hi) : "r"(x3_1), "r"(b1));
+            x0_1 ^= 1;
+            x1_1 ^= 1;
+            x2_1 ^= 1;
+            x3_1 ^= 1;
+        }
+        int64_t s =
+            ba0.finalize<58>() + ba1.finalize<58>() + ba2.finalize<58>() + ba3.finalize<58>();
+        out[gid] = bfp64_to_double<58>(s, 2);
+    } else {
+        double a0 = 1.0 + threadIdx.x * 1e-5, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+        _Pragma("unroll 8")
+        for (int i = 0; i < ITERS; ++i) {
+            a0 = fma(a0, db, dc);
+            a1 = fma(a1, db, dc);
+            a2 = fma(a2, db, dc);
+            a3 = fma(a3, db, dc);
+        }
+        out[gid] = a0 + a1 + a2 + a3;
+    }
+}
+
+// --- DIV / SQRT / RSQRT ---
+template <int ITERS>
+__global__ void k_div_native(double* out, double a) {
+    double b0 = 1.5 + threadIdx.x * 1e-4, b1 = b0 + 0.1, b2 = b0 + 0.2, b3 = b0 + 0.3;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        b0 = __ddiv_rn(a, b0);
+        b1 = __ddiv_rn(a, b1);
+        b2 = __ddiv_rn(a, b2);
+        b3 = __ddiv_rn(a, b3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = b0 + b1 + b2 + b3;
+}
+
+template <int ITERS>
+__global__ void k_div_df64(double* out, double a) {
+    df64 da = df64_from_double(a);
+    df64 b0 = df64_from_double(1.5 + threadIdx.x * 1e-4);
+    df64 b1 = df64_from_double(1.6 + threadIdx.x * 1e-4);
+    df64 b2 = df64_from_double(1.7 + threadIdx.x * 1e-4);
+    df64 b3 = df64_from_double(1.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        b0 = df64_div_opt(da, b0);
+        b1 = df64_div_opt(da, b1);
+        b2 = df64_div_opt(da, b2);
+        b3 = df64_div_opt(da, b3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        df64_to_double(b0) + df64_to_double(b1) + df64_to_double(b2) + df64_to_double(b3);
+}
+
+template <int ITERS>
+__global__ void k_div_ufp64(double* out, double a) {
+    ufp64 ua = ufp64_from_double(a);
+    ufp64 b0 = ufp64_from_double(1.5 + threadIdx.x * 1e-4);
+    ufp64 b1 = ufp64_from_double(1.6 + threadIdx.x * 1e-4);
+    ufp64 b2 = ufp64_from_double(1.7 + threadIdx.x * 1e-4);
+    ufp64 b3 = ufp64_from_double(1.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        b0 = ufp64_div(ua, b0);
+        b1 = ufp64_div(ua, b1);
+        b2 = ufp64_div(ua, b2);
+        b3 = ufp64_div(ua, b3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(b0) + ufp64_to_double(b1) + ufp64_to_double(b2) + ufp64_to_double(b3);
+}
+
+// Dual-pipe div: 5 uFP64_div + 1 native DDIV per iteration.
+template <int ITERS>
+__global__ void k_div_ufp64_dualpipe(double* out, double a) {
+    ufp64 ua = ufp64_from_double(a);
+    ufp64 b0 = ufp64_from_double(1.5 + threadIdx.x * 1e-4);
+    ufp64 b1 = ufp64_from_double(1.6 + threadIdx.x * 1e-4);
+    ufp64 b2 = ufp64_from_double(1.7 + threadIdx.x * 1e-4);
+    ufp64 b3 = ufp64_from_double(1.8 + threadIdx.x * 1e-4);
+    ufp64 b4 = ufp64_from_double(1.9 + threadIdx.x * 1e-4);
+    double d0 = 2.0 + threadIdx.x * 1e-4;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        b0 = ufp64_div(ua, b0);
+        b1 = ufp64_div(ua, b1);
+        d0 = __ddiv_rn(a, d0);
+        b2 = ufp64_div(ua, b2);
+        b3 = ufp64_div(ua, b3);
+        b4 = ufp64_div(ua, b4);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = ufp64_to_double(b0) + ufp64_to_double(b1) +
+                                                 ufp64_to_double(b2) + ufp64_to_double(b3) +
+                                                 ufp64_to_double(b4) + d0;
+}
+
+template <int ITERS>
+__global__ void k_sqrt_native(double* out) {
+    double a0 = 2.5 + threadIdx.x * 1e-4, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = __dsqrt_rn(a0);
+        a1 = __dsqrt_rn(a1);
+        a2 = __dsqrt_rn(a2);
+        a3 = __dsqrt_rn(a3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = a0 + a1 + a2 + a3;
+}
+
+template <int ITERS>
+__global__ void k_sqrt_ufp64(double* out) {
+    ufp64 a0 = ufp64_from_double(2.5 + threadIdx.x * 1e-4);
+    ufp64 a1 = ufp64_from_double(2.6 + threadIdx.x * 1e-4);
+    ufp64 a2 = ufp64_from_double(2.7 + threadIdx.x * 1e-4);
+    ufp64 a3 = ufp64_from_double(2.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_sqrt(a0);
+        a1 = ufp64_sqrt(a1);
+        a2 = ufp64_sqrt(a2);
+        a3 = ufp64_sqrt(a3);
+        a0.exp = 1;
+        a1.exp = 1;
+        a2.exp = 1;
+        a3.exp = 1;
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+template <int ITERS>
+__global__ void k_rsqrt_native(double* out) {
+    double a0 = 2.5 + threadIdx.x * 1e-4, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = rsqrt(a0 + 2.0);
+        a1 = rsqrt(a1 + 2.0);
+        a2 = rsqrt(a2 + 2.0);
+        a3 = rsqrt(a3 + 2.0);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = a0 + a1 + a2 + a3;
+}
+
+template <int ITERS>
+__global__ void k_rsqrt_ufp64(double* out) {
+    ufp64 a0 = ufp64_from_double(2.5 + threadIdx.x * 1e-4);
+    ufp64 a1 = ufp64_from_double(2.6 + threadIdx.x * 1e-4);
+    ufp64 a2 = ufp64_from_double(2.7 + threadIdx.x * 1e-4);
+    ufp64 a3 = ufp64_from_double(2.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_rsqrt(a0);
+        a1 = ufp64_rsqrt(a1);
+        a2 = ufp64_rsqrt(a2);
+        a3 = ufp64_rsqrt(a3);
+        a0.exp = 1;
+        a1.exp = 1;
+        a2.exp = 1;
+        a3.exp = 1;
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+// --- NVBench Registrations ---
+
+static void bench_add(nvbench::state& state) {
+    const auto method = state.get_string("Method");
+    cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    stream.sync();
+
+    constexpr int ITERS = 256;
+    state.add_element_count(kThreads * ITERS * 4, "Ops");
+    auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+
+    state.exec([&](nvbench::launch& launch) {
+        cuda::stream_ref s{launch.get_stream()};
+        if (method == "Native_FP64") {
+            cuda::launch(s, cfg, k_add_native<ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "DF64_48b") {
+            cuda::launch(s, cfg, k_add_df64<ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "TF72_72b") {
+            cuda::launch(s, cfg, k_add_tf72<ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "uFP64_61b") {
+            cuda::launch(s, cfg, k_add_ufp64<ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "BFP64_58b") {
+            cuda::launch(s, cfg, k_add_bfp64<ITERS>, d_out.data(), 0x123456789LL, 0x987654321LL);
+        }
+    });
+}
+NVBENCH_BENCH(bench_add)
+    .add_string_axis("Method", {"Native_FP64", "DF64_48b", "TF72_72b", "uFP64_61b", "BFP64_58b"});
+
+static void bench_mul(nvbench::state& state) {
+    const auto method = state.get_string("Method");
+    cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    stream.sync();
+
+    constexpr int ITERS = 256;
+    const std::size_t ops_per_iter =
+        (method == "uFP64_DualPipe" || method == "BFP64_DualPipe") ? 5 : 4;
+    state.add_element_count(kThreads * ITERS * ops_per_iter, "Ops");
+    auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+
+    state.exec([&](nvbench::launch& launch) {
+        cuda::stream_ref s{launch.get_stream()};
+        if (method == "Native_FP64") {
+            cuda::launch(s, cfg, k_mul_native<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "DF64_48b") {
+            cuda::launch(s, cfg, k_mul_df64<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "TF72_72b") {
+            cuda::launch(s, cfg, k_mul_tf72<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "uFP64_61b") {
+            cuda::launch(s, cfg, k_mul_ufp64<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "uFP64_DualPipe") {
+            cuda::launch(s, cfg, k_mul_ufp64_dualpipe<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "BFP64_58b") {
+            cuda::launch(s, cfg, k_mul_bfp64<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "BFP64_DualPipe") {
+            cuda::launch(s, cfg, k_mul_bfp64_dualpipe<ITERS>, d_out.data(), 0.999999123456789);
+        }
+    });
+}
+NVBENCH_BENCH(bench_mul).add_string_axis(
+    "Method",
+    {
+        "Native_FP64",
+        "DF64_48b",
+        "TF72_72b",
+        "uFP64_61b",
+        "uFP64_DualPipe",
+        "BFP64_58b",
+        "BFP64_DualPipe",
+    }
+);
+
+static void bench_fma(nvbench::state& state) {
+    const auto method = state.get_string("Method");
+    cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    stream.sync();
+
+    constexpr int ITERS = 256;
+    std::size_t ops_per_iter = 4;
+    if (method == "BFP64_DualPipe")
+        ops_per_iter = 9;
+    else if (method == "TriPipe_TC_BFP_Native")
+        ops_per_iter = 10;
+    state.add_element_count(kThreads * ITERS * ops_per_iter, "FMAs");
+    auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+
+    state.exec([&](nvbench::launch& launch) {
+        cuda::stream_ref s{launch.get_stream()};
+        if (method == "Native_FP64") {
+            cuda::launch(
+                s, cfg, k_fma_native<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "DF64_Kouya26_48b") {
+            cuda::launch(
+                s, cfg, k_fma_df64_kouya<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "DF64_Opt_48b") {
+            cuda::launch(
+                s, cfg, k_fma_df64_opt<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "DF64_Lazy_48b") {
+            cuda::launch(
+                s, cfg, k_fma_df64_lazy<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "TF72_Kouya26_72b") {
+            cuda::launch(
+                s, cfg, k_fma_tf72_kouya<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "uFP64_61b") {
+            cuda::launch(
+                s, cfg, k_fma_ufp64<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+            );
+        } else if (method == "BFP64_SplitAcc_58b") {
+            cuda::launch(s, cfg, k_fma_bfp64_split<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "BFP64_DualPipe") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_bfp64_dualpipe<ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "TC_FP64_MMA_S8") {
+            cuda::launch(s, cfg, k_fma_tc_fp64<ITERS>, d_out.data(), 0x01020304u, 0x05060708u);
+        } else if (method == "TriPipe_TC_BFP_Native") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_tripipe<ITERS>,
+                d_out.data(),
+                0x01020304u,
+                0x05060708u,
+                0.999999123456789,
+                0.1234567890123456
+            );
+        }
+    });
+}
+NVBENCH_BENCH(bench_fma).add_string_axis(
+    "Method",
+    {
+        "Native_FP64",
+        "DF64_Kouya26_48b",
+        "DF64_Opt_48b",
+        "DF64_Lazy_48b",
+        "TF72_Kouya26_72b",
+        "uFP64_61b",
+        "BFP64_SplitAcc_58b",
+        "BFP64_DualPipe",
+        "TC_FP64_MMA_S8",
+        "TriPipe_TC_BFP_Native",
+    }
+);
+
+static void bench_div_sqrt(nvbench::state& state) {
+    const auto op = state.get_string("Op");
+    const auto method = state.get_string("Method");
+    cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    stream.sync();
+
+    constexpr int ITERS = 64;
+    const std::size_t ops_per_iter = (method == "uFP64_DualPipe") ? 6 : 4;
+    state.add_element_count(kThreads * ITERS * ops_per_iter, "Ops");
+    auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+
+    if (op == "div") {
+        state.exec([&](nvbench::launch& launch) {
+            cuda::stream_ref s{launch.get_stream()};
+            if (method == "Native_FP64") {
+                cuda::launch(s, cfg, k_div_native<ITERS>, d_out.data(), 3.141592653589793);
+            } else if (method == "DF64_Opt_48b") {
+                cuda::launch(s, cfg, k_div_df64<ITERS>, d_out.data(), 3.141592653589793);
+            } else if (method == "uFP64_Cubic_60b") {
+                cuda::launch(s, cfg, k_div_ufp64<ITERS>, d_out.data(), 3.141592653589793);
+            } else if (method == "uFP64_DualPipe") {
+                cuda::launch(s, cfg, k_div_ufp64_dualpipe<ITERS>, d_out.data(), 3.141592653589793);
+            }
+        });
+    } else if (op == "sqrt") {
+        if (method == "DF64_Opt_48b" || method == "uFP64_DualPipe") {
+            state.skip("N/A");
+            return;
+        }
+        state.exec([&](nvbench::launch& launch) {
+            cuda::stream_ref s{launch.get_stream()};
+            if (method == "Native_FP64") {
+                cuda::launch(s, cfg, k_sqrt_native<ITERS>, d_out.data());
+            } else if (method == "uFP64_Cubic_60b") {
+                cuda::launch(s, cfg, k_sqrt_ufp64<ITERS>, d_out.data());
+            }
+        });
+    } else if (op == "rsqrt") {
+        if (method == "DF64_Opt_48b" || method == "uFP64_DualPipe") {
+            state.skip("N/A");
+            return;
+        }
+        state.exec([&](nvbench::launch& launch) {
+            cuda::stream_ref s{launch.get_stream()};
+            if (method == "Native_FP64") {
+                cuda::launch(s, cfg, k_rsqrt_native<ITERS>, d_out.data());
+            } else if (method == "uFP64_Cubic_60b") {
+                cuda::launch(s, cfg, k_rsqrt_ufp64<ITERS>, d_out.data());
+            }
+        });
+    }
+}
+NVBENCH_BENCH(bench_div_sqrt)
+    .add_string_axis("Op", {"div", "sqrt", "rsqrt"})
+    .add_string_axis(
+        "Method",
+        {"Native_FP64", "DF64_Opt_48b", "uFP64_Cubic_60b", "uFP64_DualPipe"}
+    );
