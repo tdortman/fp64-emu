@@ -16,28 +16,28 @@ Measured on an RTX 5070 Ti locked to 2400 MHz with CUDA 13.5, NVBench Cold GPU t
 
 ### Micro-operations
 
-| Op      | Native FP64   | Pure emulation           | Speedup |
-| ------- | ------------: | -----------------------: | ------: |
-| `add`   | 278.5 Gops/s  | 838.4 Gops/s `uFP64`     |   3.01x |
-| `add`   | 278.5 Gops/s  | 8.941 Tops/s `BFP64`     |  32.11x |
-| `mul`   | 278.3 Gops/s  | 747.7 Gops/s `uFP64`     |   2.69x |
-| `mul`   | 278.3 Gops/s  | 1.084 Tops/s `BFP64`     |   3.89x |
-| `fma`   | 278.4 GFMAs/s | 401.0 GFMAs/s `uFP64`    |   1.44x |
-| `fma`   | 278.4 GFMAs/s | 2.550 TFMAs/s `TC-FP64`  |   9.16x |
-| `div`   | 37.32 Gops/s  | 272.9 Gops/s `uFP64`     |   7.31x |
-| `sqrt`  | 37.18 Gops/s  | 221.4 Gops/s `uFP64`     |   5.95x |
-| `rsqrt` | 47.47 Gops/s  | 303.8 Gops/s `uFP64`     |   6.40x |
+| Op      | Native FP64   | Pure emulation          | Speedup |
+| ------- | ------------: | ----------------------: | ------: |
+| `add`   | 278.1 Gops/s  | 838.5 Gops/s `uFP64`    |   3.01x |
+| `add`   | 278.1 Gops/s  | 8.923 Tops/s `BFP64`    |  32.08x |
+| `mul`   | 278.4 Gops/s  | 747.7 Gops/s `uFP64`    |   2.69x |
+| `mul`   | 278.4 Gops/s  | 1.084 Tops/s `BFP64`    |   3.89x |
+| `fma`   | 278.4 GFMAs/s | 401.1 GFMAs/s `uFP64`   |   1.44x |
+| `fma`   | 278.4 GFMAs/s | 2.550 TFMAs/s `TC-FP64` |   9.16x |
+| `div`   | 37.31 Gops/s  | 272.9 Gops/s `uFP64`    |   7.32x |
+| `sqrt`  | 37.18 Gops/s  | 255.8 Gops/s `uFP64`    |   6.88x |
+| `rsqrt` | 47.46 Gops/s  | 311.4 Gops/s `uFP64`    |   6.56x |
 
 ### Workloads
 
-| Workload    | Native FP64 | Pure emulation           | Dual-pipe               | Peak speedup |
-| ----------- | ----------: | -----------------------: | ----------------------: | -----------: |
-| `poly15`    |    2.023 ms | 403.7 us `BFP64`, 5.01x  | 347.6 us, 2.90 TFLOP/s  |        5.82x |
-| `stencil27` |    1.644 ms | 416.6 us `BFP64`, 3.95x  | 415.1 us, 654 GB/s      |        3.96x |
-| `nbody`     |   16.778 ms | 3.156 ms `BFP64`, 5.32x  | 2.990 ms, 89.8 Gpairs/s |        5.61x |
-| `fir64`     |    3.817 ms | 506.2 us `TC-FP64`, 7.54x | 493.4 us, 4.35 TFLOP/s  |        7.74x |
+| Workload    | Native FP64 | Pure emulation            | Dual-pipe               | Peak speedup |
+| ----------- | ----------: | ------------------------: | ----------------------: | -----------: |
+| `poly15`    |    2.023 ms | 387.6 us `BFP64`, 5.22x   | 339.8 us, 2.96 TFLOP/s  |        5.95x |
+| `stencil27` |    1.644 ms | 406.0 us `BFP64`, 4.05x   | 414.1 us, 656 GB/s      |        4.05x |
+| `nbody`     |   16.782 ms | 2.917 ms `BFP64`, 5.75x   | 2.815 ms, 95.4 Gpairs/s |        5.96x |
+| `fir64`     |    3.817 ms | 506.0 us `TC-FP64`, 7.54x | 493.0 us, 4.36 TFLOP/s  |        7.74x |
 
-`stencil27` reaches 678 GB/s batched on `BFP64`, or 75.6% of peak GDDR7 bandwidth. `nbody` `BFP64` achieves 29.9 `eps64` backward error against 80-bit `long double`, lower than native FP64 at 34.7 `eps64`.
+`stencil27` reaches 685 GB/s batched on `BFP64`, which is 76.5% of theoretical GDDR7 bandwidth and 90.4% of raw `cudaMemcpy` D2D on this card. `nbody` `BFP64` runs faster than 48-bit `DF64` at 2.962 ms while holding 28.6 `eps64` backward error against 80-bit `long double`, lower than native FP64 at 34.7 `eps64`.
 
 ## Build and run
 
