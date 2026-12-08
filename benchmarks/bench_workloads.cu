@@ -265,6 +265,12 @@ static void bench_fir64(nvbench::state& state) {
                 cuda::block_dims<kFirTcThreads>()
             );
             cuda::launch(s, cfg, k_fir64_tc_fp64, d_in.data(), d_out.data(), N, kEx);
+        } else if (method == "Ozaki2_CRT_S8") {
+            auto cfg = cuda::make_config(
+                cuda::grid_dims((N + kFirOz2BlockOut - 1) / kFirOz2BlockOut),
+                cuda::block_dims<kFirOz2Threads>()
+            );
+            cuda::launch(s, cfg, k_fir64_ozaki2_crt, d_in.data(), d_out.data(), N, kEx);
         } else if (method == "DualPipe_TC_Nat") {
             auto cfg = cuda::make_config(
                 cuda::grid_dims((N + kFirDualBlockOut - 1) / kFirDualBlockOut),
@@ -282,6 +288,7 @@ NVBENCH_BENCH(bench_fir64)
             "TF72_Kouya26_72b",
             "BFP64_58b",
             "TC_FP64_MMA_S8",
+            "Ozaki2_CRT_S8",
             "DualPipe_TC_Nat",
         }
     );

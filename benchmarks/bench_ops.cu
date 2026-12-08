@@ -1,5 +1,6 @@
 #include "fp64_emu/bfp64.cuh"
 #include "fp64_emu/df64.cuh"
+#include "fp64_emu/ozaki2_fp64.cuh"
 #include "fp64_emu/tc_fp64.cuh"
 #include "fp64_emu/tf72.cuh"
 #include "fp64_emu/ufp64.cuh"
@@ -458,6 +459,60 @@ __global__ void k_fma_tc_fp64(double* out, uint32_t a_seed, uint32_t b_seed) {
     out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<kTcFracBits>(r0 + r1 + r2 + r3, 2);
 }
 
+// Ozaki-II CRT (mma.sync.m16n8k32.s8) sustained FMA ceiling:
+// 15 coprime moduli x 2 independent tiles x ITERS MMAs per modulus.
+// Each warp-MMA executes 4,096 INT8 MACs -> 4,096 / 15 = 273.1 FP64 FMAs/warp-MMA
+// (= 8.533 FP64 FMAs/thread/MMA). With ITERS = 16 (480 MMAs/thread across 15 moduli),
+// total = 4,096 FP64 FMAs/thread (equivalent to K = 1,024 GEMM inner dimension).
+template <int ITERS>
+__global__ void k_fma_ozaki2_crt(double* out, uint32_t a_seed, uint32_t b_seed) {
+    int lane = threadIdx.x & 31;
+    uint32_t a0 = a_seed ^ lane, a1 = a0 ^ 0x01010101u, a2 = a0 ^ 0x02020202u,
+             a3 = a0 ^ 0x03030303u;
+    uint32_t b0 = b_seed, b1 = b_seed ^ 0x01010101u;
+    oz2_crt_acc c0, c1, c2, c3;
+    c0.clear();
+    c1.clear();
+    c2.clear();
+    c3.clear();
+
+    auto run_mod = [&]<int P>() {
+        uint32_t ap0 = a0 ^ static_cast<uint32_t>(P * 0x05030107u);
+        uint32_t bp0 = b0 ^ static_cast<uint32_t>(P * 0x03070501u);
+        uint32_t be0 = bp0 ^ 0x11223344u;
+        int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+        int32_t e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+        _Pragma("unroll")
+        for (int it = 0; it < ITERS; ++it) {
+            oz2_mma_s8(d0, d1, d2, d3, ap0, a1, a2, a3, bp0, b1);
+            oz2_mma_s8(e0, e1, e2, e3, ap0, a1, a2, a3, be0, b1);
+        }
+        c0.fold_premul<P>(d0 + e0);
+        c1.fold_premul<P>(d1 + e1);
+        c2.fold_premul<P>(d2 + e2);
+        c3.fold_premul<P>(d3 + e3);
+    };
+    run_mod.template operator()<0>();
+    run_mod.template operator()<1>();
+    run_mod.template operator()<2>();
+    run_mod.template operator()<3>();
+    run_mod.template operator()<4>();
+    run_mod.template operator()<5>();
+    run_mod.template operator()<6>();
+    run_mod.template operator()<7>();
+    run_mod.template operator()<8>();
+    run_mod.template operator()<9>();
+    run_mod.template operator()<10>();
+    run_mod.template operator()<11>();
+    run_mod.template operator()<12>();
+    run_mod.template operator()<13>();
+    run_mod.template operator()<14>();
+
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        c0.finalize(-2 * kOzFracBits) + c1.finalize(-2 * kOzFracBits) +
+        c2.finalize(-2 * kOzFracBits) + c3.finalize(-2 * kOzFracBits);
+}
+
 // Warp-specialised tri-pipe FMA across Tensor, INT32, and native FP64 pipes:
 //   - Warps 0..3 (4 warps): TC-FP64 (10 FMAs/thread/iter)
 //   - Warps 4..6 (3 warps): BFP64 split-acc (12 FMAs/thread/iter)
@@ -777,6 +832,8 @@ static void bench_fma(nvbench::state& state) {
         ops_per_iter = 9;
     else if (method == "TriPipe_TC_BFP_Native")
         ops_per_iter = 10;
+    else if (method == "Ozaki2_CRT_S8")
+        ops_per_iter = 16;
     state.add_element_count(kThreads * ITERS * ops_per_iter, "FMAs");
     auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
 
@@ -819,6 +876,8 @@ static void bench_fma(nvbench::state& state) {
             );
         } else if (method == "TC_FP64_MMA_S8") {
             cuda::launch(s, cfg, k_fma_tc_fp64<ITERS>, d_out.data(), 0x01020304u, 0x05060708u);
+        } else if (method == "Ozaki2_CRT_S8") {
+            cuda::launch(s, cfg, k_fma_ozaki2_crt<16>, d_out.data(), 0x01020304u, 0x05060708u);
         } else if (method == "TriPipe_TC_BFP_Native") {
             cuda::launch(
                 s,
@@ -845,6 +904,7 @@ NVBENCH_BENCH(bench_fma).add_string_axis(
         "BFP64_SplitAcc_58b",
         "BFP64_DualPipe",
         "TC_FP64_MMA_S8",
+        "Ozaki2_CRT_S8",
         "TriPipe_TC_BFP_Native",
     }
 );

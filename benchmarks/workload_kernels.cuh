@@ -2,6 +2,7 @@
 
 #include "fp64_emu/bfp64.cuh"
 #include "fp64_emu/df64.cuh"
+#include "fp64_emu/ozaki2_fp64.cuh"
 #include "fp64_emu/tc_fp64.cuh"
 #include "fp64_emu/tf72.cuh"
 #include "fp64_emu/ufp64.cuh"
@@ -1284,6 +1285,7 @@ __constant__ double c_fir_d[64];
 __constant__ int32_t c_fir_b1[64];
 __constant__ int32_t c_fir_b0[64];
 __constant__ tc_b_frag c_fir_tc_b[16][32];
+__device__ uint2 g_fir_oz2_b[kOzNumModuli][3][32];
 
 __global__ void k_fir64_native(const double* __restrict__ in, double* __restrict__ out, int n) {
     constexpr int BLOCK = 256;
@@ -1757,6 +1759,197 @@ inline void init_fir_constants(cuda::stream_ref stream) {
     cudaMemcpyToSymbolAsync(
         c_fir_tc_b, h_tc, sizeof(h_tc), 0, cudaMemcpyHostToDevice, stream.get()
     );
+
+    // Precompute shift-tiled Ozaki-II B-fragments for 64-tap 1D convolution (N=8 shifted cols,
+    // 3 K=32 tiles covering k = c + j in [0, 70]).
+    uint2 h_oz2[kOzNumModuli][3][32];
+    int64_t w_q54[64];
+    for (int j = 0; j < 64; ++j) {
+        w_q54[j] = static_cast<int64_t>(std::llround(h_d[j] * static_cast<double>(1LL << 54)));
+    }
+    for (int p = 0; p < kOzNumModuli; ++p) {
+        int8_t w_mod[64];
+        for (int j = 0; j < 64; ++j) w_mod[j] = oz2_mod_s8_premul(w_q54[j], p);
+        for (int tile = 0; tile < 3; ++tile) {
+            for (int lane = 0; lane < 32; ++lane) {
+                int col = lane >> 2;
+                int ltid = lane & 3;
+                auto pack4 = [&](int k_base) -> uint32_t {
+                    uint32_t word = 0u;
+                    for (int b = 0; b < 4; ++b) {
+                        int j = tile * 32 + k_base + b - col;
+                        uint32_t bv = (j >= 0 && j < 64) ? static_cast<uint8_t>(w_mod[j]) : 0u;
+                        word |= (bv << (8 * b));
+                    }
+                    return word;
+                };
+                h_oz2[p][tile][lane] = make_uint2(pack4(ltid * 4), pack4(16 + ltid * 4));
+            }
+        }
+    }
+    cudaMemcpyToSymbolAsync(
+        g_fir_oz2_b, h_oz2, sizeof(h_oz2), 0, cudaMemcpyHostToDevice, stream.get()
+    );
+}
+
+// Ozaki-II CRT 64-tap FIR (1,024 outputs/block = 8 warps x 128 outputs/warp via shift-tiled
+// M=16, N=8, K=32 INT8 Tensor Core MMAs across 15 coprime moduli, pre-multiplied B-fragments,
+// pure-FP32 90-bit CRT accumulation, PRMT residue packing, and coalesced STG.128 stores).
+static constexpr int kFirOz2BlockOut = 1024;
+static constexpr int kFirOz2Threads = 256;
+
+__global__ void
+k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int n, int32_t ex) {
+    constexpr int kStrideWords = (kFirOz2BlockOut + 96) / 4;  // 280 uint32_t/modulus (16.8 KB)
+    constexpr int kTotalPacks = (kFirOz2BlockOut + 64) / 4;   // 272 4-sample packs
+    __shared__ alignas(16) uint32_t s_res[kOzNumModuli][kStrideWords];
+
+    int base = blockIdx.x * kFirOz2BlockOut;
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+
+    _Pragma("unroll 1")
+    for (int pack_idx = tid; pack_idx < kTotalPacks; pack_idx += kFirOz2Threads) {
+        int i0 = base + pack_idx * 4;
+        double v0, v1, v2, v3;
+        if (i0 + 3 < n + 64) {
+            double2 d01 = *reinterpret_cast<const double2*>(&in[i0]);
+            double2 d23 = *reinterpret_cast<const double2*>(&in[i0 + 2]);
+            v0 = d01.x;
+            v1 = d01.y;
+            v2 = d23.x;
+            v3 = d23.y;
+        } else {
+            v0 = in[min(i0 + 0, n + 63)];
+            v1 = in[min(i0 + 1, n + 63)];
+            v2 = in[min(i0 + 2, n + 63)];
+            v3 = in[min(i0 + 3, n + 63)];
+        }
+        uint64_t b0 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v0, ex));
+        uint64_t b1 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v1, ex));
+        uint64_t b2 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v2, ex));
+        uint64_t b3 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v3, ex));
+        auto b0l = static_cast<uint32_t>(b0), b0h = static_cast<uint32_t>(b0 >> 32);
+        auto b1l = static_cast<uint32_t>(b1), b1h = static_cast<uint32_t>(b1 >> 32);
+        auto b2l = static_cast<uint32_t>(b2), b2h = static_cast<uint32_t>(b2 >> 32);
+        auto b3l = static_cast<uint32_t>(b3), b3h = static_cast<uint32_t>(b3 >> 32);
+
+        auto store_mod = [&]<int P>() {
+            uint32_t r0 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b0l, b0h)));
+            uint32_t r1 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b1l, b1h)));
+            uint32_t r2 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b2l, b2h)));
+            uint32_t r3 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b3l, b3h)));
+            uint32_t w01 = __byte_perm(r0, r1, 0x7740u);
+            uint32_t w23 = __byte_perm(r2, r3, 0x7740u);
+            s_res[P][pack_idx] = __byte_perm(w01, w23, 0x5410u);
+        };
+        store_mod.template operator()<0>();
+        store_mod.template operator()<1>();
+        store_mod.template operator()<2>();
+        store_mod.template operator()<3>();
+        store_mod.template operator()<4>();
+        store_mod.template operator()<5>();
+        store_mod.template operator()<6>();
+        store_mod.template operator()<7>();
+        store_mod.template operator()<8>();
+        store_mod.template operator()<9>();
+        store_mod.template operator()<10>();
+        store_mod.template operator()<11>();
+        store_mod.template operator()<12>();
+        store_mod.template operator()<13>();
+        store_mod.template operator()<14>();
+    }
+    __syncthreads();
+
+    int warp_out_base = warp_id * 128;
+    if (base + warp_out_base >= n) return;
+
+    int g = lane >> 2;
+    int ltid = lane & 3;
+    int w0 = (warp_out_base + g * 8) / 4 + ltid;
+    int w1 = (warp_out_base + (g + 8) * 8) / 4 + ltid;
+
+    oz2_crt_acc acc0, acc1, acc2, acc3;
+
+    auto run_mod = [&]<int P>() {
+        const uint32_t* base_u32 = &s_res[P][0];
+        int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+
+        uint2 b0 = __ldg(&g_fir_oz2_b[P][0][lane]);
+        oz2_mma_s8(
+            d0,
+            d1,
+            d2,
+            d3,
+            base_u32[w0],
+            base_u32[w1],
+            base_u32[w0 + 4],
+            base_u32[w1 + 4],
+            b0.x,
+            b0.y
+        );
+
+        uint2 b1 = __ldg(&g_fir_oz2_b[P][1][lane]);
+        oz2_mma_s8(
+            d0,
+            d1,
+            d2,
+            d3,
+            base_u32[w0 + 8],
+            base_u32[w1 + 8],
+            base_u32[w0 + 12],
+            base_u32[w1 + 12],
+            b1.x,
+            b1.y
+        );
+
+        uint2 b2 = __ldg(&g_fir_oz2_b[P][2][lane]);
+        oz2_mma_s8(d0, d1, d2, d3, base_u32[w0 + 16], base_u32[w1 + 16], 0u, 0u, b2.x, b2.y);
+
+        acc0.fold_premul<P>(d0);
+        acc1.fold_premul<P>(d1);
+        acc2.fold_premul<P>(d2);
+        acc3.fold_premul<P>(d3);
+    };
+
+    run_mod.template operator()<0>();
+    run_mod.template operator()<1>();
+    run_mod.template operator()<2>();
+    run_mod.template operator()<3>();
+    run_mod.template operator()<4>();
+    run_mod.template operator()<5>();
+    run_mod.template operator()<6>();
+    run_mod.template operator()<7>();
+    run_mod.template operator()<8>();
+    run_mod.template operator()<9>();
+    run_mod.template operator()<10>();
+    run_mod.template operator()<11>();
+    run_mod.template operator()<12>();
+    run_mod.template operator()<13>();
+    run_mod.template operator()<14>();
+
+    int32_t exp_scale = ex - 2 * kOzFracBits;
+    int out_idx0 = base + warp_out_base + g * 8 + ltid * 2;
+    {
+        double r0 = acc0.finalize(exp_scale);
+        double r1 = acc1.finalize(exp_scale);
+        if (out_idx0 + 1 < n) {
+            *reinterpret_cast<double2*>(&out[out_idx0]) = make_double2(r0, r1);
+        } else if (out_idx0 < n) {
+            out[out_idx0] = r0;
+        }
+    }
+    int out_idx1 = base + warp_out_base + (g + 8) * 8 + ltid * 2;
+    {
+        double r2 = acc2.finalize(exp_scale);
+        double r3 = acc3.finalize(exp_scale);
+        if (out_idx1 + 1 < n) {
+            *reinterpret_cast<double2*>(&out[out_idx1]) = make_double2(r2, r3);
+        } else if (out_idx1 < n) {
+            out[out_idx1] = r2;
+        }
+    }
 }
 
 }  // namespace fp64_emu::workloads
