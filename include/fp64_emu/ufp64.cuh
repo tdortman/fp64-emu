@@ -154,7 +154,8 @@ __device__ __forceinline__ ufp64 ufp64_add(ufp64 a, ufp64 b) {
     int32_t e_sml = swap ? a.exp : b.exp;
 
     auto diff = static_cast<uint32_t>(e_big - e_sml);
-    int64_t aligned = (diff < 63u) ? (m_sml >> diff) : 0LL;
+    int64_t aligned;
+    asm("shr.s64 %0, %1, %2;" : "=l"(aligned) : "l"(m_sml), "r"(diff));
     int64_t sum = m_big + aligned;
     return ufp64_norm(sum, e_big);
 }
@@ -166,9 +167,10 @@ __device__ __forceinline__ ufp64 ufp64_sub(ufp64 a, ufp64 b) {
 // Fused multiply-add keeping a 61-bit intermediate product before alignment with c.
 __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
     int64_t p = smul62_hi61(a.m, b.m);
-    bool big = (static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32))) >= (1u << 30));
+    auto p_hi = static_cast<int32_t>(p >> 32);
+    bool big = (static_cast<uint32_t>(abs(p_hi)) >= (1u << 30));
     int64_t pm = big ? (p >> 1) : p;
-    int32_t e_p = (p == 0LL) ? kUfp64ZeroExp : (a.exp + b.exp + (big ? 1 : 0));
+    int32_t e_p = (p_hi == 0) ? kUfp64ZeroExp : (a.exp + b.exp + (big ? 1 : 0));
 
     bool swap = (e_p < c.exp);
     int64_t m_big = swap ? c.m : pm;
@@ -177,7 +179,8 @@ __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
     int32_t e_sml = swap ? e_p : c.exp;
 
     auto diff = static_cast<uint32_t>(e_big - e_sml);
-    int64_t aligned = (diff < 63u) ? (m_sml >> diff) : 0LL;
+    int64_t aligned;
+    asm("shr.s64 %0, %1, %2;" : "=l"(aligned) : "l"(m_sml), "r"(diff));
     int64_t sum = m_big + aligned;
     return ufp64_norm(sum, e_big);
 }
@@ -204,22 +207,18 @@ __device__ __forceinline__ int64_t smul62_by_q29(int64_t a, int32_t r_q30) {
 }
 
 // Compute a 23-bit signed Q2.30 reciprocal seed for the normalised mantissa
-// m_norm in [1, 2) via FP32 MUFU.RCP (avoids MUFU.RCP64H's 20-bit limit and
-// eliminates exponent alignment branches).
+// |m| in [2^61, 2^62) via FP32 MUFU.RCP, keeping sign directly in the FP32 bits.
 __device__ __forceinline__ int32_t ufp64_rcp_seed_q30(int64_t m) {
-    int64_t s64 = m >> 63;
-    auto mag = static_cast<uint64_t>((m ^ s64) - s64);
-    auto mag_hi = static_cast<uint32_t>(mag >> 32);
-    uint32_t fbits = 0x3F800000u | ((mag_hi >> 6) & 0x007FFFFFu);
+    auto m_hi = static_cast<int32_t>(m >> 32);
+    auto mag_hi = static_cast<uint32_t>(abs(m_hi));
+    uint32_t fbits = ((mag_hi >> 6) + 0x3F000000u) | (static_cast<uint32_t>(m_hi) & 0x80000000u);
     float r0f;
     asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r0f) : "f"(__uint_as_float(fbits)));
-    int32_t r0_u = __float2int_rn(r0f * 1073741824.0f);
-    auto s32 = static_cast<int32_t>(s64);
-    return (r0_u ^ s32) - s32;
+    return __float2int_rn(r0f * 1073741824.0f);
 }
 
-// Reciprocal 1/b via 23-bit FP32 MUFU.RCP seed + one cubic step (1 + e + e^2).
-// Total cost: 5 IMAD.WIDE.S32, max 1 ULP IEEE FP64.
+// Reciprocal 1/b via 23-bit FP32 MUFU.RCP seed + one cubic step r0 * (1 + e + e^2).
+// Total cost: 4 IMAD.WIDE.S32, max 1 ULP IEEE FP64.
 __device__ __forceinline__ ufp64 ufp64_rcp(ufp64 b) {
     int32_t r0_q30 = ufp64_rcp_seed_q30(b.m);
     int64_t br_q61 = smul62_by_q30(b.m, r0_q30);
@@ -228,58 +227,62 @@ __device__ __forceinline__ ufp64 ufp64_rcp(ufp64 b) {
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t e2_q61 = e2_raw >> 31;
+    int64_t delta_q61 = e_q61 + (e2_raw >> 31);
 
-    int64_t fac_q61 = (1LL << 61) + e_q61 + e2_q61;
-    int64_t p = smul62_by_q29(fac_q61, r0_q30);
+    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    int64_t dy;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(dy) : "r"(delta_32), "r"(r0_q30));
+    int64_t p = (static_cast<int64_t>(r0_q30) << 32) + (dy >> 21);
     bool big = (static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32))) >= (1u << 30));
     return {big ? (p >> 1) : p, -b.exp - 1 + (big ? 1 : 0)};
 }
 
-// Division a/b overlapping q0 = a*r0 with br = b*r0 and e^2 (8 IMAD.WIDE.S32, max 1 ULP).
+// Division a/b overlapping q0 = a*r0 with br = b*r0 and applying delta in 1 IMAD.WIDE
+// (6 IMAD.WIDE.S32 total, max 1 ULP IEEE FP64).
 __device__ __forceinline__ ufp64 ufp64_div(ufp64 a, ufp64 b) {
     if (a.m == 0LL) return {0LL, kUfp64ZeroExp};
     int32_t r0_q30 = ufp64_rcp_seed_q30(b.m);
 
     int64_t br_q61 = smul62_by_q30(b.m, r0_q30);
-    int64_t q0_raw = smul62_by_q29(a.m, r0_q30);
+    int64_t q0_raw = smul62_by_q30(a.m, r0_q30);
 
     int64_t e_q61 = (1LL << 61) - br_q61;
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t e2_q61 = e2_raw >> 31;
-    int64_t fac_q61 = (1LL << 61) + e_q61 + e2_q61;
+    int64_t delta_q61 = e_q61 + (e2_raw >> 31);
 
-    bool qbig = (static_cast<uint32_t>(abs(static_cast<int32_t>(q0_raw >> 32))) >= (1u << 30));
-    int64_t q0_m = qbig ? (q0_raw >> 1) : q0_raw;
-    int32_t q0_exp = a.exp - b.exp - 1 + (qbig ? 1 : 0);
+    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto q0_hi = static_cast<int32_t>((q0_raw + 0x80000000LL) >> 32);
+    int64_t qd;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(qd) : "r"(q0_hi), "r"(delta_32));
+    int64_t p = q0_raw + (qd >> 21);
 
-    int64_t p = smul62_hi61(q0_m, fac_q61);
+    int32_t exp = a.exp - b.exp;
     auto pmag_hi = static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32)));
-    if (pmag_hi >= (1u << 30)) {
-        return {p >> 1, q0_exp + 1};
-    }
     if (pmag_hi < (1u << 29)) {
-        return {p << 1, q0_exp - 1};
+        return {p << 1, exp - 1};
     }
-    return {p, q0_exp};
+    if (pmag_hi >= (1u << 30)) {
+        return {p >> 1, exp + 1};
+    }
+    return {p, exp};
 }
 
 // Inverse square root 1/sqrt(a) via 23-bit FP32 MUFU.RSQ seed + one cubic step
-// (1 + e/2 + 3e^2/8). Total cost: 7 IMAD.WIDE.S32, max 1 ULP IEEE FP64.
+// y0 * (1 + e/2 + 3e^2/8). Total cost: 6 IMAD.WIDE.S32, max 1 ULP IEEE FP64.
 __device__ __forceinline__ ufp64 ufp64_rsqrt(ufp64 a) {
     auto mag_hi = static_cast<uint32_t>(static_cast<uint64_t>(a.m) >> 32);
-    auto odd = static_cast<uint32_t>(a.exp & 1);
+    int32_t odd = a.exp & 1;
     int32_t half_exp = a.exp >> 1;
-    uint32_t fbits = (0x3F800000u + (odd << 23)) | ((mag_hi >> 6) & 0x007FFFFFu);
+    uint32_t fbits = (mag_hi >> 6) + (odd ? 0x3F800000u : 0x3F000000u);
     float y0f;
     asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0f) : "f"(__uint_as_float(fbits)));
     int32_t y0_q30 = __float2int_rn(y0f * 1073741824.0f);
 
     int64_t y2_q60;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(y2_q60) : "r"(y0_q30), "r"(y0_q30));
-    int64_t y2_adj = odd ? (y2_q60 << 1) : y2_q60;
+    int64_t y2_adj = y2_q60 << odd;
 
     auto a0 = static_cast<int32_t>(a.m);
     auto a1 = static_cast<int32_t>((a.m + 0x80000000LL) >> 32);
@@ -296,21 +299,23 @@ __device__ __forceinline__ ufp64 ufp64_rsqrt(ufp64 a) {
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
     auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
-    int32_t term2 = (e2_32 * 3) >> 3;
+    int64_t delta_q61 = (e_q61 >> 1) + ((e2_32 * 3) >> 3);
 
-    int64_t fac_q61 = (1LL << 61) + (e_q61 >> 1) + term2;
-    int64_t p = smul62_by_q29(fac_q61, y0_q30);
+    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    int64_t dy;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(dy) : "r"(delta_32), "r"(y0_q30));
+    int64_t p = (static_cast<int64_t>(y0_q30) << 32) + (dy >> 21);
     bool big = (static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32) >= (1u << 30));
     return {big ? (p >> 1) : p, -half_exp - 1 + (big ? 1 : 0)};
 }
 
-// Square root sqrt(a) = (m_adj * y0) * fac * 2^half_exp (8 IMAD.WIDE.S32, max 1 ULP).
+// Square root sqrt(a) = s0 + s0 * delta (6 IMAD.WIDE.S32 total, max 1 ULP IEEE FP64).
 __device__ __forceinline__ ufp64 ufp64_sqrt(ufp64 a) {
     if (a.m == 0LL) return {0LL, kUfp64ZeroExp};
     auto mag_hi = static_cast<uint32_t>(static_cast<uint64_t>(a.m) >> 32);
-    auto odd = static_cast<uint32_t>(a.exp & 1);
+    int32_t odd = a.exp & 1;
     int32_t half_exp = a.exp >> 1;
-    uint32_t fbits = (0x3F800000u + (odd << 23)) | ((mag_hi >> 6) & 0x007FFFFFu);
+    uint32_t fbits = (mag_hi >> 6) + (odd ? 0x3F800000u : 0x3F000000u);
     float y0f;
     asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0f) : "f"(__uint_as_float(fbits)));
     int32_t y0_q30 = __float2int_rn(y0f * 1073741824.0f);
@@ -324,10 +329,14 @@ __device__ __forceinline__ ufp64 ufp64_sqrt(ufp64 a) {
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
     auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
-    int32_t term2 = (e2_32 * 3) >> 3;
+    int64_t delta_q61 = (e_q61 >> 1) + ((e2_32 * 3) >> 3);
 
-    int64_t fac_q61 = (1LL << 61) + (e_q61 >> 1) + term2;
-    int64_t p = smul62_hi61(s0_q61, fac_q61);
+    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto s0_hi = static_cast<int32_t>((s0_q61 + 0x80000000LL) >> 32);
+    int64_t sd;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(sd) : "r"(s0_hi), "r"(delta_32));
+    int64_t p = s0_q61 + (sd >> 21);
+
     auto pmag_hi = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
     if (pmag_hi >= (1u << 30)) {
         return {p >> 1, half_exp + 1};

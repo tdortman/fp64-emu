@@ -25,24 +25,31 @@ __device__ __forceinline__ bool ieee_double_is_special(double x) {
 }
 
 // Convert IEEE-754 double to signed Q(63-FRAC).FRAC scaled by 2^(-e_shared).
-// Requires x == 0 or e_shared >= exp(x).
+// Branch-free for FRAC in [52, 62]; handles any |x| < 2^(e_shared + 63 - FRAC).
 template <int FRAC = kBfpFracBits>
 __device__ __forceinline__ int64_t double_to_bfp64(double x, int32_t e_shared) {
     auto bits = static_cast<uint64_t>(__double_as_longlong(x));
     auto hi = static_cast<uint32_t>(bits >> 32);
     auto lo = static_cast<uint32_t>(bits);
     uint32_t raw_exp = (hi >> 20) & 0x7FFu;
-    if (raw_exp == 0u) return 0LL;
 
     int32_t e = static_cast<int32_t>(raw_exp) - 1023;
     uint64_t mant = (static_cast<uint64_t>((hi & 0x000FFFFFu) | 0x00100000u) << 32) | lo;
-    int32_t shift = (FRAC - 52) - (e_shared - e);
     uint64_t mag;
-    if (shift >= 0) {
-        mag = mant << shift;
+    if constexpr (FRAC >= 52 && FRAC <= 62) {
+        uint64_t shifted = mant << 10;
+        auto rshift = static_cast<uint32_t>((62 - FRAC) + (e_shared - e));
+        asm("shr.u64 %0, %1, %2;" : "=l"(mag) : "l"(shifted), "r"(rshift));
+        mag = (raw_exp == 0u) ? 0ULL : mag;
     } else {
-        auto rshift = static_cast<uint32_t>(-shift);
-        mag = (rshift < 63u) ? (mant >> rshift) : 0ULL;
+        if (raw_exp == 0u) return 0LL;
+        int32_t shift = (FRAC - 52) - (e_shared - e);
+        if (shift >= 0) {
+            mag = mant << shift;
+        } else {
+            auto rshift = static_cast<uint32_t>(-shift);
+            mag = (rshift < 63u) ? (mant >> rshift) : 0ULL;
+        }
     }
     auto s64 = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(hi) >> 31));
     return static_cast<int64_t>((mag ^ s64) - s64);
@@ -51,26 +58,23 @@ __device__ __forceinline__ int64_t double_to_bfp64(double x, int32_t e_shared) {
 // Convert signed Q(63-FRAC).FRAC scaled by 2^(-e_shared) back to IEEE-754 double.
 template <int FRAC = kBfpFracBits>
 __device__ __forceinline__ double bfp64_to_double(int64_t val, int32_t e_shared) {
-    if (val == 0LL) return 0.0;
+    if (__builtin_expect(val == 0LL, 0)) return 0.0;
     int64_t s64 = val >> 63;
     auto mag = static_cast<uint64_t>((val ^ s64) - s64);
     uint64_t sign_bit = static_cast<uint64_t>(s64) & 0x8000000000000000ULL;
 
     int lz = __clzll(mag);
-    int bit_pos = 63 - lz;
-    int32_t exp = e_shared + (bit_pos - FRAC);
-
-    int lshift = lz - 2;
-    uint64_t norm = (lshift >= 0) ? (mag << lshift) : (mag >> (-lshift));
+    int32_t exp = e_shared + (63 - FRAC) - lz;
+    uint64_t norm = __builtin_expect(lz >= 2, 1) ? (mag << (lz - 2)) : (mag >> (2 - lz));
 
     uint64_t rounded = norm + 0xFFULL + ((norm >> 9) & 1ULL);
-    if (rounded >= (1ULL << 62)) {
-        rounded >>= 1;
-        exp += 1;
-    }
+    bool carry = (rounded >= (1ULL << 62));
+    rounded = carry ? (rounded >> 1) : rounded;
+    exp += carry ? 1 : 0;
+
     int32_t biased = exp + 1023;
-    if (biased <= 0) return __longlong_as_double(static_cast<long long>(sign_bit));
-    if (biased >= 2047) {
+    if (__builtin_expect(static_cast<uint32_t>(biased - 1) >= 2046u, 0)) {
+        if (biased <= 0) return __longlong_as_double(static_cast<long long>(sign_bit));
         return __longlong_as_double(static_cast<long long>(sign_bit | 0x7FF0000000000000ULL));
     }
 
@@ -94,15 +98,15 @@ __device__ __forceinline__ int64_t bfp64_mul(int64_t a, int64_t b) {
     bfp64_split(a, a1, a0);
     bfp64_split(b, b1, b0);
 
-    int64_t mid;
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));
+    constexpr int kHiShift = 64 - FRAC;
+    constexpr int kMidShift = FRAC - 32;
+    int64_t mid = 1LL << (kMidShift - 1);
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
     int64_t prod_hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(prod_hi) : "r"(a1), "r"(b1));
 
-    constexpr int kHiShift = 64 - FRAC;
-    constexpr int kMidShift = FRAC - 32;
-    return (prod_hi << kHiShift) + ((mid + (1LL << (kMidShift - 1))) >> kMidShift);
+    return (prod_hi << kHiShift) + (mid >> kMidShift);
 }
 
 // Split-accumulator for K-term dot products, stencils, and polynomials.
