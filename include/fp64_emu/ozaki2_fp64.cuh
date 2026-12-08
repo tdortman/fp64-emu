@@ -125,23 +125,23 @@ __host__ __device__ constexpr uint32_t oz2_pow_hi_premul(int p) {
     return kTab[p];
 }
 
-__host__ __device__ constexpr int32_t oz2_inv21(int p) {
+__host__ __device__ constexpr int32_t oz2_inv22(int p) {
     constexpr int32_t kTab[kOzNumModuli] = {
-        8192,
-        8224,
-        8289,
-        8355,
-        8490,
-        8702,
-        8775,
-        9001,
-        9158,
-        9239,
-        9404,
-        9664,
-        9939,
-        10538,
-        10645,
+        16384,
+        16448,
+        16578,
+        16710,
+        16981,
+        17404,
+        17549,
+        18001,
+        18316,
+        18477,
+        18809,
+        19329,
+        19878,
+        21077,
+        21291,
     };
     return kTab[p];
 }
@@ -299,7 +299,8 @@ static constexpr int64_t kOzMantM = 3968168847609103120LL;
 static constexpr int32_t kOzExpM = 117;
 
 // Reduce balanced-7 limbs {bal_lo, bal_hi} = tc_to_bal7(x) modulo oz2_mod(P) into [-128, 127].
-// When PreMulB is true, folds oz2_inv_m(P) into the DP4A weights at zero extra instruction cost.
+// When PreMulB is true, folds oz2_inv_m(P) into the DP4A weights at zero extra instruction cost
+// for P != 1. Barrett-22 rounding is proven strictly within [-128, 127] across all valid inputs.
 template <int P, bool PreMulB = false>
 __device__ __forceinline__ int8_t oz2_mod_s8(uint32_t bal_lo, uint32_t bal_hi) {
     if constexpr (P == 0) {
@@ -310,16 +311,25 @@ __device__ __forceinline__ int8_t oz2_mod_s8(uint32_t bal_lo, uint32_t bal_hi) {
         } else {
             return static_cast<int8_t>(bal_lo);
         }
+    } else if constexpr (P == 1 && PreMulB) {
+        // For m=255 with PreMulB, direct weights (-118) can reach |t|=105,728 where Barrett-22
+        // may hit +-128; reduce with base weights first (|t0| <= 896), then multiply by -118.
+        constexpr int32_t kInv = oz2_inv22(1);
+        int32_t t0 = __dp4a(static_cast<int32_t>(bal_lo), 0x01010101, 0);
+        t0 = __dp4a(static_cast<int32_t>(bal_hi), 0x00010101, t0);
+        int32_t r0 = t0 - ((t0 * kInv + (1 << 21)) >> 22) * 255;
+        int32_t t1 = r0 * oz2_inv_m(1);
+        return static_cast<int8_t>(t1 - ((t1 * kInv + (1 << 21)) >> 22) * 255);
     } else {
         constexpr int32_t kPowLo =
             static_cast<int32_t>(PreMulB ? oz2_pow_lo_premul(P) : oz2_pow_lo(P));
         constexpr int32_t kPowHi =
             static_cast<int32_t>(PreMulB ? oz2_pow_hi_premul(P) : oz2_pow_hi(P));
-        constexpr int32_t kInv = oz2_inv21(P);
+        constexpr int32_t kInv = oz2_inv22(P);
         constexpr int32_t kMod = oz2_mod(P);
         int32_t t = __dp4a(static_cast<int32_t>(bal_lo), kPowLo, 0);
         t = __dp4a(static_cast<int32_t>(bal_hi), kPowHi, t);
-        int32_t q = (t * kInv + (1 << 20)) >> 21;
+        int32_t q = (t * kInv + (1 << 21)) >> 22;
         return static_cast<int8_t>(t - q * kMod);
     }
 }
