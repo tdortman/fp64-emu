@@ -8,4 +8,22 @@ test_accuracy = executable(
     install: false,
 )
 
+test_edge_cases = executable(
+    'test-edge-cases',
+    'test_edge_cases.cu',
+    dependencies: [fp64_emu_dep, gtest_main_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
+test_cccl_vectors = executable(
+    'test-cccl-vectors',
+    'test_cccl_vectors.cu',
+    dependencies: [fp64_emu_dep, gtest_main_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
 test('accuracy', test_accuracy, protocol: 'gtest')
+test('edge-cases', test_edge_cases, protocol: 'gtest')
+test('cccl-vectors', test_cccl_vectors, protocol: 'gtest')
