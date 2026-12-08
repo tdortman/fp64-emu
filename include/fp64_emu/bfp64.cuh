@@ -64,17 +64,22 @@ __device__ __forceinline__ double bfp64_to_double(int64_t val, int32_t e_shared)
     uint64_t sign_bit = static_cast<uint64_t>(s64) & 0x8000000000000000ULL;
 
     int lz = __clzll(mag);
-    int32_t exp = e_shared + (63 - FRAC) - lz;
+    int32_t raw_exp = e_shared + (63 - FRAC) - lz;
     uint64_t norm = __builtin_expect(lz >= 2, 1) ? (mag << (lz - 2)) : (mag >> (2 - lz));
 
     uint64_t rounded = norm + 0xFFULL + ((norm >> 9) & 1ULL);
     bool carry = (rounded >= (1ULL << 62));
     rounded = carry ? (rounded >> 1) : rounded;
-    exp += carry ? 1 : 0;
-
-    int32_t biased = exp + 1023;
+    int32_t biased = raw_exp + (carry ? 1 : 0) + 1023;
     if (__builtin_expect(static_cast<uint32_t>(biased - 1) >= 2046u, 0)) {
-        if (biased <= 0) return __longlong_as_double(static_cast<long long>(sign_bit));
+        if (biased <= 0) {
+            // Round directly from un-shifted norm using pre-carry raw_exp (no double-rounding).
+            int shift = -1013 - raw_exp;
+            if (shift >= 63) return __longlong_as_double(static_cast<long long>(sign_bit));
+            uint64_t sub =
+                (norm + (1ULL << (shift - 1)) - 1ULL + ((norm >> shift) & 1ULL)) >> shift;
+            return __longlong_as_double(static_cast<long long>(sign_bit | sub));
+        }
         return __longlong_as_double(static_cast<long long>(sign_bit | 0x7FF0000000000000ULL));
     }
 
@@ -169,15 +174,16 @@ struct bfp64_split_acc {
 };
 
 // Compute warp-shared max exponent and check whether all 32 lanes stay within
-// max_spread with no NaN/Inf values.
+// max_spread with no NaN, Inf, or subnormal values.
 __device__ __forceinline__ bool bfp64_warp_check(double x, int max_spread, int32_t& e_shared) {
     auto bits = static_cast<uint64_t>(__double_as_longlong(x));
     auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
     bool special = (raw_exp == 0x7FFu);
+    bool subnormal = (raw_exp == 0u) && ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL);
     bool nonzero = (raw_exp != 0u);
     int32_t e = nonzero ? (static_cast<int32_t>(raw_exp) - 1023) : -2000;
     e_shared = __reduce_max_sync(0xFFFFFFFFu, e);
-    bool bad = special || (nonzero && (e_shared - e > max_spread));
+    bool bad = special || subnormal || (nonzero && (e_shared - e > max_spread));
     return !__any_sync(0xFFFFFFFFu, bad);
 }
 
