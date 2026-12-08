@@ -117,31 +117,30 @@ __device__ __forceinline__ int64_t smul62_hi61(int64_t a, int64_t b) {
 // Normalise product with |p| in [2^61, 2^63) into [2^61, 2^62) without __clzll.
 __device__ __forceinline__ ufp64 ufp64_mul(ufp64 a, ufp64 b) {
     int64_t p = smul62_hi61(a.m, b.m);
-    int64_t s64 = p >> 63;
-    auto mag = static_cast<uint64_t>((p ^ s64) - s64);
-    auto mag_hi = static_cast<uint32_t>(mag >> 32);
-    bool big = (mag_hi >= (1u << 30));
+    auto p_hi = static_cast<int32_t>(p >> 32);
+    bool big = (static_cast<uint32_t>(abs(p_hi)) >= (1u << 30));
     int64_t m_norm = big ? (p >> 1) : p;
     int32_t e_norm = a.exp + b.exp + (big ? 1 : 0);
     return {m_norm, (p == 0LL) ? kUfp64ZeroExp : e_norm};
 }
 
 // Normalise arbitrary signed mantissa (|s| < 2^63) into [2^61, 2^62).
-// Fast paths avoid the 16/SM/clk FLO (__clzll) instruction when no cancellation occurs.
+// Fast paths test 32-bit |s >> 32| (single IABS) to avoid both 64-bit abs and
+// the 16/SM/clk FLO (__clzll) instruction when no cancellation occurs.
 __device__ __forceinline__ ufp64 ufp64_norm(int64_t s, int32_t exp) {
-    int64_t s64 = s >> 63;
-    auto mag = static_cast<uint64_t>((s ^ s64) - s64);
-    auto mag_hi = static_cast<uint32_t>(mag >> 32);
+    auto hi_abs = static_cast<uint32_t>(abs(static_cast<int32_t>(s >> 32)));
 
-    if (__builtin_expect((mag_hi >= (1u << 29)) && (mag_hi < (1u << 30)), 1)) {
+    if (__builtin_expect((hi_abs > (1u << 29)) && (hi_abs < (1u << 30)), 1)) {
         return {s, exp};
     }
-    if (__builtin_expect(mag_hi >= (1u << 30), 1)) {
+    if (__builtin_expect(hi_abs >= (1u << 30), 1)) {
         return {s >> 1, exp + 1};
     }
-    if (mag == 0ULL) {
+    if (s == 0LL) {
         return {0LL, kUfp64ZeroExp};
     }
+    int64_t s64 = s >> 63;
+    auto mag = static_cast<uint64_t>((s ^ s64) - s64);
     int lz = __clzll(mag);
     int shift = lz - 2;
     return {s << shift, exp - shift};
@@ -167,9 +166,7 @@ __device__ __forceinline__ ufp64 ufp64_sub(ufp64 a, ufp64 b) {
 // Fused multiply-add keeping a 61-bit intermediate product before alignment with c.
 __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
     int64_t p = smul62_hi61(a.m, b.m);
-    int64_t s64 = p >> 63;
-    auto mag = static_cast<uint64_t>((p ^ s64) - s64);
-    bool big = (static_cast<uint32_t>(mag >> 32) >= (1u << 30));
+    bool big = (static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32))) >= (1u << 30));
     int64_t pm = big ? (p >> 1) : p;
     int32_t e_p = (p == 0LL) ? kUfp64ZeroExp : (a.exp + b.exp + (big ? 1 : 0));
 
@@ -235,9 +232,7 @@ __device__ __forceinline__ ufp64 ufp64_rcp(ufp64 b) {
 
     int64_t fac_q61 = (1LL << 61) + e_q61 + e2_q61;
     int64_t p = smul62_by_q29(fac_q61, r0_q30);
-    int64_t s64 = p >> 63;
-    auto mag = static_cast<uint64_t>((p ^ s64) - s64);
-    bool big = (static_cast<uint32_t>(mag >> 32) >= (1u << 30));
+    bool big = (static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32))) >= (1u << 30));
     return {big ? (p >> 1) : p, -b.exp - 1 + (big ? 1 : 0)};
 }
 
@@ -256,16 +251,12 @@ __device__ __forceinline__ ufp64 ufp64_div(ufp64 a, ufp64 b) {
     int64_t e2_q61 = e2_raw >> 31;
     int64_t fac_q61 = (1LL << 61) + e_q61 + e2_q61;
 
-    int64_t qs = q0_raw >> 63;
-    auto qmag = static_cast<uint64_t>((q0_raw ^ qs) - qs);
-    bool qbig = (static_cast<uint32_t>(qmag >> 32) >= (1u << 30));
+    bool qbig = (static_cast<uint32_t>(abs(static_cast<int32_t>(q0_raw >> 32))) >= (1u << 30));
     int64_t q0_m = qbig ? (q0_raw >> 1) : q0_raw;
     int32_t q0_exp = a.exp - b.exp - 1 + (qbig ? 1 : 0);
 
     int64_t p = smul62_hi61(q0_m, fac_q61);
-    int64_t ps = p >> 63;
-    auto pmag = static_cast<uint64_t>((p ^ ps) - ps);
-    auto pmag_hi = static_cast<uint32_t>(pmag >> 32);
+    auto pmag_hi = static_cast<uint32_t>(abs(static_cast<int32_t>(p >> 32)));
     if (pmag_hi >= (1u << 30)) {
         return {p >> 1, q0_exp + 1};
     }
@@ -304,8 +295,8 @@ __device__ __forceinline__ ufp64 ufp64_rsqrt(ufp64 a) {
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t e2_q61 = e2_raw >> 31;
-    int64_t term2 = (e2_q61 + (e2_q61 << 1)) >> 3;
+    auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
+    int32_t term2 = (e2_32 * 3) >> 3;
 
     int64_t fac_q61 = (1LL << 61) + (e_q61 >> 1) + term2;
     int64_t p = smul62_by_q29(fac_q61, y0_q30);
@@ -332,8 +323,8 @@ __device__ __forceinline__ ufp64 ufp64_sqrt(ufp64 a) {
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t e2_q61 = e2_raw >> 31;
-    int64_t term2 = (e2_q61 + (e2_q61 << 1)) >> 3;
+    auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
+    int32_t term2 = (e2_32 * 3) >> 3;
 
     int64_t fac_q61 = (1LL << 61) + (e_q61 >> 1) + term2;
     int64_t p = smul62_hi61(s0_q61, fac_q61);

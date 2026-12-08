@@ -108,4 +108,48 @@ struct tc_fp64_acc {
     }
 };
 
+// Reduce-scatter 4 independent tc_fp64_acc tiles across each 4-lane quad so lane
+// (lane & 3) == t receives the exact Q1.54 sum for tile t (both row g and row g + 8).
+// Uses 6 64-bit shuffles instead of 16 (2.67x less shuffle and ALU traffic than 4x finalize_pair).
+__device__ __forceinline__ void tc_finalize_quad4(
+    const tc_fp64_acc& acc0,
+    const tc_fp64_acc& acc1,
+    const tc_fp64_acc& acc2,
+    const tc_fp64_acc& acc3,
+    int64_t& out_lo,
+    int64_t& out_hi,
+    int lane
+) {
+    int tid = lane & 3;
+    auto scale = [tid](int32_t d_lo, int32_t d_hi) -> int64_t {
+        int64_t pair = static_cast<int64_t>(d_lo) + (static_cast<int64_t>(d_hi) << 8);
+        return (tid == 0) ? (pair >> 8) : (pair << (16 * tid - 8));
+    };
+
+    int64_t c0_lo = scale(acc0.d0, acc0.d1), c0_hi = scale(acc0.d2, acc0.d3);
+    int64_t c1_lo = scale(acc1.d0, acc1.d1), c1_hi = scale(acc1.d2, acc1.d3);
+    int64_t c2_lo = scale(acc2.d0, acc2.d1), c2_hi = scale(acc2.d2, acc2.d3);
+    int64_t c3_lo = scale(acc3.d0, acc3.d1), c3_hi = scale(acc3.d2, acc3.d3);
+
+    bool odd = (tid & 1) != 0;
+    int64_t a_lo = odd ? c1_lo : c0_lo;
+    int64_t b_lo = odd ? c3_lo : c2_lo;
+    a_lo += __shfl_xor_sync(0xFFFFFFFFu, odd ? c0_lo : c1_lo, 1);
+    b_lo += __shfl_xor_sync(0xFFFFFFFFu, odd ? c2_lo : c3_lo, 1);
+
+    int64_t a_hi = odd ? c1_hi : c0_hi;
+    int64_t b_hi = odd ? c3_hi : c2_hi;
+    a_hi += __shfl_xor_sync(0xFFFFFFFFu, odd ? c0_hi : c1_hi, 1);
+    b_hi += __shfl_xor_sync(0xFFFFFFFFu, odd ? c2_hi : c3_hi, 1);
+
+    bool hi_half = (tid & 2) != 0;
+    int64_t sum_lo =
+        (hi_half ? b_lo : a_lo) + __shfl_xor_sync(0xFFFFFFFFu, hi_half ? a_lo : b_lo, 2);
+    int64_t sum_hi =
+        (hi_half ? b_hi : a_hi) + __shfl_xor_sync(0xFFFFFFFFu, hi_half ? a_hi : b_hi, 2);
+
+    out_lo = (sum_lo + 32LL) >> 6;
+    out_hi = (sum_hi + 32LL) >> 6;
+}
+
 }  // namespace fp64_emu
