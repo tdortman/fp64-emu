@@ -739,6 +739,7 @@ int main() try {
         cudaMemsetAsync(d_got.data(), 0, sizeof(double) * total, stream.get());
 
         const int gz_blocks = (NZ - 2 + kZChunk - 1) / kZChunk;
+        const int gz_blocks_bfp = (NZ - 2 + kZChunkBfp - 1) / kZChunkBfp;
         constexpr int32_t kEx = 2;
 
         auto cfg_nat = cuda::make_config(
@@ -767,7 +768,7 @@ int main() try {
         auto ref_int = extract_interior(h_ref);
 
         auto cfg_bfp = cuda::make_config(
-            cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks)),
+            cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks_bfp)),
             cuda::block_dims<256>()
         );
         cuda::launch(

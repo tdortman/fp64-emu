@@ -109,6 +109,7 @@ static void bench_stencil27(nvbench::state& state) {
     state.add_global_memory_writes<double>(interior);
 
     const int gz_blocks = (NZ - 2 + kZChunk - 1) / kZChunk;
+    const int gz_blocks_bfp = (NZ - 2 + kZChunkBfp - 1) / kZChunkBfp;
     constexpr int32_t kEx = 2;  // inputs in [0.5, 2.5] < 2^2
 
     state.exec([&](nvbench::launch& launch) {
@@ -121,7 +122,7 @@ static void bench_stencil27(nvbench::state& state) {
             cuda::launch(s, cfg, k_stencil27_native_zstream, d_in.data(), d_out.data(), NX, NY, NZ);
         } else if (method == "BFP64_ZStream_58b") {
             auto cfg = cuda::make_config(
-                cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks)),
+                cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks_bfp)),
                 cuda::block_dims<256>()
             );
             cuda::launch(

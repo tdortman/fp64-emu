@@ -344,6 +344,8 @@ __constant__ int32_t c_st_b0[28];
 __constant__ tc_b_frag c_st_tc_b[7][32];
 
 static constexpr int kZChunk = 32;
+static constexpr int kZChunkBfp =
+    20;  // 13 slabs x 128 XY tiles = 1,664 blocks (99.0% on 70 SMs x 4)
 
 __global__ void k_stencil27_native_zstream(
     const double* __restrict__ in,
@@ -409,8 +411,9 @@ __global__ void k_stencil27_native_zstream(
     }
 }
 
-// 2.5D Z-streaming BFP64 stencil: BX=64, BY=8 (256 threads, 1 warp/row), packed int2
-// LDS.128, 4-plane circular buffer with register prefetching and 1 barrier per Z-slice.
+// 2.5D Z-streaming BFP64 stencil: BX=64, BY=8 (256 threads, 4 blocks/SM = 32 warps/SM),
+// 16-byte aligned LDG.128 + STS.128 plane loads, packed int2 LDS.128, 4-plane circular
+// buffer with 1 barrier/slice, and 1-shuffle coalesced STG.128 output stores.
 __global__ void k_stencil27_bfp64_zstream(
     const double* __restrict__ in,
     double* __restrict__ out,
@@ -420,6 +423,8 @@ __global__ void k_stencil27_bfp64_zstream(
     int32_t ex
 ) {
     constexpr int BX = 64, BY = 8, STRIDE_X = BX + 4;
+    constexpr int PAIRS_X = (BX + 2) / 2;            // 33 double2 pairs per row
+    constexpr int kPlanePairs = (BY + 2) * PAIRS_X;  // 10 * 33 = 330 <= 2 * 256
     __shared__ alignas(16) int2 tile[4][BY + 2][STRIDE_X];
 
     int tid = threadIdx.x;
@@ -427,38 +432,55 @@ __global__ void k_stencil27_bfp64_zstream(
     int tx = tid & 31;
     int base_x = blockIdx.x * BX;
     int base_y = blockIdx.y * BY;
-    int z_start = blockIdx.z * kZChunk + 1;
-    int z_end = min(z_start + kZChunk, nz - 1);
+    int z_start = blockIdx.z * kZChunkBfp + 1;
+    int z_end = min(z_start + kZChunkBfp, nz - 1);
 
     int stride_y = nx, stride_z = nx * ny;
-    constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 10 * 66 = 660 <= 3 * 256
+    bool even_nx = ((nx & 1) == 0);
 
-    int pref_xy[3], pref_tile[3];
+    int pref_xy0[2], pref_xy1[2], pref_tile[2];
+    bool pref_fast[2];
     _Pragma("unroll")
-    for (int iter = 0; iter < 3; ++iter) {
+    for (int iter = 0; iter < 2; ++iter) {
         int idx = tid + iter * 256;
-        if (idx < kPlaneElems) {
-            int ly = idx / (BX + 2);
-            int lx = idx - ly * (BX + 2);
-            pref_tile[iter] = ly * STRIDE_X + lx;
-            pref_xy[iter] = min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1);
+        if (idx < kPlanePairs) {
+            int ly = idx / PAIRS_X;
+            int lp = idx - ly * PAIRS_X;
+            int lx = lp * 2;
+            int gy_in = min(base_y + ly, ny - 1);
+            int gx_in = base_x + lx;
+            pref_tile[iter] = ly * (STRIDE_X / 2) + lp;
+            pref_fast[iter] = even_nx && (gx_in + 1 < nx);
+            pref_xy0[iter] = gy_in * stride_y + min(gx_in, nx - 1);
+            pref_xy1[iter] = gy_in * stride_y + min(gx_in + 1, nx - 1);
         } else {
             pref_tile[iter] = -1;
-            pref_xy[iter] = 0;
+            pref_fast[iter] = false;
+            pref_xy0[iter] = 0;
+            pref_xy1[iter] = 0;
         }
     }
 
+    auto quant_pair = [&](double2 v) -> int4 {
+        int64_t q0 = double_to_bfp64<58>(v.x, ex);
+        int64_t q1 = double_to_bfp64<58>(v.y, ex);
+        int32_t a1, a0, b1, b0;
+        bfp64_split(q0, a1, a0);
+        bfp64_split(q1, b1, b0);
+        return make_int4(a1, a0, b1, b0);
+    };
+
     auto load_plane_sync = [&](int slot, int iz) {
         int z_off = iz * stride_z;
-        int2* dst = &tile[slot][0][0];
+        auto* dst_v4 = reinterpret_cast<int4*>(&tile[slot][0][0]);
         _Pragma("unroll")
-        for (int iter = 0; iter < 3; ++iter) {
-            if (pref_tile[iter] >= 0) {
-                double v = in[z_off + pref_xy[iter]];
-                int64_t q = double_to_bfp64<58>(v, ex);
-                int32_t a1, a0;
-                bfp64_split(q, a1, a0);
-                dst[pref_tile[iter]] = make_int2(a1, a0);
+        for (int iter = 0; iter < 2; ++iter) {
+            if (pref_fast[iter]) {
+                double2 v = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
+                dst_v4[pref_tile[iter]] = quant_pair(v);
+            } else if (pref_tile[iter] >= 0) {
+                double2 v = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
+                dst_v4[pref_tile[iter]] = quant_pair(v);
             }
         }
     };
@@ -472,23 +494,28 @@ __global__ void k_stencil27_bfp64_zstream(
     int gx0 = base_x + tx * 2 + 1;
     int gx1 = gx0 + 1;
     int gy = base_y + ty + 1;
-    bool valid0 = (gx0 < nx - 1 && gy < ny - 1);
-    bool valid1 = (gx1 < nx - 1 && gy < ny - 1);
+    bool valid_y = (gy < ny - 1);
+    bool valid0 = valid_y && (gx0 < nx - 1);
+    bool valid1 = valid_y && (gx1 < nx - 1);
+    bool full_row_stg128 = even_nx && valid_y && (base_x + BX < nx - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        double pref[3];
+        double2 pref[2];
         int iz_next = gz + 2;
         if (iz_next < nz) {
             int z_off = iz_next * stride_z;
             _Pragma("unroll")
-            for (int iter = 0; iter < 3; ++iter) {
-                if (pref_tile[iter] >= 0) {
-                    pref[iter] = in[z_off + pref_xy[iter]];
+            for (int iter = 0; iter < 2; ++iter) {
+                if (pref_fast[iter]) {
+                    pref[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
+                } else if (pref_tile[iter] >= 0) {
+                    pref[iter] =
+                        make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
                 }
             }
         }
 
-        if (valid0) {
+        if (valid_y) {
             bfp64_split_acc acc0, acc1;
             acc0.clear();
             acc1.clear();
@@ -516,20 +543,30 @@ __global__ void k_stencil27_bfp64_zstream(
                     tap += 3;
                 }
             }
+            double out0 = bfp64_to_double<58>(acc0.finalize<58>(), ex);
+            double out1 = bfp64_to_double<58>(acc1.finalize<58>(), ex);
             int row_base = gz * stride_z + gy * stride_y;
-            out[row_base + gx0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-            if (valid1) out[row_base + gx1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
+            if (full_row_stg128) {
+                double next_out0 = __shfl_down_sync(0xFFFFFFFFu, out0, 1);
+                if (tx == 0) out[row_base + base_x + 1] = out0;
+                if (tx < 31) {
+                    reinterpret_cast<double2*>(&out[row_base + base_x + 2])[tx] =
+                        make_double2(out1, next_out0);
+                } else {
+                    out[row_base + base_x + BX] = out1;
+                }
+            } else {
+                if (valid0) out[row_base + gx0] = out0;
+                if (valid1) out[row_base + gx1] = out1;
+            }
         }
 
         if (iz_next < nz) {
-            int2* dst = &tile[p3][0][0];
+            auto* dst_v4 = reinterpret_cast<int4*>(&tile[p3][0][0]);
             _Pragma("unroll")
-            for (int iter = 0; iter < 3; ++iter) {
+            for (int iter = 0; iter < 2; ++iter) {
                 if (pref_tile[iter] >= 0) {
-                    int64_t q = double_to_bfp64<58>(pref[iter], ex);
-                    int32_t a1, a0;
-                    bfp64_split(q, a1, a0);
-                    dst[pref_tile[iter]] = make_int2(a1, a0);
+                    dst_v4[pref_tile[iter]] = quant_pair(pref[iter]);
                 }
             }
         }
@@ -543,9 +580,9 @@ __global__ void k_stencil27_bfp64_zstream(
     }
 }
 
-// Warp-specialised dual-pipe 3D stencil (320 threads = 10 warps, 64x10 tile, 0 bank conflicts).
-// Warps 0..7 run BFP64 on rows 0..7 (512 cells); warps 8..9 run native FP64 on rows 8..9 (128
-// cells).
+// Warp-specialised dual-pipe 3D stencil (320 threads = 10 warps, 64x10 tile, 3 blocks/SM = 30
+// warps/SM, 832 blocks = 99.0% balance at kZChunk=32). Warps 0..7 run BFP64 on rows 0..7; warps
+// 8..9 run native FP64 on rows 8..9, sharing LDG.128/STS.128 loads and STG.128 stores.
 __global__ void k_stencil27_dualpipe(
     const double* __restrict__ in,
     double* __restrict__ out,
@@ -555,6 +592,8 @@ __global__ void k_stencil27_dualpipe(
     int32_t ex
 ) {
     constexpr int BX = 64, BY_BFP = 8, BY_NAT = 2, BY = BY_BFP + BY_NAT, STRIDE_X = BX + 4;
+    constexpr int PAIRS_X = (BX + 2) / 2;
+    constexpr int kPlanePairs = (BY + 2) * PAIRS_X;  // 12 * 33 = 396 <= 2 * 320
     __shared__ alignas(16) int2 tile_bfp[4][BY_BFP + 2][STRIDE_X];
     __shared__ alignas(16) double tile_d[4][BY_NAT + 2][STRIDE_X];
 
@@ -566,43 +605,57 @@ __global__ void k_stencil27_dualpipe(
     int z_start = blockIdx.z * kZChunk + 1;
     int z_end = min(z_start + kZChunk, nz - 1);
     int stride_y = nx, stride_z = nx * ny;
-    constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 12 * 66 = 792 <= 3 * 320
+    bool even_nx = ((nx & 1) == 0);
 
-    int pref_xy[3], pref_tile[3];
+    int pref_xy0[2], pref_xy1[2], pref_ly[2], pref_lp[2];
+    bool pref_fast[2];
     _Pragma("unroll")
-    for (int iter = 0; iter < 3; ++iter) {
+    for (int iter = 0; iter < 2; ++iter) {
         int idx = tid + iter * 320;
-        if (idx < kPlaneElems) {
-            int ly = idx / (BX + 2);
-            int lx = idx - ly * (BX + 2);
-            pref_tile[iter] = (ly << 8) | lx;
-            pref_xy[iter] = min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1);
+        if (idx < kPlanePairs) {
+            int ly = idx / PAIRS_X;
+            int lp = idx - ly * PAIRS_X;
+            int lx = lp * 2;
+            int gy_in = min(base_y + ly, ny - 1);
+            int gx_in = base_x + lx;
+            pref_ly[iter] = ly;
+            pref_lp[iter] = lp;
+            pref_fast[iter] = even_nx && (gx_in + 1 < nx);
+            pref_xy0[iter] = gy_in * stride_y + min(gx_in, nx - 1);
+            pref_xy1[iter] = gy_in * stride_y + min(gx_in + 1, nx - 1);
         } else {
-            pref_tile[iter] = -1;
-            pref_xy[iter] = 0;
+            pref_ly[iter] = -1;
+            pref_lp[iter] = 0;
+            pref_fast[iter] = false;
+            pref_xy0[iter] = 0;
+            pref_xy1[iter] = 0;
         }
     }
 
-    auto store_plane = [&](int slot, int packed_yx, double v) {
-        int ly = packed_yx >> 8;
-        int lx = packed_yx & 0xFF;
+    auto store_pair = [&](int slot, int ly, int lp, double2 v) {
         if (ly < BY_BFP + 2) {
-            int64_t q = double_to_bfp64<58>(v, ex);
-            int32_t a1, a0;
-            bfp64_split(q, a1, a0);
-            tile_bfp[slot][ly][lx] = make_int2(a1, a0);
+            int64_t q0 = double_to_bfp64<58>(v.x, ex);
+            int64_t q1 = double_to_bfp64<58>(v.y, ex);
+            int32_t a1, a0, b1, b0;
+            bfp64_split(q0, a1, a0);
+            bfp64_split(q1, b1, b0);
+            reinterpret_cast<int4*>(&tile_bfp[slot][ly][0])[lp] = make_int4(a1, a0, b1, b0);
         }
         if (ly >= BY_BFP) {
-            tile_d[slot][ly - BY_BFP][lx] = v;
+            reinterpret_cast<double2*>(&tile_d[slot][ly - BY_BFP][0])[lp] = v;
         }
     };
 
     auto load_plane_sync = [&](int slot, int iz) {
         int z_off = iz * stride_z;
         _Pragma("unroll")
-        for (int iter = 0; iter < 3; ++iter) {
-            if (pref_tile[iter] >= 0) {
-                store_plane(slot, pref_tile[iter], in[z_off + pref_xy[iter]]);
+        for (int iter = 0; iter < 2; ++iter) {
+            if (pref_fast[iter]) {
+                double2 v = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
+                store_pair(slot, pref_ly[iter], pref_lp[iter], v);
+            } else if (pref_ly[iter] >= 0) {
+                double2 v = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
+                store_pair(slot, pref_ly[iter], pref_lp[iter], v);
             }
         }
     };
@@ -617,25 +670,31 @@ __global__ void k_stencil27_dualpipe(
     int gx0 = base_x + tx * 2 + 1;
     int gx1 = gx0 + 1;
     int gy = base_y + warp_id + 1;
-    bool valid0 = (gx0 < nx - 1 && gy < ny - 1);
-    bool valid1 = (gx1 < nx - 1 && gy < ny - 1);
+    bool valid_y = (gy < ny - 1);
+    bool valid0 = valid_y && (gx0 < nx - 1);
+    bool valid1 = valid_y && (gx1 < nx - 1);
+    bool full_row_stg128 = even_nx && valid_y && (base_x + BX < nx - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        double pref[3];
+        double2 pref[2];
         int iz_next = gz + 2;
         if (iz_next < nz) {
             int z_off = iz_next * stride_z;
             _Pragma("unroll")
-            for (int iter = 0; iter < 3; ++iter) {
-                if (pref_tile[iter] >= 0) {
-                    pref[iter] = in[z_off + pref_xy[iter]];
+            for (int iter = 0; iter < 2; ++iter) {
+                if (pref_fast[iter]) {
+                    pref[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
+                } else if (pref_ly[iter] >= 0) {
+                    pref[iter] =
+                        make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
                 }
             }
         }
 
-        if (valid0) {
+        if (valid_y) {
             int slots[3] = {p0, p1, p2};
             int row_base = gz * stride_z + gy * stride_y;
+            double out0, out1;
             if (is_bfp) {
                 bfp64_split_acc acc0, acc1;
                 acc0.clear();
@@ -664,8 +723,8 @@ __global__ void k_stencil27_dualpipe(
                         tap += 3;
                     }
                 }
-                out[row_base + gx0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-                if (valid1) out[row_base + gx1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
+                out0 = bfp64_to_double<58>(acc0.finalize<58>(), ex);
+                out1 = bfp64_to_double<58>(acc1.finalize<58>(), ex);
             } else {
                 int nat_row = warp_id - BY_BFP;
                 double acc0 = 0.0, acc1 = 0.0;
@@ -693,16 +752,29 @@ __global__ void k_stencil27_dualpipe(
                         tap += 3;
                     }
                 }
-                out[row_base + gx0] = acc0;
-                if (valid1) out[row_base + gx1] = acc1;
+                out0 = acc0;
+                out1 = acc1;
+            }
+            if (full_row_stg128) {
+                double next_out0 = __shfl_down_sync(0xFFFFFFFFu, out0, 1);
+                if (tx == 0) out[row_base + base_x + 1] = out0;
+                if (tx < 31) {
+                    reinterpret_cast<double2*>(&out[row_base + base_x + 2])[tx] =
+                        make_double2(out1, next_out0);
+                } else {
+                    out[row_base + base_x + BX] = out1;
+                }
+            } else {
+                if (valid0) out[row_base + gx0] = out0;
+                if (valid1) out[row_base + gx1] = out1;
             }
         }
 
         if (iz_next < nz) {
             _Pragma("unroll")
-            for (int iter = 0; iter < 3; ++iter) {
-                if (pref_tile[iter] >= 0) {
-                    store_plane(p3, pref_tile[iter], pref[iter]);
+            for (int iter = 0; iter < 2; ++iter) {
+                if (pref_ly[iter] >= 0) {
+                    store_pair(p3, pref_ly[iter], pref_lp[iter], pref[iter]);
                 }
             }
         }
