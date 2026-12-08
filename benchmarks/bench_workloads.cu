@@ -64,6 +64,28 @@ static void bench_poly15(nvbench::state& state) {
             cuda::launch(
                 s, cuda::distribute<256>(N), k_poly_tc_fp64_32lane, d_in.data(), d_out.data(), N
             );
+        } else if (method == "CCCL_fp32mp2_mid") {
+            cuda::launch(
+                s, cuda::distribute<256>(N), k_poly_cccl_fp32mp2, d_in.data(), d_out.data(), N
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            cuda::launch(
+                s,
+                cuda::distribute<256>(N),
+                k_poly_cccl_fpemu<cuda::experimental::fp64emu_unpacked_mid, true>,
+                d_in.data(),
+                d_out.data(),
+                N
+            );
+        } else if (method == "CCCL_fp64emu_unp_high") {
+            cuda::launch(
+                s,
+                cuda::distribute<256>(N),
+                k_poly_cccl_fpemu<cuda::experimental::fp64emu_unpacked_high, false>,
+                d_in.data(),
+                d_out.data(),
+                N
+            );
         }
     });
 }
@@ -74,6 +96,9 @@ NVBENCH_BENCH(bench_poly15)
             "Native_FP64",
             "TF72_Kouya26_72b",
             "DF64_Opt_48b",
+            "CCCL_fp32mp2_mid",
+            "CCCL_fp64emu_unp_mid",
+            "CCCL_fp64emu_unp_high",
             "BFP64_PS_58b",
             "BFP64_DualPipe",
             "TC_FP64_32lane",
@@ -142,6 +167,12 @@ static void bench_stencil27(nvbench::state& state) {
             cuda::launch(
                 s, cfg, k_stencil27_tc_zstream, d_in.data(), d_out.data(), NX, NY, NZ, kEx
             );
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            auto cfg = cuda::make_config(
+                cuda::grid_dims(dim3((NX - 2 + 15) / 16, (NY - 2 + 7) / 8, gz_blocks)),
+                cuda::block_dims(dim3(16, 8, 1))
+            );
+            cuda::launch(s, cfg, k_stencil27_cccl_fpemu_unp, d_in.data(), d_out.data(), NX, NY, NZ);
         }
     });
 }
@@ -150,6 +181,7 @@ NVBENCH_BENCH(bench_stencil27)
         "Method",
         {
             "Native_FP64_ZStream",
+            "CCCL_fp64emu_unp_mid",
             "BFP64_ZStream_58b",
             "BFP64_DualPipe",
             "TC_FP64_ZStream",
@@ -208,6 +240,19 @@ static void bench_nbody(nvbench::state& state) {
                 cuda::block_dims<kNBodyDualThreads>()
             );
             cuda::launch(s, cfg, k_nbody_dualpipe, d_bodies.data(), d_acc.data(), N);
+        } else if (method == "CCCL_fp32mp2_mid") {
+            cuda::launch(
+                s, cuda::distribute<128>(N), k_nbody_cccl_fp32mp2, d_bodies.data(), d_acc.data(), N
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            cuda::launch(
+                s,
+                cuda::distribute<128>(N),
+                k_nbody_cccl_fpemu_unp,
+                d_bodies.data(),
+                d_acc.data(),
+                N
+            );
         }
     });
 }
@@ -217,6 +262,8 @@ NVBENCH_BENCH(bench_nbody)
         {
             "Native_FP64_Tiled",
             "DF64_Opt_48b_Tiled",
+            "CCCL_fp32mp2_mid",
+            "CCCL_fp64emu_unp_mid",
             "BFP64_Cubic_58b",
             "BFP64_DualPipe",
         }
@@ -277,6 +324,10 @@ static void bench_fir64(nvbench::state& state) {
                 cuda::block_dims<512>()
             );
             cuda::launch(s, cfg, k_fir64_dualpipe, d_in.data(), d_out.data(), N, kEx);
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            cuda::launch(
+                s, cuda::distribute<256>(N), k_fir64_cccl_fpemu_unp, d_in.data(), d_out.data(), N
+            );
         }
     });
 }
@@ -286,6 +337,7 @@ NVBENCH_BENCH(bench_fir64)
         {
             "Native_FP64",
             "TF72_Kouya26_72b",
+            "CCCL_fp64emu_unp_mid",
             "BFP64_58b",
             "TC_FP64_MMA_S8",
             "Ozaki2_CRT_S8",

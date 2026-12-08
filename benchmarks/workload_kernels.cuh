@@ -7,6 +7,9 @@
 #include "fp64_emu/tf72.cuh"
 #include "fp64_emu/ufp64.cuh"
 
+#include <cuda/fpemu>
+#include <cuda/fpmp>
+#include <cuda/std/bit>
 #include <cuda/stream>
 
 #include <cmath>
@@ -1950,6 +1953,264 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
             out[out_idx1] = r2;
         }
     }
+}
+
+// ============================================================================
+// NVIDIA CCCL fpemu / fpmp2 Workload Baselines
+// ============================================================================
+
+template <typename T, bool UseMad>
+__global__ void k_poly_cccl_fpemu(const double* __restrict__ in, double* __restrict__ out, int n) {
+    static_assert(sizeof(T) == sizeof(uint4));
+    __shared__ uint4 s_coeffs[16];
+    if (threadIdx.x < 16) {
+        s_coeffs[threadIdx.x] = cuda::std::bit_cast<uint4>(T(c_poly_d[threadIdx.x]));
+    }
+    __syncthreads();
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+
+    T x(in[i]);
+    T acc_sum(0.0);
+    T step(kPolyStep);
+    for (int r = 0; r < kPolyRepeats; ++r) {
+        T p = cuda::std::bit_cast<T>(s_coeffs[15]);
+        _Pragma("unroll 4")
+        for (int k = 14; k >= 0; --k) {
+            T ck = cuda::std::bit_cast<T>(s_coeffs[k]);
+            if constexpr (UseMad) {
+                p = mad(p, x, ck);
+            } else {
+                p = fma(p, x, ck);
+            }
+        }
+        acc_sum = acc_sum + p;
+        if constexpr (UseMad) {
+            x = mad(p, step, x);
+        } else {
+            x = fma(p, step, x);
+        }
+    }
+    out[i] = static_cast<double>(acc_sum);
+}
+
+__global__ void
+k_poly_cccl_fp32mp2(const double* __restrict__ in, double* __restrict__ out, int n) {
+    using Mp2 = cuda::experimental::fp32mp2_mid;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    Mp2 coeffs[16];
+    _Pragma("unroll")
+    for (int k = 0; k < 16; ++k) coeffs[k] = Mp2(c_poly_d[k]);
+    Mp2 x(in[i]);
+    Mp2 step(kPolyStep);
+    double acc_sum = 0.0;
+    for (int r = 0; r < kPolyRepeats; ++r) {
+        Mp2 p = coeffs[15];
+        _Pragma("unroll")
+        for (int k = 14; k >= 0; --k) {
+            p = fma(p, x, coeffs[k]);
+        }
+        double pd = static_cast<double>(p);
+        acc_sum += pd;
+        x = x + Mp2(pd * kPolyStep);
+    }
+    out[i] = acc_sum;
+}
+
+__global__ void k_stencil27_cccl_fpemu_unp(
+    const double* __restrict__ in,
+    double* __restrict__ out,
+    int nx,
+    int ny,
+    int nz
+) {
+    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    static_assert(sizeof(Unp) == sizeof(uint4));
+    constexpr int BX = 16, BY = 8;
+    __shared__ uint4 tile[3][BY + 2][BX + 2];
+    __shared__ uint4 s_w[27];
+
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int tid = ty * BX + tx;
+    if (tid < 27) {
+        s_w[tid] = cuda::std::bit_cast<uint4>(Unp(c_st_d[tid]));
+    }
+
+    int base_x = blockIdx.x * BX;
+    int base_y = blockIdx.y * BY;
+    int z_start = blockIdx.z * kZChunk + 1;
+    int z_end = min(z_start + kZChunk, nz - 1);
+
+    int stride_y = nx, stride_z = nx * ny;
+    constexpr int kPlaneElems = (BY + 2) * (BX + 2);
+
+    auto load_plane = [&](int slot, int iz) {
+        for (int idx = tid; idx < kPlaneElems; idx += BX * BY) {
+            int lx = idx % (BX + 2), ly = idx / (BX + 2);
+            double v =
+                in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)];
+            tile[slot][ly][lx] = cuda::std::bit_cast<uint4>(Unp(v));
+        }
+    };
+
+    load_plane(0, z_start - 1);
+    load_plane(1, z_start);
+    __syncthreads();
+
+    int p0 = 0, p1 = 1, p2 = 2;
+    int gx = base_x + tx + 1, gy = base_y + ty + 1;
+    bool valid = (gx < nx - 1 && gy < ny - 1);
+
+    for (int gz = z_start; gz < z_end; ++gz) {
+        load_plane(p2, gz + 1);
+        __syncthreads();
+
+        if (valid) {
+            Unp acc(0.0);
+            int tap = 0;
+            int slots[3] = {p0, p1, p2};
+            for (int s : slots) {
+                _Pragma("unroll")
+                for (int dy = 0; dy < 3; ++dy) {
+                    _Pragma("unroll")
+                    for (int dx = 0; dx < 3; ++dx) {
+                        Unp v = cuda::std::bit_cast<Unp>(tile[s][ty + dy][tx + dx]);
+                        Unp w = cuda::std::bit_cast<Unp>(s_w[tap++]);
+                        acc = mad(v, w, acc);
+                    }
+                }
+            }
+            out[gz * stride_z + gy * stride_y + gx] = static_cast<double>(acc);
+        }
+        __syncthreads();
+        int tmp = p0;
+        p0 = p1;
+        p1 = p2;
+        p2 = tmp;
+    }
+}
+
+__global__ void
+k_nbody_cccl_fpemu_unp(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    static_assert(sizeof(Unp) == sizeof(uint4));
+    constexpr int TILE = 128;
+    __shared__ uint4 sx[TILE], sy[TILE], sz[TILE], sm[TILE];
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    Unp xi = (i < n) ? Unp(bodies[i].x) : Unp(0.0);
+    Unp yi = (i < n) ? Unp(bodies[i].y) : Unp(0.0);
+    Unp zi = (i < n) ? Unp(bodies[i].z) : Unp(0.0);
+    Unp ax(0.0), ay(0.0), az(0.0);
+    Unp eps2(1e-2);
+    Unp one(1.0);
+
+    for (int base = 0; base < n; base += TILE) {
+        if (base + threadIdx.x < n) {
+            BodyD bj = bodies[base + threadIdx.x];
+            sx[threadIdx.x] = cuda::std::bit_cast<uint4>(Unp(bj.x));
+            sy[threadIdx.x] = cuda::std::bit_cast<uint4>(Unp(bj.y));
+            sz[threadIdx.x] = cuda::std::bit_cast<uint4>(Unp(bj.z));
+            sm[threadIdx.x] = cuda::std::bit_cast<uint4>(Unp(bj.m));
+        }
+        __syncthreads();
+        if (i < n) {
+            int count = min(TILE, n - base);
+            for (int k = 0; k < count; ++k) {
+                Unp dx = cuda::std::bit_cast<Unp>(sx[k]) - xi;
+                Unp dy = cuda::std::bit_cast<Unp>(sy[k]) - yi;
+                Unp dz = cuda::std::bit_cast<Unp>(sz[k]) - zi;
+                Unp r2 = mad(dx, dx, mad(dy, dy, mad(dz, dz, eps2)));
+                Unp inv_r = one / sqrt(r2);
+                Unp s = (inv_r * inv_r) * (inv_r * cuda::std::bit_cast<Unp>(sm[k]));
+                ax = mad(dx, s, ax);
+                ay = mad(dy, s, ay);
+                az = mad(dz, s, az);
+            }
+        }
+        __syncthreads();
+    }
+    if (i < n) {
+        acc_out[i * 3 + 0] = static_cast<double>(ax);
+        acc_out[i * 3 + 1] = static_cast<double>(ay);
+        acc_out[i * 3 + 2] = static_cast<double>(az);
+    }
+}
+
+__global__ void
+k_nbody_cccl_fp32mp2(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+    using Mp2 = cuda::experimental::fp32mp2_mid;
+    constexpr int TILE = 128;
+    __shared__ Mp2 sx[TILE], sy[TILE], sz[TILE], sm[TILE];
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    Mp2 xi = (i < n) ? Mp2(bodies[i].x) : Mp2(0.0f, 0.0f);
+    Mp2 yi = (i < n) ? Mp2(bodies[i].y) : Mp2(0.0f, 0.0f);
+    Mp2 zi = (i < n) ? Mp2(bodies[i].z) : Mp2(0.0f, 0.0f);
+    Mp2 ax(0.0f, 0.0f), ay(0.0f, 0.0f), az(0.0f, 0.0f);
+    Mp2 eps2(1e-2);
+
+    for (int base = 0; base < n; base += TILE) {
+        if (base + threadIdx.x < n) {
+            BodyD bj = bodies[base + threadIdx.x];
+            sx[threadIdx.x] = Mp2(bj.x);
+            sy[threadIdx.x] = Mp2(bj.y);
+            sz[threadIdx.x] = Mp2(bj.z);
+            sm[threadIdx.x] = Mp2(bj.m);
+        }
+        __syncthreads();
+        if (i < n) {
+            int count = min(TILE, n - base);
+            _Pragma("unroll 4")
+            for (int k = 0; k < count; ++k) {
+                Mp2 dx = sx[k] - xi;
+                Mp2 dy = sy[k] - yi;
+                Mp2 dz = sz[k] - zi;
+                Mp2 r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
+                Mp2 inv_r = rsqrt(r2);
+                Mp2 s = (inv_r * inv_r) * (inv_r * sm[k]);
+                ax = fma(dx, s, ax);
+                ay = fma(dy, s, ay);
+                az = fma(dz, s, az);
+            }
+        }
+        __syncthreads();
+    }
+    if (i < n) {
+        acc_out[i * 3 + 0] = static_cast<double>(ax);
+        acc_out[i * 3 + 1] = static_cast<double>(ay);
+        acc_out[i * 3 + 2] = static_cast<double>(az);
+    }
+}
+
+__global__ void
+k_fir64_cccl_fpemu_unp(const double* __restrict__ in, double* __restrict__ out, int n) {
+    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    static_assert(sizeof(Unp) == sizeof(uint4));
+    constexpr int BLOCK = 256;
+    __shared__ uint4 smem[BLOCK + 64];
+    __shared__ uint4 s_taps[64];
+
+    int base = blockIdx.x * BLOCK;
+    int tid = threadIdx.x;
+    smem[tid] = cuda::std::bit_cast<uint4>(Unp(in[min(base + tid, n + 63)]));
+    if (tid < 64) {
+        smem[BLOCK + tid] = cuda::std::bit_cast<uint4>(Unp(in[min(base + BLOCK + tid, n + 63)]));
+        s_taps[tid] = cuda::std::bit_cast<uint4>(Unp(c_fir_d[tid]));
+    }
+    __syncthreads();
+    if (base + tid >= n) return;
+
+    Unp acc(0.0);
+    _Pragma("unroll 4")
+    for (int k = 0; k < 64; ++k) {
+        Unp v = cuda::std::bit_cast<Unp>(smem[tid + k]);
+        Unp w = cuda::std::bit_cast<Unp>(s_taps[k]);
+        acc = mad(v, w, acc);
+    }
+    out[base + tid] = static_cast<double>(acc);
 }
 
 }  // namespace fp64_emu::workloads

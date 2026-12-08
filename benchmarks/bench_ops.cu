@@ -7,8 +7,11 @@
 
 #include <cuda/buffer>
 #include <cuda/devices>
+#include <cuda/fpemu>
+#include <cuda/fpmp>
 #include <cuda/launch>
 #include <cuda/memory_pool>
+#include <cuda/std/bit>
 #include <cuda/stream>
 #include <nvbench/nvbench.cuh>
 
@@ -102,6 +105,24 @@ __global__ void k_add_bfp64(double* out, int64_t b0, int64_t b1) {
         asm volatile("add.s64 %0, %0, %1;" : "+l"(a3) : "l"(b1));
     }
     out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1);
+}
+
+template <typename T, int ITERS>
+__global__ void k_add_cccl(double* out, double b) {
+    T tb(b);
+    T a0(1.1 + threadIdx.x * 1e-4);
+    T a1(1.2 + threadIdx.x * 1e-4);
+    T a2(1.3 + threadIdx.x * 1e-4);
+    T a3(1.4 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = a0 + tb;
+        a1 = a1 + tb;
+        a2 = a2 + tb;
+        a3 = a3 + tb;
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
 }
 
 // --- MUL ---
@@ -230,6 +251,24 @@ __global__ void k_mul_bfp64_dualpipe(double* out, double b) {
     out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1) + d0;
 }
 
+template <typename T, int ITERS>
+__global__ void k_mul_cccl(double* out, double b) {
+    T tb(b);
+    T a0(1.0001 + threadIdx.x * 1e-6);
+    T a1(1.0002 + threadIdx.x * 1e-6);
+    T a2(1.0003 + threadIdx.x * 1e-6);
+    T a3(1.0004 + threadIdx.x * 1e-6);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = a0 * tb;
+        a1 = a1 * tb;
+        a2 = a2 * tb;
+        a3 = a3 * tb;
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
+}
+
 // --- FMA ---
 template <int ITERS>
 __global__ void k_fma_native(double* out, double b, double c) {
@@ -332,6 +371,31 @@ __global__ void k_fma_ufp64(double* out, double b, double c) {
     }
     out[blockIdx.x * blockDim.x + threadIdx.x] =
         ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+template <typename T, bool UseMad, int ITERS>
+__global__ void k_fma_cccl(double* out, double b, double c) {
+    T tb(b), tc(c);
+    T a0(1.0 + threadIdx.x * 1e-5);
+    T a1(1.1 + threadIdx.x * 1e-5);
+    T a2(1.2 + threadIdx.x * 1e-5);
+    T a3(1.3 + threadIdx.x * 1e-5);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        if constexpr (UseMad) {
+            a0 = mad(a0, tb, tc);
+            a1 = mad(a1, tb, tc);
+            a2 = mad(a2, tb, tc);
+            a3 = mad(a3, tb, tc);
+        } else {
+            a0 = fma(a0, tb, tc);
+            a1 = fma(a1, tb, tc);
+            a2 = fma(a2, tb, tc);
+            a3 = fma(a3, tb, tc);
+        }
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
 }
 
 // BFP64 split-accumulator FMA with 4 independent live accumulators.
@@ -740,6 +804,101 @@ __global__ void k_rsqrt_ufp64(double* out) {
         ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
 }
 
+template <typename T, int ITERS>
+__global__ void k_div_cccl(double* out, double a) {
+    T ta(a);
+    T b0(1.5 + threadIdx.x * 1e-4);
+    T b1(1.6 + threadIdx.x * 1e-4);
+    T b2(1.7 + threadIdx.x * 1e-4);
+    T b3(1.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        b0 = ta / b0;
+        b1 = ta / b1;
+        b2 = ta / b2;
+        b3 = ta / b3;
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(b0) + static_cast<double>(b1) +
+                                                 static_cast<double>(b2) + static_cast<double>(b3);
+}
+
+template <typename T>
+__device__ __forceinline__ void cccl_reset_sqrt_exp(T& v) {
+    if constexpr (sizeof(T) == sizeof(cuda::experimental::__fpbits64_unpacked)) {
+        auto raw = cuda::std::bit_cast<cuda::experimental::__fpbits64_unpacked>(v);
+        raw.exponent = 1024u;
+        v = cuda::std::bit_cast<T>(raw);
+    } else if constexpr (
+        cuda::std::is_same_v<T, cuda::experimental::fp64emu_high> ||
+        cuda::std::is_same_v<T, cuda::experimental::fp64emu_mid>
+    ) {
+        auto raw = cuda::std::bit_cast<uint64_t>(v);
+        raw = (raw & ~(0x7FFULL << 52)) | (1024ULL << 52);
+        v = cuda::std::bit_cast<T>(raw);
+    }
+}
+
+template <typename T, int ITERS>
+__global__ void k_sqrt_cccl(double* out) {
+    T a0(2.5 + threadIdx.x * 1e-4);
+    T a1(2.6 + threadIdx.x * 1e-4);
+    T a2(2.7 + threadIdx.x * 1e-4);
+    T a3(2.8 + threadIdx.x * 1e-4);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = sqrt(a0);
+        a1 = sqrt(a1);
+        a2 = sqrt(a2);
+        a3 = sqrt(a3);
+        cccl_reset_sqrt_exp(a0);
+        cccl_reset_sqrt_exp(a1);
+        cccl_reset_sqrt_exp(a2);
+        cccl_reset_sqrt_exp(a3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
+}
+
+template <typename T, int ITERS>
+__global__ void k_rsqrt_cccl_mp2(double* out) {
+    T a0(2.5 + threadIdx.x * 1e-4);
+    T a1(2.6 + threadIdx.x * 1e-4);
+    T a2(2.7 + threadIdx.x * 1e-4);
+    T a3(2.8 + threadIdx.x * 1e-4);
+    T two(2.0);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = rsqrt(a0 + two);
+        a1 = rsqrt(a1 + two);
+        a2 = rsqrt(a2 + two);
+        a3 = rsqrt(a3 + two);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
+}
+
+template <typename T, int ITERS>
+__global__ void k_rsqrt_cccl_fpemu(double* out) {
+    T a0(2.5 + threadIdx.x * 1e-4);
+    T a1(2.6 + threadIdx.x * 1e-4);
+    T a2(2.7 + threadIdx.x * 1e-4);
+    T a3(2.8 + threadIdx.x * 1e-4);
+    T one(1.0);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = one / sqrt(a0);
+        a1 = one / sqrt(a1);
+        a2 = one / sqrt(a2);
+        a3 = one / sqrt(a3);
+        cccl_reset_sqrt_exp(a0);
+        cccl_reset_sqrt_exp(a1);
+        cccl_reset_sqrt_exp(a2);
+        cccl_reset_sqrt_exp(a3);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] = static_cast<double>(a0) + static_cast<double>(a1) +
+                                                 static_cast<double>(a2) + static_cast<double>(a3);
+}
+
 // --- NVBench Registrations ---
 
 static void bench_add(nvbench::state& state) {
@@ -766,11 +925,64 @@ static void bench_add(nvbench::state& state) {
             cuda::launch(s, cfg, k_add_ufp64<ITERS>, d_out.data(), 0.1234567890123456);
         } else if (method == "BFP64_58b") {
             cuda::launch(s, cfg, k_add_bfp64<ITERS>, d_out.data(), 0x123456789LL, 0x987654321LL);
+        } else if (method == "CCCL_fp32mp2_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_add_cccl<cuda::experimental::fp32mp2_mid, ITERS>,
+                d_out.data(),
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_add_cccl<cuda::experimental::fp64emu_mid, ITERS>,
+                d_out.data(),
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_high") {
+            cuda::launch(
+                s,
+                cfg,
+                k_add_cccl<cuda::experimental::fp64emu_high, ITERS>,
+                d_out.data(),
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_add_cccl<cuda::experimental::fp64emu_unpacked_mid, ITERS>,
+                d_out.data(),
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_unp_high") {
+            cuda::launch(
+                s,
+                cfg,
+                k_add_cccl<cuda::experimental::fp64emu_unpacked_high, ITERS>,
+                d_out.data(),
+                0.1234567890123456
+            );
         }
     });
 }
-NVBENCH_BENCH(bench_add)
-    .add_string_axis("Method", {"Native_FP64", "DF64_48b", "TF72_72b", "uFP64_61b", "BFP64_58b"});
+NVBENCH_BENCH(bench_add).add_string_axis(
+    "Method",
+    {
+        "Native_FP64",
+        "DF64_48b",
+        "CCCL_fp32mp2_mid",
+        "TF72_72b",
+        "uFP64_61b",
+        "BFP64_58b",
+        "CCCL_fp64emu_mid",
+        "CCCL_fp64emu_high",
+        "CCCL_fp64emu_unp_mid",
+        "CCCL_fp64emu_unp_high",
+    }
+);
 
 static void bench_mul(nvbench::state& state) {
     const auto method = state.get_string("Method");
@@ -802,6 +1014,46 @@ static void bench_mul(nvbench::state& state) {
             cuda::launch(s, cfg, k_mul_bfp64<ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "BFP64_DualPipe") {
             cuda::launch(s, cfg, k_mul_bfp64_dualpipe<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "CCCL_fp32mp2_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_mul_cccl<cuda::experimental::fp32mp2_mid, ITERS>,
+                d_out.data(),
+                0.999999123456789
+            );
+        } else if (method == "CCCL_fp64emu_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_mul_cccl<cuda::experimental::fp64emu_mid, ITERS>,
+                d_out.data(),
+                0.999999123456789
+            );
+        } else if (method == "CCCL_fp64emu_high") {
+            cuda::launch(
+                s,
+                cfg,
+                k_mul_cccl<cuda::experimental::fp64emu_high, ITERS>,
+                d_out.data(),
+                0.999999123456789
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_mul_cccl<cuda::experimental::fp64emu_unpacked_mid, ITERS>,
+                d_out.data(),
+                0.999999123456789
+            );
+        } else if (method == "CCCL_fp64emu_unp_high") {
+            cuda::launch(
+                s,
+                cfg,
+                k_mul_cccl<cuda::experimental::fp64emu_unpacked_high, ITERS>,
+                d_out.data(),
+                0.999999123456789
+            );
         }
     });
 }
@@ -810,11 +1062,16 @@ NVBENCH_BENCH(bench_mul).add_string_axis(
     {
         "Native_FP64",
         "DF64_48b",
+        "CCCL_fp32mp2_mid",
         "TF72_72b",
         "uFP64_61b",
         "uFP64_DualPipe",
         "BFP64_58b",
         "BFP64_DualPipe",
+        "CCCL_fp64emu_mid",
+        "CCCL_fp64emu_high",
+        "CCCL_fp64emu_unp_mid",
+        "CCCL_fp64emu_unp_high",
     }
 );
 
@@ -889,6 +1146,69 @@ static void bench_fma(nvbench::state& state) {
                 0.999999123456789,
                 0.1234567890123456
             );
+        } else if (method == "CCCL_fp32mp2_mid") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp32mp2_mid, false, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp32mp2_low") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp32mp2_low, false, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_mid_mad") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp64emu_mid, true, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_high_fma") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp64emu_high, false, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid_mad") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp64emu_unpacked_mid, true, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_unp_mid_fma") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp64emu_unpacked_mid, false, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
+        } else if (method == "CCCL_fp64emu_unp_high_fma") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_cccl<cuda::experimental::fp64emu_unpacked_high, false, ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
         }
     });
 }
@@ -899,6 +1219,8 @@ NVBENCH_BENCH(bench_fma).add_string_axis(
         "DF64_Kouya26_48b",
         "DF64_Opt_48b",
         "DF64_Lazy_48b",
+        "CCCL_fp32mp2_mid",
+        "CCCL_fp32mp2_low",
         "TF72_Kouya26_72b",
         "uFP64_61b",
         "BFP64_SplitAcc_58b",
@@ -906,6 +1228,11 @@ NVBENCH_BENCH(bench_fma).add_string_axis(
         "TC_FP64_MMA_S8",
         "Ozaki2_CRT_S8",
         "TriPipe_TC_BFP_Native",
+        "CCCL_fp64emu_mid_mad",
+        "CCCL_fp64emu_high_fma",
+        "CCCL_fp64emu_unp_mid_mad",
+        "CCCL_fp64emu_unp_mid_fma",
+        "CCCL_fp64emu_unp_high_fma",
     }
 );
 
@@ -930,10 +1257,34 @@ static void bench_div_sqrt(nvbench::state& state) {
                 cuda::launch(s, cfg, k_div_native<ITERS>, d_out.data(), 3.141592653589793);
             } else if (method == "DF64_Opt_48b") {
                 cuda::launch(s, cfg, k_div_df64<ITERS>, d_out.data(), 3.141592653589793);
+            } else if (method == "CCCL_fp32mp2_mid") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_div_cccl<cuda::experimental::fp32mp2_mid, ITERS>,
+                    d_out.data(),
+                    3.141592653589793
+                );
             } else if (method == "uFP64_Cubic_60b") {
                 cuda::launch(s, cfg, k_div_ufp64<ITERS>, d_out.data(), 3.141592653589793);
             } else if (method == "uFP64_DualPipe") {
                 cuda::launch(s, cfg, k_div_ufp64_dualpipe<ITERS>, d_out.data(), 3.141592653589793);
+            } else if (method == "CCCL_fp64emu_high") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_div_cccl<cuda::experimental::fp64emu_high, ITERS>,
+                    d_out.data(),
+                    3.141592653589793
+                );
+            } else if (method == "CCCL_fp64emu_unp_mid") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_div_cccl<cuda::experimental::fp64emu_unpacked_mid, ITERS>,
+                    d_out.data(),
+                    3.141592653589793
+                );
             }
         });
     } else if (op == "sqrt") {
@@ -945,8 +1296,23 @@ static void bench_div_sqrt(nvbench::state& state) {
             cuda::stream_ref s{launch.get_stream()};
             if (method == "Native_FP64") {
                 cuda::launch(s, cfg, k_sqrt_native<ITERS>, d_out.data());
+            } else if (method == "CCCL_fp32mp2_mid") {
+                cuda::launch(
+                    s, cfg, k_sqrt_cccl<cuda::experimental::fp32mp2_mid, ITERS>, d_out.data()
+                );
             } else if (method == "uFP64_Cubic_60b") {
                 cuda::launch(s, cfg, k_sqrt_ufp64<ITERS>, d_out.data());
+            } else if (method == "CCCL_fp64emu_high") {
+                cuda::launch(
+                    s, cfg, k_sqrt_cccl<cuda::experimental::fp64emu_high, ITERS>, d_out.data()
+                );
+            } else if (method == "CCCL_fp64emu_unp_mid") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_sqrt_cccl<cuda::experimental::fp64emu_unpacked_mid, ITERS>,
+                    d_out.data()
+                );
             }
         });
     } else if (op == "rsqrt") {
@@ -958,8 +1324,26 @@ static void bench_div_sqrt(nvbench::state& state) {
             cuda::stream_ref s{launch.get_stream()};
             if (method == "Native_FP64") {
                 cuda::launch(s, cfg, k_rsqrt_native<ITERS>, d_out.data());
+            } else if (method == "CCCL_fp32mp2_mid") {
+                cuda::launch(
+                    s, cfg, k_rsqrt_cccl_mp2<cuda::experimental::fp32mp2_mid, ITERS>, d_out.data()
+                );
             } else if (method == "uFP64_Cubic_60b") {
                 cuda::launch(s, cfg, k_rsqrt_ufp64<ITERS>, d_out.data());
+            } else if (method == "CCCL_fp64emu_high") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_rsqrt_cccl_fpemu<cuda::experimental::fp64emu_high, ITERS>,
+                    d_out.data()
+                );
+            } else if (method == "CCCL_fp64emu_unp_mid") {
+                cuda::launch(
+                    s,
+                    cfg,
+                    k_rsqrt_cccl_fpemu<cuda::experimental::fp64emu_unpacked_mid, ITERS>,
+                    d_out.data()
+                );
             }
         });
     }
@@ -968,5 +1352,13 @@ NVBENCH_BENCH(bench_div_sqrt)
     .add_string_axis("Op", {"div", "sqrt", "rsqrt"})
     .add_string_axis(
         "Method",
-        {"Native_FP64", "DF64_Opt_48b", "uFP64_Cubic_60b", "uFP64_DualPipe"}
+        {
+            "Native_FP64",
+            "DF64_Opt_48b",
+            "CCCL_fp32mp2_mid",
+            "uFP64_Cubic_60b",
+            "uFP64_DualPipe",
+            "CCCL_fp64emu_high",
+            "CCCL_fp64emu_unp_mid",
+        }
     );
