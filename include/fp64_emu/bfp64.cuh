@@ -1,0 +1,180 @@
+#pragma once
+#include "ufp64.cuh"
+
+// BFP64: Warp-adaptive 64-bit block-floating-point fixed-point arithmetic for sm_120.
+//
+// Each warp shares a maximum exponent e_shared and operates in signed Q(63-F).F
+// fixed-point (default Q5.58, 5 guard bits beyond FP64). Additions map to single
+// Blackwell IADD.64 instructions; split-accumulator MACs execute 3 IMAD.WIDE.S32
+// per term with zero inner-loop shifts or carries. Warps with NaN/Inf or exponent
+// spread exceeding max_spread fall back to uFP64 via bfp64_warp_check.
+
+namespace fp64_emu {
+
+static constexpr int kBfpFracBits = 58;
+
+// Unbiased IEEE-754 exponent (-1023 for zero/subnormal, 1024 for Inf/NaN).
+__device__ __forceinline__ int32_t ieee_double_exp(double x) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    return static_cast<int32_t>((bits >> 52) & 0x7FFULL) - 1023;
+}
+
+__device__ __forceinline__ bool ieee_double_is_special(double x) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    return ((bits >> 52) & 0x7FFULL) == 0x7FFULL;
+}
+
+// Convert IEEE-754 double to signed Q(63-FRAC).FRAC scaled by 2^(-e_shared).
+// Requires x == 0 or e_shared >= exp(x).
+template <int FRAC = kBfpFracBits>
+__device__ __forceinline__ int64_t double_to_bfp64(double x, int32_t e_shared) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    auto hi = static_cast<uint32_t>(bits >> 32);
+    auto lo = static_cast<uint32_t>(bits);
+    uint32_t raw_exp = (hi >> 20) & 0x7FFu;
+    if (raw_exp == 0u) return 0LL;
+
+    int32_t e = static_cast<int32_t>(raw_exp) - 1023;
+    uint64_t mant = (static_cast<uint64_t>((hi & 0x000FFFFFu) | 0x00100000u) << 32) | lo;
+    int32_t shift = (FRAC - 52) - (e_shared - e);
+    uint64_t mag;
+    if (shift >= 0) {
+        mag = mant << shift;
+    } else {
+        auto rshift = static_cast<uint32_t>(-shift);
+        mag = (rshift < 63u) ? (mant >> rshift) : 0ULL;
+    }
+    auto s64 = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(hi) >> 31));
+    return static_cast<int64_t>((mag ^ s64) - s64);
+}
+
+// Convert signed Q(63-FRAC).FRAC scaled by 2^(-e_shared) back to IEEE-754 double.
+template <int FRAC = kBfpFracBits>
+__device__ __forceinline__ double bfp64_to_double(int64_t val, int32_t e_shared) {
+    if (val == 0LL) return 0.0;
+    int64_t s64 = val >> 63;
+    auto mag = static_cast<uint64_t>((val ^ s64) - s64);
+    uint64_t sign_bit = static_cast<uint64_t>(s64) & 0x8000000000000000ULL;
+
+    int lz = __clzll(mag);
+    int bit_pos = 63 - lz;
+    int32_t exp = e_shared + (bit_pos - FRAC);
+
+    int lshift = lz - 2;
+    uint64_t norm = (lshift >= 0) ? (mag << lshift) : (mag >> (-lshift));
+
+    uint64_t rounded = norm + 0xFFULL + ((norm >> 9) & 1ULL);
+    if (rounded >= (1ULL << 62)) {
+        rounded >>= 1;
+        exp += 1;
+    }
+    int32_t biased = exp + 1023;
+    if (biased <= 0) return __longlong_as_double(static_cast<long long>(sign_bit));
+    if (biased >= 2047) {
+        return __longlong_as_double(static_cast<long long>(sign_bit | 0x7FF0000000000000ULL));
+    }
+
+    uint64_t frac = (rounded >> 9) & 0x000FFFFFFFFFFFFFULL;
+    return __longlong_as_double(
+        static_cast<long long>(sign_bit | (static_cast<uint64_t>(biased) << 52) | frac)
+    );
+}
+
+// Balanced signed radix-2^32 split: a = a1 * 2^32 + a0 exactly, with a0 in [-2^31, 2^31).
+// Zero-mean a0 avoids coherent a0*b0 truncation bias across multi-term accumulations.
+__device__ __forceinline__ void bfp64_split(int64_t a, int32_t& a1, int32_t& a0) {
+    a0 = static_cast<int32_t>(a);
+    a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+}
+
+// Fixed-point multiply (a * b) / 2^FRAC via 3 IMAD.WIDE.S32 instructions.
+template <int FRAC = kBfpFracBits>
+__device__ __forceinline__ int64_t bfp64_mul(int64_t a, int64_t b) {
+    int32_t a1, a0, b1, b0;
+    bfp64_split(a, a1, a0);
+    bfp64_split(b, b1, b0);
+
+    int64_t mid;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
+    int64_t prod_hi;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(prod_hi) : "r"(a1), "r"(b1));
+
+    constexpr int kHiShift = 64 - FRAC;
+    constexpr int kMidShift = FRAC - 32;
+    return (prod_hi << kHiShift) + ((mid + (1LL << (kMidShift - 1))) >> kMidShift);
+}
+
+// Split-accumulator for K-term dot products, stencils, and polynomials.
+// Accumulates hi (weight 2^64) and mid (weight 2^32) separately with 3 IMAD.WIDE.S32
+// per term and defers shifting and recombination to finalize().
+struct bfp64_split_acc {
+    int64_t hi;
+    int64_t mid;
+
+    __device__ __forceinline__ void clear() {
+        hi = 0LL;
+        mid = 0LL;
+    }
+
+    __device__ __forceinline__ void mac(int64_t a, int64_t b) {
+        int32_t a1, a0, b1, b0;
+        bfp64_split(a, a1, a0);
+        bfp64_split(b, b1, b0);
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(hi) : "r"(a1), "r"(b1));
+    }
+
+    __device__ __forceinline__ void mac_presplit(int64_t a, int32_t b1, int32_t b0) {
+        int32_t a1, a0;
+        bfp64_split(a, a1, a0);
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(hi) : "r"(a1), "r"(b1));
+    }
+
+    __device__ __forceinline__ void mac_limbs(int32_t a1, int32_t a0, int32_t b1, int32_t b0) {
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(hi) : "r"(a1), "r"(b1));
+    }
+
+    // Accumulate a^2 in 2 IMAD.WIDE.S32 instructions (stores half-cross term in mid;
+    // caller combines via finalize_sqr()).
+    __device__ __forceinline__ void mac_sqr_half(int64_t a) {
+        int32_t a1, a0;
+        bfp64_split(a, a1, a0);
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(a0));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(hi) : "r"(a1), "r"(a1));
+    }
+
+    template <int FRAC = kBfpFracBits>
+    __device__ __forceinline__ int64_t finalize_sqr() const {
+        constexpr int kHiShift = 64 - FRAC;
+        constexpr int kMidShift = FRAC - 33;
+        return (hi << kHiShift) + ((mid + (1LL << (kMidShift - 1))) >> kMidShift);
+    }
+
+    template <int FRAC = kBfpFracBits>
+    __device__ __forceinline__ int64_t finalize() const {
+        constexpr int kHiShift = 64 - FRAC;
+        constexpr int kMidShift = FRAC - 32;
+        return (hi << kHiShift) + ((mid + (1LL << (kMidShift - 1))) >> kMidShift);
+    }
+};
+
+// Compute warp-shared max exponent and check whether all 32 lanes stay within
+// max_spread with no NaN/Inf values.
+__device__ __forceinline__ bool bfp64_warp_check(double x, int max_spread, int32_t& e_shared) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    bool special = (raw_exp == 0x7FFu);
+    bool nonzero = (raw_exp != 0u);
+    int32_t e = nonzero ? (static_cast<int32_t>(raw_exp) - 1023) : -2000;
+    e_shared = __reduce_max_sync(0xFFFFFFFFu, e);
+    bool bad = special || (nonzero && (e_shared - e > max_spread));
+    return !__any_sync(0xFFFFFFFFu, bad);
+}
+
+}  // namespace fp64_emu
