@@ -57,7 +57,7 @@ static void bench_poly15(nvbench::state& state) {
         } else if (method == "BFP64_DualPipe") {
             auto cfg = cuda::make_config(
                 cuda::grid_dims((N + kPolyDualBlockItems - 1) / kPolyDualBlockItems),
-                cuda::block_dims<352>()
+                cuda::block_dims<416>()
             );
             cuda::launch(s, cfg, k_poly_bfp64_dualpipe, d_in.data(), d_out.data(), N);
         } else if (method == "TC_FP64_32lane") {

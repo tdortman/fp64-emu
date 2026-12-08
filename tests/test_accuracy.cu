@@ -695,7 +695,7 @@ int main() try {
 
         auto cfg_dp = cuda::make_config(
             cuda::grid_dims((NP + kPolyDualBlockItems - 1) / kPolyDualBlockItems),
-            cuda::block_dims<352>()
+            cuda::block_dims<416>()
         );
         cuda::launch(stream, cfg_dp, k_poly_bfp64_dualpipe, d_in.data(), d_got.data(), NP);
         cuda::copy_bytes(

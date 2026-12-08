@@ -18,7 +18,8 @@ namespace fp64_emu::workloads {
 // ============================================================================
 
 __constant__ double c_poly_d[16];
-__constant__ int64_t c_poly_bfp[16];
+__constant__ int64_t c_poly_seed_hi[5];
+__constant__ int64_t c_poly_seed_mid[5];
 __constant__ int32_t c_poly_b1[16];
 __constant__ int32_t c_poly_b0[16];
 __constant__ tc_b_frag c_poly_tc_b[4][32];
@@ -127,35 +128,41 @@ __device__ __forceinline__ int64_t bfp54_s0_mul(int64_t a, int64_t b) {
     return (hi << 10) + ((mid + (lo >> 32) + (1LL << 21)) >> 22);
 }
 
-// Paterson-Stockmeyer degree-15 polynomial evaluator with fused Horner-block accumulators.
-// Accumulates p * x^4 into the same bfp64_split_acc as the next degree-3 block, eliminating
-// 3 intermediate 64-bit shift/recombine epilogues per evaluation.
+// Degree-3 Paterson-Stockmeyer polynomial evaluator with pre-seeded fused accumulators.
+// Uses only {x, x^2, x^3} (5 IMAD.WIDE) and 5 fused blocks (45 IMAD.WIDE) = 50 IMAD.WIDE total
+// (down from 52 for degree-4), with c_0/c_3/c_6/c_9/c_12 pre-seeded into acc.hi/acc.mid.
 __device__ __forceinline__ int64_t bfp58_eval_poly15_ps(int64_t x) {
-    int32_t x_1, x_0, x2_1, x2_0, x3_1, x3_0, x4_1, x4_0;
+    int32_t x_1, x_0, x2_1, x2_0, x3_1, x3_0;
     bfp64_split(x, x_1, x_0);
     int64_t x2 = bfp58_s1_sqr_limbs(x_1, x_0);
     bfp64_split(x2, x2_1, x2_0);
     int64_t x3 = bfp58_s1_mul_limbs(x2_1, x2_0, x_1, x_0);
-    int64_t x4 = bfp58_s1_sqr_limbs(x2_1, x2_0);
     bfp64_split(x3, x3_1, x3_0);
-    bfp64_split(x4, x4_1, x4_0);
 
-    auto eval_blk = [&](int base_k, bool has_prev, int64_t prev) -> int64_t {
+    // Top block: c_12 + c_13*x + c_14*x^2 + c_15*x^3
+    bfp64_split_acc top;
+    top.hi = c_poly_seed_hi[4];
+    top.mid = c_poly_seed_mid[4];
+    top.mac_limbs(x_1, x_0, c_poly_b1[13], c_poly_b0[13]);
+    top.mac_limbs(x2_1, x2_0, c_poly_b1[14], c_poly_b0[14]);
+    top.mac_limbs(x3_1, x3_0, c_poly_b1[15], c_poly_b0[15]);
+    int64_t p = (top.hi << 7) + (top.mid >> 25);
+
+    auto eval_step = [&](int blk, int64_t prev) -> int64_t {
+        int base_k = blk * 3;
         bfp64_split_acc acc;
-        acc.clear();
-        if (has_prev) {
-            acc.mac_presplit(prev, x4_1, x4_0);
-        }
+        acc.hi = c_poly_seed_hi[blk];
+        acc.mid = c_poly_seed_mid[blk];
+        acc.mac_presplit(prev, x3_1, x3_0);
         acc.mac_limbs(x_1, x_0, c_poly_b1[base_k + 1], c_poly_b0[base_k + 1]);
         acc.mac_limbs(x2_1, x2_0, c_poly_b1[base_k + 2], c_poly_b0[base_k + 2]);
-        acc.mac_limbs(x3_1, x3_0, c_poly_b1[base_k + 3], c_poly_b0[base_k + 3]);
-        return ((acc.hi << 7) + (acc.mid >> 25)) + c_poly_bfp[base_k];
+        return (acc.hi << 7) + (acc.mid >> 25);
     };
 
-    int64_t p = eval_blk(12, false, 0LL);
-    p = eval_blk(8, true, p);
-    p = eval_blk(4, true, p);
-    p = eval_blk(0, true, p);
+    p = eval_step(3, p);
+    p = eval_step(2, p);
+    p = eval_step(1, p);
+    p = eval_step(0, p);
     return p;
 }
 
@@ -181,19 +188,19 @@ __global__ void k_poly_bfp64_ps(const double* in, double* out, int n) {
     if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(acc_b, 1);
 }
 
-// Coprime-SMSP dual-pipe polynomial (352 threads = 11 warps, 4 blocks/SM = 44 warps/SM,
-// 608 items/block): 8 BFP64 warps (512 items = 84.2%) + 3 Native FP64 warps (96 items = 15.8%).
-// Because 11 is coprime to 4 SMSPs, the 4 resident CTAs per SM automatically place exactly
-// 8 BFP + 3 Native warps on every sub-partition at 91.7% occupancy (38 regs, zero spills).
-static constexpr int kPolyDualBlockItems = 608;
+// Coprime-SMSP dual-pipe polynomial (416 threads = 13 warps, 3 blocks/SM = 39 warps/SM,
+// 832 items/block): 11 BFP64 warps (704 items = 84.6%) + 2 Native FP64 warps (128 items = 15.4%,
+// 2 interleaved items/thread for ILP=2 with 15-FMA Horner). 13 is coprime to 4 SMSPs so CTAs
+// distribute evenly across all sub-partitions (<= 40 regs, zero spills).
+static constexpr int kPolyDualBlockItems = 832;
 
 __global__
-__launch_bounds__(352, 4) void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
+__launch_bounds__(416, 3) void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
     int warp_id = threadIdx.x >> 5;
     int lane = threadIdx.x & 31;
     int block_base = blockIdx.x * kPolyDualBlockItems;
 
-    if (warp_id < 8) {
+    if (warp_id < 11) {
         int i0 = block_base + warp_id * 64 + lane * 2;
         if (i0 >= n) return;
         int i1 = min(i0 + 1, n - 1);
@@ -211,18 +218,28 @@ __launch_bounds__(352, 4) void k_poly_bfp64_dualpipe(const double* in, double* o
         out[i0] = bfp64_to_double<58>(sa, 1);
         if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(sb, 1);
     } else {
-        int idx = block_base + 512 + (warp_id - 8) * 32 + lane;
-        if (idx >= n) return;
-        double x = in[idx];
-        double sd = 0.0;
+        int i0 = block_base + 704 + (warp_id - 11) * 64 + lane * 2;
+        if (i0 >= n) return;
+        int i1 = min(i0 + 1, n - 1);
+        double xa = in[i0];
+        double xb = in[i1];
+        double sa = 0.0, sb = 0.0;
         for (int r = 0; r < kPolyRepeats; ++r) {
-            double p = c_poly_d[15];
+            double pa = c_poly_d[15];
+            double pb = c_poly_d[15];
             _Pragma("unroll")
-            for (int k = 14; k >= 0; --k) p = fma(p, x, c_poly_d[k]);
-            sd += p;
-            x = fma(p, kPolyStep, x);
+            for (int k = 14; k >= 0; --k) {
+                double ck = c_poly_d[k];
+                pa = fma(pa, xa, ck);
+                pb = fma(pb, xb, ck);
+            }
+            sa += pa;
+            sb += pb;
+            xa = fma(pa, kPolyStep, xa);
+            xb = fma(pb, kPolyStep, xb);
         }
-        out[idx] = sd;
+        out[i0] = sa;
+        if (i0 + 1 < n) out[i1] = sb;
     }
 }
 
@@ -1538,6 +1555,7 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
 inline void init_poly_constants(cuda::stream_ref stream) {
     double h_d[16];
     int64_t h_bfp[16];
+    int64_t h_seed_hi[5], h_seed_mid[5];
     int32_t h_b1[16], h_b0[16];
     tc_b_frag h_tc[4][32];
     double fact = 1.0;
@@ -1547,6 +1565,11 @@ inline void init_poly_constants(cuda::stream_ref stream) {
         h_bfp[k] = static_cast<int64_t>(std::llround(h_d[k] * static_cast<double>(1LL << 57)));
         h_b0[k] = static_cast<int32_t>(h_bfp[k]);
         h_b1[k] = static_cast<int32_t>((h_bfp[k] + 0x80000000LL) >> 32);
+    }
+    for (int blk = 0; blk < 5; ++blk) {
+        int64_t c = h_bfp[blk * 3];
+        h_seed_hi[blk] = c >> 7;
+        h_seed_mid[blk] = (c & 0x7FLL) << 25;
     }
     for (int blk = 0; blk < 4; ++blk) {
         int64_t w[4];
@@ -1560,7 +1583,10 @@ inline void init_poly_constants(cuda::stream_ref stream) {
     }
     cudaMemcpyToSymbolAsync(c_poly_d, h_d, sizeof(h_d), 0, cudaMemcpyHostToDevice, stream.get());
     cudaMemcpyToSymbolAsync(
-        c_poly_bfp, h_bfp, sizeof(h_bfp), 0, cudaMemcpyHostToDevice, stream.get()
+        c_poly_seed_hi, h_seed_hi, sizeof(h_seed_hi), 0, cudaMemcpyHostToDevice, stream.get()
+    );
+    cudaMemcpyToSymbolAsync(
+        c_poly_seed_mid, h_seed_mid, sizeof(h_seed_mid), 0, cudaMemcpyHostToDevice, stream.get()
     );
     cudaMemcpyToSymbolAsync(c_poly_b1, h_b1, sizeof(h_b1), 0, cudaMemcpyHostToDevice, stream.get());
     cudaMemcpyToSymbolAsync(c_poly_b0, h_b0, sizeof(h_b0), 0, cudaMemcpyHostToDevice, stream.get());
