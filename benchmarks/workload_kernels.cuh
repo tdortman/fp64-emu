@@ -243,51 +243,71 @@ __launch_bounds__(416, 3) void k_poly_bfp64_dualpipe(const double* in, double* o
     }
 }
 
-// 32-lane TC-FP64 Paterson-Stockmeyer (two 16-row MMA tiles per warp).
-__global__ void k_poly_tc_fp64_32lane(const double* in, double* out, int n) {
+// 32-lane TC-FP64 Paterson-Stockmeyer (two 16-row MMA tiles per warp):
+// - Computes powers x^2, x^3, x^4 in Q5.58 (e=1) via 7 IMAD.WIDE (2+3+2) instead of 10.
+// - Stores only {x, x^2, x^3} in bank-conflict-free stride-7 smem (kOneBal is constant).
+// - Uses tc_finalize_quad4 (12 shuffles vs 32) + 4-shuffle 4x4 in-register transpose
+//   (zero post-MMA smem traffic) and 3-IMAD Q5.58 Horner combines (9 IMAD.WIDE vs 12).
+__global__ void
+k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, int n) {
     int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
     int lane = threadIdx.x & 31;
     int warp_in_block = threadIdx.x >> 5;
     int base_item = warp_id * 32;
     if (base_item >= n) return;
 
-    __shared__ uint64_t smem_bal[8][32][4];
-    const auto* smem_u32 = reinterpret_cast<const uint32_t*>(&smem_bal[warp_in_block][0][0]);
+    // Stride-7 uint32_t per item (gcd(7, 32) = 1 -> zero smem bank conflicts); 7 KB/block.
+    __shared__ uint32_t smem_u32[8][32][7];
 
     int g = lane >> 2;
     int tid = lane & 3;
-    int t_off = tid >> 1;
     int word_hi = tid & 1;
+    int item_local = tid * 8 + g;
+    int item_global = base_item + item_local;
 
     tc_b_frag b0 = c_poly_tc_b[0][lane];
     tc_b_frag b1 = c_poly_tc_b[1][lane];
     tc_b_frag b2 = c_poly_tc_b[2][lane];
     tc_b_frag b3 = c_poly_tc_b[3][lane];
 
-    int64_t x = double_to_bfp64<kTcFracBits>(in[min(base_item + lane, n - 1)], 0);
+    int64_t x = double_to_bfp64<58>(in[min(item_global, n - 1)], 1);
     int64_t acc_sum = 0LL;
-    constexpr int64_t kOne = 1LL << kTcFracBits;
-    const uint64_t kOneBal = tc_to_bal7(kOne);
+
+    constexpr uint64_t kOneBal = tc_to_bal7(1LL << kTcFracBits);
+    const uint32_t kOneWord =
+        word_hi ? static_cast<uint32_t>(kOneBal >> 32) : static_cast<uint32_t>(kOneBal);
+    const bool t_hi = (tid >= 2);
 
     for (int r = 0; r < kPolyRepeats; ++r) {
-        int64_t x2 = bfp54_s0_sqr(x);
-        int64_t x3 = bfp54_s0_mul(x2, x);
-        int64_t x4 = bfp54_s0_sqr(x2);
-        smem_bal[warp_in_block][lane][0] = kOneBal;
-        smem_bal[warp_in_block][lane][1] = tc_to_bal7(x);
-        smem_bal[warp_in_block][lane][2] = tc_to_bal7(x2);
-        smem_bal[warp_in_block][lane][3] = tc_to_bal7(x3);
+        int32_t x_1, x_0, x2_1, x2_0, x4_1, x4_0;
+        bfp64_split(x, x_1, x_0);
+        int64_t x2 = bfp58_s1_sqr_limbs(x_1, x_0);
+        bfp64_split(x2, x2_1, x2_0);
+        int64_t x3 = bfp58_s1_mul_limbs(x2_1, x2_0, x_1, x_0);
+        int64_t x4 = bfp58_s1_sqr_limbs(x2_1, x2_0);
+        bfp64_split(x4, x4_1, x4_0);
+
+        // Convert Q5.58 (unit 2^-57 at e=1) -> Q1.54 (unit 2^-54 at e=0) via >> 3.
+        uint64_t bx1 = tc_to_bal7((x + 4LL) >> 3);
+        uint64_t bx2 = tc_to_bal7((x2 + 4LL) >> 3);
+        uint64_t bx3 = tc_to_bal7((x3 + 4LL) >> 3);
+
+        uint32_t* row_ptr = &smem_u32[warp_in_block][item_local][0];
+        row_ptr[0] = static_cast<uint32_t>(bx1);
+        row_ptr[1] = static_cast<uint32_t>(bx1 >> 32);
+        row_ptr[2] = static_cast<uint32_t>(bx2);
+        row_ptr[3] = static_cast<uint32_t>(bx2 >> 32);
+        row_ptr[4] = static_cast<uint32_t>(bx3);
+        row_ptr[5] = static_cast<uint32_t>(bx3 >> 32);
         __syncwarp();
 
-        _Pragma("unroll")
-        for (int tile = 0; tile < 2; ++tile) {
-            int row_off = tile * 16;
-            int idx_r0 = (row_off + g) * 8;
-            int idx_r1 = (row_off + g + 8) * 8;
-            uint32_t a0 = smem_u32[idx_r0 + t_off * 2 + word_hi];
-            uint32_t a1 = smem_u32[idx_r1 + t_off * 2 + word_hi];
-            uint32_t a2 = smem_u32[idx_r0 + (2 + t_off) * 2 + word_hi];
-            uint32_t a3 = smem_u32[idx_r1 + (2 + t_off) * 2 + word_hi];
+        auto eval_tile = [&](int row_off, int64_t& o_lo, int64_t& o_hi) {
+            const uint32_t* r0 = &smem_u32[warp_in_block][row_off + g][0];
+            const uint32_t* r1 = &smem_u32[warp_in_block][row_off + g + 8][0];
+            uint32_t a0 = t_hi ? r0[word_hi] : kOneWord;
+            uint32_t a1 = t_hi ? r1[word_hi] : kOneWord;
+            uint32_t a2 = r0[(t_hi ? 4 : 2) + word_hi];
+            uint32_t a3 = r1[(t_hi ? 4 : 2) + word_hi];
 
             tc_fp64_acc p0, p1, p2, p3;
             p0.clear();
@@ -298,39 +318,50 @@ __global__ void k_poly_tc_fp64_32lane(const double* in, double* out, int n) {
             p1.mma(a0, a1, a2, a3, b1);
             p2.mma(a0, a1, a2, a3, b2);
             p3.mma(a0, a1, a2, a3, b3);
+            tc_finalize_quad4(p0, p1, p2, p3, o_lo, o_hi, lane);
+        };
 
-            int64_t p0_lo, p0_hi, p1_lo, p1_hi, p2_lo, p2_hi, p3_lo, p3_hi;
-            p0.finalize_pair(p0_lo, p0_hi, lane);
-            p1.finalize_pair(p1_lo, p1_hi, lane);
-            p2.finalize_pair(p2_lo, p2_hi, lane);
-            p3.finalize_pair(p3_lo, p3_hi, lane);
+        int64_t r0, r1, r2, r3;
+        eval_tile(0, r0, r1);
+        eval_tile(16, r2, r3);
 
-            if (tid == 0) {
-                smem_bal[warp_in_block][row_off + g][0] = static_cast<uint64_t>(p0_lo);
-                smem_bal[warp_in_block][row_off + g][1] = static_cast<uint64_t>(p1_lo);
-                smem_bal[warp_in_block][row_off + g][2] = static_cast<uint64_t>(p2_lo);
-                smem_bal[warp_in_block][row_off + g][3] = static_cast<uint64_t>(p3_lo);
-                smem_bal[warp_in_block][row_off + g + 8][0] = static_cast<uint64_t>(p0_hi);
-                smem_bal[warp_in_block][row_off + g + 8][1] = static_cast<uint64_t>(p1_hi);
-                smem_bal[warp_in_block][row_off + g + 8][2] = static_cast<uint64_t>(p2_hi);
-                smem_bal[warp_in_block][row_off + g + 8][3] = static_cast<uint64_t>(p3_hi);
-            }
-        }
-        __syncwarp();
+        // 4x4 in-register transpose across 4-lane quad (4 64-bit shuffles):
+        // Lane tid holds column tid of rows (r0, r1, r2, r3) -> receives row tid as (v0..v3).
+        bool odd = (tid & 1) != 0;
+        bool hi_half = (tid & 2) != 0;
+        int64_t d_a =
+            __shfl_xor_sync(0xFFFFFFFFu, odd ? (hi_half ? r2 : r0) : (hi_half ? r3 : r1), 1);
+        int64_t d_b =
+            __shfl_xor_sync(0xFFFFFFFFu, odd ? (hi_half ? r0 : r2) : (hi_half ? r1 : r3), 1);
 
-        auto v0 = static_cast<int64_t>(smem_bal[warp_in_block][lane][0]);
-        auto v1 = static_cast<int64_t>(smem_bal[warp_in_block][lane][1]);
-        auto v2 = static_cast<int64_t>(smem_bal[warp_in_block][lane][2]);
-        auto v3 = static_cast<int64_t>(smem_bal[warp_in_block][lane][3]);
-        int64_t res = bfp54_s0_mul(v3, x4) + v2;
-        res = bfp54_s0_mul(res, x4) + v1;
-        res = bfp54_s0_mul(res, x4) + v0;
+        int64_t own0 = odd ? d_a : (hi_half ? r2 : r0);
+        int64_t own1 = odd ? (hi_half ? r3 : r1) : d_a;
+        int64_t oth0 = odd ? d_b : (hi_half ? r0 : r2);
+        int64_t oth1 = odd ? (hi_half ? r1 : r3) : d_b;
+
+        int64_t rem0 = __shfl_xor_sync(0xFFFFFFFFu, oth0, 2);
+        int64_t rem1 = __shfl_xor_sync(0xFFFFFFFFu, oth1, 2);
+
+        // Shift Q1.54 (unit 2^-54) -> Q5.58 at e=1 (unit 2^-57) via << 3.
+        int64_t v0 = (hi_half ? rem0 : own0) << 3;
+        int64_t v1 = (hi_half ? rem1 : own1) << 3;
+        int64_t v2 = (hi_half ? own0 : rem0) << 3;
+        int64_t v3 = (hi_half ? own1 : rem1) << 3;
+
+        int32_t s1, s0;
+        bfp64_split(v3, s1, s0);
+        int64_t res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v2;
+        bfp64_split(res, s1, s0);
+        res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v1;
+        bfp64_split(res, s1, s0);
+        res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v0;
+
         acc_sum += res;
         x += (res >> 20);
     }
 
-    if (base_item + lane < n) {
-        out[base_item + lane] = bfp64_to_double<kTcFracBits>(acc_sum, 0);
+    if (item_global < n) {
+        out[item_global] = bfp64_to_double<58>(acc_sum, 1);
     }
 }
 

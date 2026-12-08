@@ -121,7 +121,7 @@ __device__ __forceinline__ ufp64 ufp64_mul(ufp64 a, ufp64 b) {
     bool big = (static_cast<uint32_t>(abs(p_hi)) >= (1u << 30));
     int64_t m_norm = big ? (p >> 1) : p;
     int32_t e_norm = a.exp + b.exp + (big ? 1 : 0);
-    return {m_norm, (p == 0LL) ? kUfp64ZeroExp : e_norm};
+    return {m_norm, (p_hi == 0) ? kUfp64ZeroExp : e_norm};
 }
 
 // Normalise arbitrary signed mantissa (|s| < 2^63) into [2^61, 2^62).

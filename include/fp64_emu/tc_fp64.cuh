@@ -17,7 +17,7 @@ static constexpr int kTcFracBits = 54;
 // Exact 2-instruction balanced radix-256 decomposition for any signed int64_t
 // in [-0x0080808080808080, +0x007F7F7F7F7F7F7F]. Bytes 0..6 hold signed int8
 // limbs s_p in [-128, 127] satisfying sum_{p=0}^6 s_p * 2^(8p) == x; byte 7 is 0.
-__device__ __host__ __forceinline__ uint64_t tc_to_bal7(int64_t x) {
+__device__ __host__ __forceinline__ constexpr uint64_t tc_to_bal7(int64_t x) {
     constexpr uint64_t kMask = 0x0080808080808080ULL;
     return (static_cast<uint64_t>(x) + kMask) ^ kMask;
 }
