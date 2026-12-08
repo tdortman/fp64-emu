@@ -109,6 +109,7 @@
                   - -I$(pwd)/benchmarks
                   - -I$(pwd)/subprojects/nvbench
                   - -I$(pwd)/build/subprojects/nvbench/__CMake_build
+                  - -I$(pwd)/subprojects/googletest-1.18.0/googletest/include
 
                 Remove:
                   - -Xcompiler=*
