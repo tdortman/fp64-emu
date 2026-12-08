@@ -55,7 +55,10 @@ static void bench_poly15(nvbench::state& state) {
                 s, cuda::distribute<256>((N + 1) / 2), k_poly_bfp64_ps, d_in.data(), d_out.data(), N
             );
         } else if (method == "BFP64_DualPipe") {
-            auto cfg = cuda::make_config(cuda::grid_dims((N + 383) / 384), cuda::block_dims<224>());
+            auto cfg = cuda::make_config(
+                cuda::grid_dims((N + kPolyDualBlockItems - 1) / kPolyDualBlockItems),
+                cuda::block_dims<352>()
+            );
             cuda::launch(s, cfg, k_poly_bfp64_dualpipe, d_in.data(), d_out.data(), N);
         } else if (method == "TC_FP64_32lane") {
             cuda::launch(
@@ -118,16 +121,16 @@ static void bench_stencil27(nvbench::state& state) {
             cuda::launch(s, cfg, k_stencil27_native_zstream, d_in.data(), d_out.data(), NX, NY, NZ);
         } else if (method == "BFP64_ZStream_58b") {
             auto cfg = cuda::make_config(
-                cuda::grid_dims(dim3((NX - 2 + 31) / 32, (NY - 2 + 7) / 8, gz_blocks)),
-                cuda::block_dims(dim3(16, 8, 1))
+                cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks)),
+                cuda::block_dims<256>()
             );
             cuda::launch(
                 s, cfg, k_stencil27_bfp64_zstream, d_in.data(), d_out.data(), NX, NY, NZ, kEx
             );
         } else if (method == "BFP64_DualPipe") {
             auto cfg = cuda::make_config(
-                cuda::grid_dims(dim3((NX - 2 + 31) / 32, (NY - 2 + 9) / 10, gz_blocks)),
-                cuda::block_dims<160>()
+                cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 9) / 10, gz_blocks)),
+                cuda::block_dims<320>()
             );
             cuda::launch(s, cfg, k_stencil27_dualpipe, d_in.data(), d_out.data(), NX, NY, NZ, kEx);
         } else if (method == "TC_FP64_ZStream") {
@@ -187,13 +190,21 @@ static void bench_nbody(nvbench::state& state) {
                 s, cuda::distribute<128>(N), k_nbody_df64_tiled, d_bodies.data(), d_acc.data(), N
             );
         } else if (method == "BFP64_Cubic_58b") {
-            cuda::launch(
-                s, cuda::distribute<64>(N), k_nbody_bfp64_cubic, d_bodies.data(), d_acc.data(), N
+            cudaMemsetAsync(d_acc.data(), 0, sizeof(double) * N * 3, s.get());
+            auto cfg = cuda::make_config(
+                cuda::grid_dims(
+                    dim3((N + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodySplitK, 1)
+                ),
+                cuda::block_dims<kNBodyBfpThreads>()
             );
+            cuda::launch(s, cfg, k_nbody_bfp64_cubic, d_bodies.data(), d_acc.data(), N);
         } else if (method == "BFP64_DualPipe") {
             cudaMemsetAsync(d_acc.data(), 0, sizeof(double) * N * 3, s.get());
             auto cfg = cuda::make_config(
-                cuda::grid_dims(dim3((N + 159) / 160, kNBodySplitK, 1)), cuda::block_dims<160>()
+                cuda::grid_dims(
+                    dim3((N + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodySplitK, 1)
+                ),
+                cuda::block_dims<kNBodyDualThreads>()
             );
             cuda::launch(s, cfg, k_nbody_dualpipe, d_bodies.data(), d_acc.data(), N);
         }
@@ -248,12 +259,16 @@ static void bench_fir64(nvbench::state& state) {
                 cuda::make_config(cuda::grid_dims((N + 1023) / 1024), cuda::block_dims<256>());
             cuda::launch(s, cfg, k_fir64_bfp64, d_in.data(), d_out.data(), N, kEx);
         } else if (method == "TC_FP64_MMA_S8") {
-            auto cfg =
-                cuda::make_config(cuda::grid_dims((N + 2047) / 2048), cuda::block_dims<256>());
+            auto cfg = cuda::make_config(
+                cuda::grid_dims((N + kFirTcBlockOut - 1) / kFirTcBlockOut),
+                cuda::block_dims<kFirTcThreads>()
+            );
             cuda::launch(s, cfg, k_fir64_tc_fp64, d_in.data(), d_out.data(), N, kEx);
-        } else if (method == "DualPipe_TC_BFP") {
-            auto cfg =
-                cuda::make_config(cuda::grid_dims((N + 1023) / 1024), cuda::block_dims<256>());
+        } else if (method == "DualPipe_TC_Nat") {
+            auto cfg = cuda::make_config(
+                cuda::grid_dims((N + kFirDualBlockOut - 1) / kFirDualBlockOut),
+                cuda::block_dims<512>()
+            );
             cuda::launch(s, cfg, k_fir64_dualpipe, d_in.data(), d_out.data(), N, kEx);
         }
     });
@@ -266,6 +281,6 @@ NVBENCH_BENCH(bench_fir64)
             "TF72_Kouya26_72b",
             "BFP64_58b",
             "TC_FP64_MMA_S8",
-            "DualPipe_TC_BFP",
+            "DualPipe_TC_Nat",
         }
     );

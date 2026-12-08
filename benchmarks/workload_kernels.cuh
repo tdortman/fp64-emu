@@ -184,15 +184,18 @@ __global__ void k_poly_bfp64_ps(const double* in, double* out, int n) {
     if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(acc_b, 1);
 }
 
-// Warp-specialised dual-pipe polynomial (224 threads = 7 warps, 384 items/block).
-// Warps 0..4 run BFP64 Paterson-Stockmeyer (320 items); warps 5..6 run native FP64 (64 items).
+// Coprime-SMSP dual-pipe polynomial (352 threads = 11 warps, 4 blocks/SM = 44 warps/SM,
+// 608 items/block): 8 BFP64 warps (512 items = 84.2%) + 3 Native FP64 warps (96 items = 15.8%).
+// Because 11 is coprime to 4 SMSPs, the 4 resident CTAs per SM automatically place exactly
+// 8 BFP + 3 Native warps on every sub-partition at 91.7% occupancy (38 regs, zero spills).
+static constexpr int kPolyDualBlockItems = 608;
+
 __global__ void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
-    constexpr int kBlockItems = 384;
     int warp_id = threadIdx.x >> 5;
     int lane = threadIdx.x & 31;
-    int block_base = blockIdx.x * kBlockItems;
+    int block_base = blockIdx.x * kPolyDualBlockItems;
 
-    if (warp_id < 5) {
+    if (warp_id < 8) {
         int i0 = block_base + warp_id * 64 + lane * 2;
         if (i0 >= n) return;
         int i1 = min(i0 + 1, n - 1);
@@ -210,7 +213,7 @@ __global__ void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
         out[i0] = bfp64_to_double<58>(sa, 1);
         if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(sb, 1);
     } else {
-        int idx = block_base + 320 + (warp_id - 5) * 32 + lane;
+        int idx = block_base + 512 + (warp_id - 8) * 32 + lane;
         if (idx >= n) return;
         double x = in[idx];
         double sd = 0.0;
@@ -234,7 +237,7 @@ __global__ void k_poly_tc_fp64_32lane(const double* in, double* out, int n) {
     if (base_item >= n) return;
 
     __shared__ uint64_t smem_bal[8][32][4];
-    const uint32_t* smem_u32 = reinterpret_cast<const uint32_t*>(&smem_bal[warp_in_block][0][0]);
+    const auto* smem_u32 = reinterpret_cast<const uint32_t*>(&smem_bal[warp_in_block][0][0]);
 
     int g = lane >> 2;
     int tid = lane & 3;
@@ -300,10 +303,10 @@ __global__ void k_poly_tc_fp64_32lane(const double* in, double* out, int n) {
         }
         __syncwarp();
 
-        int64_t v0 = static_cast<int64_t>(smem_bal[warp_in_block][lane][0]);
-        int64_t v1 = static_cast<int64_t>(smem_bal[warp_in_block][lane][1]);
-        int64_t v2 = static_cast<int64_t>(smem_bal[warp_in_block][lane][2]);
-        int64_t v3 = static_cast<int64_t>(smem_bal[warp_in_block][lane][3]);
+        auto v0 = static_cast<int64_t>(smem_bal[warp_in_block][lane][0]);
+        auto v1 = static_cast<int64_t>(smem_bal[warp_in_block][lane][1]);
+        auto v2 = static_cast<int64_t>(smem_bal[warp_in_block][lane][2]);
+        auto v3 = static_cast<int64_t>(smem_bal[warp_in_block][lane][3]);
         int64_t res = bfp54_s0_mul(v3, x4) + v2;
         res = bfp54_s0_mul(res, x4) + v1;
         res = bfp54_s0_mul(res, x4) + v0;
@@ -325,7 +328,7 @@ __constant__ int32_t c_st_b1[28];
 __constant__ int32_t c_st_b0[28];
 __constant__ tc_b_frag c_st_tc_b[7][32];
 
-static constexpr int kZChunk = 16;
+static constexpr int kZChunk = 32;
 
 __global__ void k_stencil27_native_zstream(
     const double* __restrict__ in,
@@ -391,7 +394,8 @@ __global__ void k_stencil27_native_zstream(
     }
 }
 
-// 2.5D Z-streaming BFP64 stencil with pre-split shared planes and 2 cells/thread.
+// 2.5D Z-streaming BFP64 stencil: BX=64, BY=8 (256 threads, 1 warp/row), packed int2
+// LDS.128, 4-plane circular buffer with register prefetching and 1 barrier per Z-slice.
 __global__ void k_stencil27_bfp64_zstream(
     const double* __restrict__ in,
     double* __restrict__ out,
@@ -400,46 +404,66 @@ __global__ void k_stencil27_bfp64_zstream(
     int nz,
     int32_t ex
 ) {
-    constexpr int BX = 32, BY = 8;
-    __shared__ int32_t tile_a1[3][BY + 2][BX + 2];
-    __shared__ int32_t tile_a0[3][BY + 2][BX + 2];
+    constexpr int BX = 64, BY = 8, STRIDE_X = BX + 4;
+    __shared__ alignas(16) int2 tile[4][BY + 2][STRIDE_X];
 
-    int tx = threadIdx.x, ty = threadIdx.y;
-    int tid = ty * 16 + tx;
+    int tid = threadIdx.x;
+    int ty = tid >> 5;
+    int tx = tid & 31;
     int base_x = blockIdx.x * BX;
     int base_y = blockIdx.y * BY;
     int z_start = blockIdx.z * kZChunk + 1;
     int z_end = min(z_start + kZChunk, nz - 1);
 
     int stride_y = nx, stride_z = nx * ny;
-    constexpr int kPlaneElems = (BY + 2) * (BX + 2);
+    constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 10 * 66 = 660 <= 3 * 256
 
-    auto load_plane = [&](int slot, int iz) {
-        for (int idx = tid; idx < kPlaneElems; idx += 128) {
-            int ly = idx / (BX + 2);
-            int lx = idx - ly * (BX + 2);
-            double v =
-                in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)];
-            int64_t q = double_to_bfp64<58>(v, ex);
-            int32_t a1, a0;
-            bfp64_split(q, a1, a0);
-            tile_a1[slot][ly][lx] = a1;
-            tile_a0[slot][ly][lx] = a0;
+    auto load_plane_sync = [&](int slot, int iz) {
+        _Pragma("unroll")
+        for (int iter = 0; iter < 3; ++iter) {
+            int idx = tid + iter * 256;
+            if (idx < kPlaneElems) {
+                int ly = idx / (BX + 2);
+                int lx = idx - ly * (BX + 2);
+                double v =
+                    in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y +
+                       min(base_x + lx, nx - 1)];
+                int64_t q = double_to_bfp64<58>(v, ex);
+                int32_t a1, a0;
+                bfp64_split(q, a1, a0);
+                tile[slot][ly][lx] = make_int2(a1, a0);
+            }
         }
     };
 
-    load_plane(0, z_start - 1);
-    load_plane(1, z_start);
+    load_plane_sync(0, z_start - 1);
+    load_plane_sync(1, z_start);
+    load_plane_sync(2, min(z_start + 1, nz - 1));
     __syncthreads();
 
-    int p0 = 0, p1 = 1, p2 = 2;
-    int gx0 = base_x + tx + 1, gx1 = gx0 + 16, gy = base_y + ty + 1;
+    int p0 = 0, p1 = 1, p2 = 2, p3 = 3;
+    int gx0 = base_x + tx * 2 + 1;
+    int gx1 = gx0 + 1;
+    int gy = base_y + ty + 1;
     bool valid0 = (gx0 < nx - 1 && gy < ny - 1);
     bool valid1 = (gx1 < nx - 1 && gy < ny - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        load_plane(p2, gz + 1);
-        __syncthreads();
+        double pref[3];
+        int iz_next = gz + 2;
+        if (iz_next < nz) {
+            _Pragma("unroll")
+            for (int iter = 0; iter < 3; ++iter) {
+                int idx = tid + iter * 256;
+                if (idx < kPlaneElems) {
+                    int ly = idx / (BX + 2);
+                    int lx = idx - ly * (BX + 2);
+                    pref[iter] =
+                        in[iz_next * stride_z + min(base_y + ly, ny - 1) * stride_y +
+                           min(base_x + lx, nx - 1)];
+                }
+            }
+        }
 
         if (valid0) {
             bfp64_split_acc acc0, acc1;
@@ -451,36 +475,56 @@ __global__ void k_stencil27_bfp64_zstream(
             for (int s : slots) {
                 _Pragma("unroll")
                 for (int dy = 0; dy < 3; ++dy) {
-                    _Pragma("unroll")
-                    for (int dx = 0; dx < 3; ++dx) {
-                        int32_t b1 = c_st_b1[tap], b0 = c_st_b0[tap];
-                        acc0.mac_limbs(
-                            tile_a1[s][ty + dy][tx + dx], tile_a0[s][ty + dy][tx + dx], b1, b0
-                        );
-                        acc1.mac_limbs(
-                            tile_a1[s][ty + dy][tx + 16 + dx],
-                            tile_a0[s][ty + dy][tx + 16 + dx],
-                            b1,
-                            b0
-                        );
-                        ++tap;
-                    }
+                    const auto* row_v4 = reinterpret_cast<const int4*>(&tile[s][ty + dy][0]);
+                    int4 v0 = row_v4[tx];
+                    int4 v1 = row_v4[tx + 1];
+
+                    int32_t b1_0 = c_st_b1[tap], b0_0 = c_st_b0[tap];
+                    acc0.mac_limbs(v0.x, v0.y, b1_0, b0_0);
+                    acc1.mac_limbs(v0.z, v0.w, b1_0, b0_0);
+
+                    int32_t b1_1 = c_st_b1[tap + 1], b0_1 = c_st_b0[tap + 1];
+                    acc0.mac_limbs(v0.z, v0.w, b1_1, b0_1);
+                    acc1.mac_limbs(v1.x, v1.y, b1_1, b0_1);
+
+                    int32_t b1_2 = c_st_b1[tap + 2], b0_2 = c_st_b0[tap + 2];
+                    acc0.mac_limbs(v1.x, v1.y, b1_2, b0_2);
+                    acc1.mac_limbs(v1.z, v1.w, b1_2, b0_2);
+                    tap += 3;
                 }
             }
             int row_base = gz * stride_z + gy * stride_y;
             out[row_base + gx0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
             if (valid1) out[row_base + gx1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
         }
+
+        if (iz_next < nz) {
+            _Pragma("unroll")
+            for (int iter = 0; iter < 3; ++iter) {
+                int idx = tid + iter * 256;
+                if (idx < kPlaneElems) {
+                    int ly = idx / (BX + 2);
+                    int lx = idx - ly * (BX + 2);
+                    int64_t q = double_to_bfp64<58>(pref[iter], ex);
+                    int32_t a1, a0;
+                    bfp64_split(q, a1, a0);
+                    tile[p3][ly][lx] = make_int2(a1, a0);
+                }
+            }
+        }
+
         __syncthreads();
         int tmp = p0;
         p0 = p1;
         p1 = p2;
-        p2 = tmp;
+        p2 = p3;
+        p3 = tmp;
     }
 }
 
-// Warp-specialised dual-pipe 3D stencil (160 threads = 5 warps, 32x10 tile).
-// Warps 0..3 run BFP64 on rows 0..7 (256 cells); warp 4 runs native FP64 on rows 8..9 (64 cells).
+// Warp-specialised dual-pipe 3D stencil (320 threads = 10 warps, 64x10 tile, 0 bank conflicts).
+// Warps 0..7 run BFP64 on rows 0..7 (512 cells); warps 8..9 run native FP64 on rows 8..9 (128
+// cells).
 __global__ void k_stencil27_dualpipe(
     const double* __restrict__ in,
     double* __restrict__ out,
@@ -489,56 +533,78 @@ __global__ void k_stencil27_dualpipe(
     int nz,
     int32_t ex
 ) {
-    constexpr int BX = 32, BY_BFP = 8, BY_NAT = 2, BY = BY_BFP + BY_NAT;
-    __shared__ int32_t tile_a1[3][BY_BFP + 2][BX + 2];
-    __shared__ int32_t tile_a0[3][BY_BFP + 2][BX + 2];
-    __shared__ double tile_d[3][BY_NAT + 2][BX + 2];
+    constexpr int BX = 64, BY_BFP = 8, BY_NAT = 2, BY = BY_BFP + BY_NAT, STRIDE_X = BX + 4;
+    __shared__ alignas(16) int2 tile_bfp[4][BY_BFP + 2][STRIDE_X];
+    __shared__ alignas(16) double tile_d[4][BY_NAT + 2][STRIDE_X];
 
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
-    int lane = tid & 31;
+    int tx = tid & 31;
     int base_x = blockIdx.x * BX;
     int base_y = blockIdx.y * BY;
     int z_start = blockIdx.z * kZChunk + 1;
     int z_end = min(z_start + kZChunk, nz - 1);
     int stride_y = nx, stride_z = nx * ny;
-    constexpr int kPlaneElems = (BY + 2) * (BX + 2);
+    constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 12 * 66 = 792 <= 3 * 320
 
-    auto load_plane = [&](int slot, int iz) {
-        for (int idx = tid; idx < kPlaneElems; idx += 160) {
-            int ly = idx / (BX + 2);
-            int lx = idx - ly * (BX + 2);
-            double v =
-                in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)];
-            if (ly < BY_BFP + 2) {
-                int64_t q = double_to_bfp64<58>(v, ex);
-                int32_t a1, a0;
-                bfp64_split(q, a1, a0);
-                tile_a1[slot][ly][lx] = a1;
-                tile_a0[slot][ly][lx] = a0;
-            }
-            if (ly >= BY_BFP) {
-                tile_d[slot][ly - BY_BFP][lx] = v;
+    auto store_plane = [&](int slot, int idx, double v) {
+        int ly = idx / (BX + 2);
+        int lx = idx - ly * (BX + 2);
+        if (ly < BY_BFP + 2) {
+            int64_t q = double_to_bfp64<58>(v, ex);
+            int32_t a1, a0;
+            bfp64_split(q, a1, a0);
+            tile_bfp[slot][ly][lx] = make_int2(a1, a0);
+        }
+        if (ly >= BY_BFP) {
+            tile_d[slot][ly - BY_BFP][lx] = v;
+        }
+    };
+
+    auto load_plane_sync = [&](int slot, int iz) {
+        _Pragma("unroll")
+        for (int iter = 0; iter < 3; ++iter) {
+            int idx = tid + iter * 320;
+            if (idx < kPlaneElems) {
+                int ly = idx / (BX + 2);
+                int lx = idx - ly * (BX + 2);
+                double v =
+                    in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y +
+                       min(base_x + lx, nx - 1)];
+                store_plane(slot, idx, v);
             }
         }
     };
 
-    load_plane(0, z_start - 1);
-    load_plane(1, z_start);
+    load_plane_sync(0, z_start - 1);
+    load_plane_sync(1, z_start);
+    load_plane_sync(2, min(z_start + 1, nz - 1));
     __syncthreads();
 
-    int p0 = 0, p1 = 1, p2 = 2;
-    bool is_bfp = (warp_id < 4);
-    int tx = is_bfp ? (tid & 15) : (lane & 15);
-    int ty = is_bfp ? (tid >> 4) : (lane >> 4);
-    int gx0 = base_x + tx + 1, gx1 = gx0 + 16;
-    int gy = base_y + (is_bfp ? ty : (BY_BFP + ty)) + 1;
+    int p0 = 0, p1 = 1, p2 = 2, p3 = 3;
+    bool is_bfp = (warp_id < BY_BFP);
+    int gx0 = base_x + tx * 2 + 1;
+    int gx1 = gx0 + 1;
+    int gy = base_y + warp_id + 1;
     bool valid0 = (gx0 < nx - 1 && gy < ny - 1);
     bool valid1 = (gx1 < nx - 1 && gy < ny - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        load_plane(p2, gz + 1);
-        __syncthreads();
+        double pref[3];
+        int iz_next = gz + 2;
+        if (iz_next < nz) {
+            _Pragma("unroll")
+            for (int iter = 0; iter < 3; ++iter) {
+                int idx = tid + iter * 320;
+                if (idx < kPlaneElems) {
+                    int ly = idx / (BX + 2);
+                    int lx = idx - ly * (BX + 2);
+                    pref[iter] =
+                        in[iz_next * stride_z + min(base_y + ly, ny - 1) * stride_y +
+                           min(base_x + lx, nx - 1)];
+                }
+            }
+        }
 
         if (valid0) {
             int slots[3] = {p0, p1, p2};
@@ -552,48 +618,75 @@ __global__ void k_stencil27_dualpipe(
                 for (int s : slots) {
                     _Pragma("unroll")
                     for (int dy = 0; dy < 3; ++dy) {
-                        _Pragma("unroll")
-                        for (int dx = 0; dx < 3; ++dx) {
-                            int32_t b1 = c_st_b1[tap], b0 = c_st_b0[tap];
-                            acc0.mac_limbs(
-                                tile_a1[s][ty + dy][tx + dx], tile_a0[s][ty + dy][tx + dx], b1, b0
-                            );
-                            acc1.mac_limbs(
-                                tile_a1[s][ty + dy][tx + 16 + dx],
-                                tile_a0[s][ty + dy][tx + 16 + dx],
-                                b1,
-                                b0
-                            );
-                            ++tap;
-                        }
+                        const auto* row_v4 =
+                            reinterpret_cast<const int4*>(&tile_bfp[s][warp_id + dy][0]);
+                        int4 v0 = row_v4[tx];
+                        int4 v1 = row_v4[tx + 1];
+
+                        int32_t b1_0 = c_st_b1[tap], b0_0 = c_st_b0[tap];
+                        acc0.mac_limbs(v0.x, v0.y, b1_0, b0_0);
+                        acc1.mac_limbs(v0.z, v0.w, b1_0, b0_0);
+
+                        int32_t b1_1 = c_st_b1[tap + 1], b0_1 = c_st_b0[tap + 1];
+                        acc0.mac_limbs(v0.z, v0.w, b1_1, b0_1);
+                        acc1.mac_limbs(v1.x, v1.y, b1_1, b0_1);
+
+                        int32_t b1_2 = c_st_b1[tap + 2], b0_2 = c_st_b0[tap + 2];
+                        acc0.mac_limbs(v1.x, v1.y, b1_2, b0_2);
+                        acc1.mac_limbs(v1.z, v1.w, b1_2, b0_2);
+                        tap += 3;
                     }
                 }
                 out[row_base + gx0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
                 if (valid1) out[row_base + gx1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
             } else {
+                int nat_row = warp_id - BY_BFP;
                 double acc0 = 0.0, acc1 = 0.0;
                 int tap = 0;
                 _Pragma("unroll")
                 for (int s : slots) {
                     _Pragma("unroll")
                     for (int dy = 0; dy < 3; ++dy) {
-                        _Pragma("unroll")
-                        for (int dx = 0; dx < 3; ++dx) {
-                            double w = c_st_d[tap++];
-                            acc0 = fma(tile_d[s][ty + dy][tx + dx], w, acc0);
-                            acc1 = fma(tile_d[s][ty + dy][tx + 16 + dx], w, acc1);
-                        }
+                        const auto* row_d2 =
+                            reinterpret_cast<const double2*>(&tile_d[s][nat_row + dy][0]);
+                        double2 v0 = row_d2[tx];
+                        double2 v1 = row_d2[tx + 1];
+
+                        double w0 = c_st_d[tap];
+                        acc0 = fma(v0.x, w0, acc0);
+                        acc1 = fma(v0.y, w0, acc1);
+
+                        double w1 = c_st_d[tap + 1];
+                        acc0 = fma(v0.y, w1, acc0);
+                        acc1 = fma(v1.x, w1, acc1);
+
+                        double w2 = c_st_d[tap + 2];
+                        acc0 = fma(v1.x, w2, acc0);
+                        acc1 = fma(v1.y, w2, acc1);
+                        tap += 3;
                     }
                 }
                 out[row_base + gx0] = acc0;
                 if (valid1) out[row_base + gx1] = acc1;
             }
         }
+
+        if (iz_next < nz) {
+            _Pragma("unroll")
+            for (int iter = 0; iter < 3; ++iter) {
+                int idx = tid + iter * 320;
+                if (idx < kPlaneElems) {
+                    store_plane(p3, idx, pref[iter]);
+                }
+            }
+        }
+
         __syncthreads();
         int tmp = p0;
         p0 = p1;
         p1 = p2;
-        p2 = tmp;
+        p2 = p3;
+        p3 = tmp;
     }
 }
 
@@ -661,7 +754,7 @@ __global__ void k_stencil27_tc_zstream(
         int dy = rem / 3;
         int dx = rem - dy * 3;
         int s = (dz == 0) ? p0_ : ((dz == 1) ? p1_ : p2_);
-        const uint32_t* row = reinterpret_cast<const uint32_t*>(&tile_bal[s][warp_id + dy][0]);
+        const auto* row = reinterpret_cast<const uint32_t*>(&tile_bal[s][warp_id + dy][0]);
         return row[(col_off + dx) * 2 + word_hi];
     };
 
@@ -799,57 +892,68 @@ k_nbody_df64_tiled(const BodyD* __restrict__ bodies, double* __restrict__ acc_ou
     }
 }
 
-// Direct r^(-3/2) cubic Halley interaction in normalized fixed-point.
-// Positions live in Q8.55, masses in Q5.58, r^2 in Q9.54; the 23-bit MUFU.RSQ
-// seed is unpacked into a normalized Q2.29 mantissa + exponent e_y so r^(-3/2)
-// refinement keeps full 57-bit precision across all pair separations.
+struct alignas(16) BfpBody {
+    int64_t x, y, z;
+    int32_t m1, m0;
+};
+
+// Branchless direct r^(-3/2) cubic Halley interaction in normalized fixed-point.
+// Positions live in Q8.55, masses in Q5.58, r^2 in Q9.54; even-CLZ normalization maps
+// r^2 = R * 2^(2k) with R in [1, 4) so 1/sqrt(R) lies in (0.5, 1], eliminating both
+// I2F.S64 on the 1:64 FP64 pipe and all divergent shift branches.
 __device__ __forceinline__ void nbody_bfp64_pair(
     int64_t xi,
     int64_t yi,
     int64_t zi,
-    int64_t xj,
-    int64_t yj,
-    int64_t zj,
-    int32_t m1,
-    int32_t m0,
-    int64_t eps2_q54,
+    const BfpBody& bj,
     bfp64_split_acc& ax,
     bfp64_split_acc& ay,
     bfp64_split_acc& az
 ) {
-    int64_t dx = xj - xi;
-    int64_t dy = yj - yi;
-    int64_t dz = zj - zi;
+    constexpr int64_t kEps2Q54 = 180143985094819LL;  // llround(1e-2 * 2^54)
+    constexpr int64_t kEps2Hi = kEps2Q54 >> 8;
+    constexpr int64_t kEps2Mid = ((kEps2Q54 & 0xFFLL) << 23) + (1LL << 22);
+
+    int64_t dx = bj.x - xi;
+    int64_t dy = bj.y - yi;
+    int64_t dz = bj.z - zi;
 
     int32_t dx1, dx0, dy1, dy0, dz1, dz0;
     bfp64_split(dx, dx1, dx0);
     bfp64_split(dy, dy1, dy0);
     bfp64_split(dz, dz1, dz0);
 
-    int64_t r2_mid, r2_hi;
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(r2_mid) : "r"(dx1), "r"(dx0));
+    int64_t r2_mid = kEps2Mid;
+    int64_t r2_hi = kEps2Hi;
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_mid) : "r"(dx1), "r"(dx0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_mid) : "r"(dy1), "r"(dy0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_mid) : "r"(dz1), "r"(dz0));
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(r2_hi) : "r"(dx1), "r"(dx1));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_hi) : "r"(dx1), "r"(dx1));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_hi) : "r"(dy1), "r"(dy1));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(r2_hi) : "r"(dz1), "r"(dz1));
-    int64_t r2_lo_hi = static_cast<int64_t>(__mulhi(dx0, dx0)) +
-                       static_cast<int64_t>(__mulhi(dy0, dy0)) +
-                       static_cast<int64_t>(__mulhi(dz0, dz0));
-    int64_t r2_q54 = ((r2_hi << 8) + (((r2_mid << 1) + r2_lo_hi + (1LL << 23)) >> 24)) + eps2_q54;
+    uint32_t r2_lo_hi = static_cast<uint32_t>(__mulhi(dx0, dx0)) +
+                        static_cast<uint32_t>(__mulhi(dy0, dy0)) +
+                        static_cast<uint32_t>(__mulhi(dz0, dz0));
+    r2_mid += static_cast<int64_t>(r2_lo_hi >> 1);
+    auto r2_u64 = static_cast<uint64_t>((r2_hi << 8) + (r2_mid >> 23));
 
-    float r2_f = __ll2float_rn(r2_q54);
+    auto r2_hi32 = static_cast<uint32_t>(r2_u64 >> 32);
+    int lz = __clz(r2_hi32);
+    int lz_even = lz & ~1;
+    int odd = lz & 1;
+
+    uint64_t r2_left = r2_u64 << lz_even;
+    auto r2_norm = static_cast<int64_t>(r2_left >> 2);  // R * 2^60, R in [1, 4)
+
+    uint32_t top24 = (static_cast<uint32_t>(r2_left >> 32) << odd) >> 8;
+    auto exp_f = static_cast<uint32_t>(128 - odd);
+    float r_f = __uint_as_float((exp_f << 23) | (top24 & 0x7FFFFFu));
     float y0_f;
-    asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0_f) : "f"(r2_f));
-    uint32_t yb = __float_as_uint(y0_f);
-    int32_t e_y = static_cast<int32_t>((yb >> 23) & 0xFFu) - 100;
-    int32_t y0_q29 = static_cast<int32_t>(((yb & 0x7FFFFFu) | 0x800000u) << 6);
+    asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0_f) : "f"(r_f));
+    int32_t y0_q29 = __float2int_rn(y0_f * 536870912.0f);  // (0.5, 1.0] in Q2.29
 
     int64_t y0_sq_q58;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(y0_sq_q58) : "r"(y0_q29), "r"(y0_q29));
-
-    int32_t r2_sh = 6 + 2 * e_y;
-    int64_t r2_norm = (r2_sh >= 0) ? (r2_q54 << r2_sh) : (r2_q54 >> (-r2_sh));
 
     int32_t r2_1, r2_0, y2_1, y2_0;
     bfp64_split(r2_norm, r2_1, r2_0);
@@ -858,26 +962,25 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(ay_mid) : "r"(r2_1), "r"(y2_0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ay_mid) : "r"(r2_0), "r"(y2_1));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(ay_hi) : "r"(r2_1), "r"(y2_1));
-    int64_t ay2_q60 = (ay_hi << 6) + (ay_mid >> 26);
-    int64_t e_q60 = (1LL << 60) - ay2_q60;
+    int64_t e_q60 = (1LL << 60) - ((ay_hi << 6) + (ay_mid >> 26));
 
     int64_t y3_lo, y3_hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(y3_lo) : "r"(y2_0), "r"(y0_q29));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(y3_hi) : "r"(y2_1), "r"(y0_q29));
     int64_t y3_q57 = (y3_hi << 2) + (y3_lo >> 30);
 
-    int32_t e_top = static_cast<int32_t>(e_q60 >> 14);
+    auto e_top = static_cast<int32_t>(e_q60 >> 14);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t e2_q60 = e2_raw >> 32;
-    int64_t fac3_q60 = (1LL << 60) + e_q60 + (e_q60 >> 1) + (((e2_q60 << 4) - e2_q60) >> 3);
+    auto e2_32 = static_cast<int32_t>(e2_raw >> 32);
+    int64_t fac3_q60 = (1LL << 60) + e_q60 + (e_q60 >> 1) + ((e2_32 * 15) >> 3);
 
     int32_t y3_1, y3_0;
     bfp64_split(y3_q57, y3_1, y3_0);
     int64_t ym_mid, ym_hi;
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_mid) : "r"(y3_1), "r"(m0));
-    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ym_mid) : "r"(y3_0), "r"(m1));
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_hi) : "r"(y3_1), "r"(m1));
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_mid) : "r"(y3_1), "r"(bj.m0));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ym_mid) : "r"(y3_0), "r"(bj.m1));
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_hi) : "r"(y3_1), "r"(bj.m1));
     int64_t y3m_q57 = (ym_hi << 6) + (ym_mid >> 26);
 
     int32_t ym1, ym0, f1, f0;
@@ -887,11 +990,13 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(s_mid) : "r"(ym1), "r"(f0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(s_mid) : "r"(ym0), "r"(f1));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(s_hi) : "r"(ym1), "r"(f1));
-    int64_t s_norm_q57 = (s_hi << 4) + (s_mid >> 28);
+    uint64_t s_norm_q62 = (static_cast<uint64_t>(s_hi) << 9) + static_cast<uint64_t>(s_mid >> 23);
 
-    int32_t s_sh = 3 * e_y - 6;
-    int64_t s_q51 =
-        (s_sh >= 0) ? (s_norm_q57 << s_sh) : ((s_norm_q57 + (1LL << (-s_sh - 1))) >> (-s_sh));
+    int32_t rsh = 23 - 3 * (lz_even >> 1);
+    int32_t rsh_safe = max(rsh, 1);
+    uint64_t s_r = (s_norm_q62 + (1ULL << (rsh_safe - 1))) >> rsh_safe;
+    uint64_t s_l = s_norm_q62 << 1;
+    auto s_q51 = static_cast<int64_t>((rsh > 0) ? s_r : s_l);
 
     int32_t s1, s0;
     bfp64_split(s_q51, s1, s0);
@@ -903,44 +1008,51 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     az.mid += static_cast<int64_t>(__mulhi(dz0, s0));
 }
 
+// 2D Split-K BFP64 N-Body (128 threads/block x Split-K=4, packed BfpBody LDS.128).
+static constexpr int kNBodySplitK = 4;
+static constexpr int kNBodyBfpThreads = 128;
+
 __global__ void
 k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
-    constexpr int TILE = 128;
-    __shared__ int64_t sx[TILE], sy[TILE], sz[TILE];
-    __shared__ int32_t sm1[TILE], sm0[TILE];
+    constexpr int TILE = kNBodyBfpThreads;
+    __shared__ BfpBody sb[TILE];
 
     int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int chunk = (n + kNBodySplitK - 1) / kNBodySplitK;
+    int k_start = blockIdx.y * chunk;
+    int k_end = min(k_start + chunk, n);
+
     int64_t xi = (i < n) ? double_to_bfp64<55>(bodies[i].x, 0) : 0LL;
     int64_t yi = (i < n) ? double_to_bfp64<55>(bodies[i].y, 0) : 0LL;
     int64_t zi = (i < n) ? double_to_bfp64<55>(bodies[i].z, 0) : 0LL;
-    const int64_t eps2_q54 = double_to_bfp64<54>(1e-2, 0);
 
     int64_t fx = 0LL, fy = 0LL, fz = 0LL;
 
-    for (int base = 0; base < n; base += TILE) {
-        for (int idx = threadIdx.x; idx < TILE; idx += blockDim.x) {
-            if (base + idx < n) {
-                BodyD bj = bodies[base + idx];
-                sx[idx] = double_to_bfp64<55>(bj.x, 0);
-                sy[idx] = double_to_bfp64<55>(bj.y, 0);
-                sz[idx] = double_to_bfp64<55>(bj.z, 0);
-                int64_t mq = double_to_bfp64<58>(bj.m, 0);
-                bfp64_split(mq, sm1[idx], sm0[idx]);
-            }
+    for (int base = k_start; base < k_end; base += TILE) {
+        if (base + threadIdx.x < k_end) {
+            BodyD bj = bodies[base + threadIdx.x];
+            int64_t mq = double_to_bfp64<58>(bj.m, 0);
+            int32_t m1, m0;
+            bfp64_split(mq, m1, m0);
+            sb[threadIdx.x] = {
+                double_to_bfp64<55>(bj.x, 0),
+                double_to_bfp64<55>(bj.y, 0),
+                double_to_bfp64<55>(bj.z, 0),
+                m1,
+                m0,
+            };
         }
         __syncthreads();
 
         if (i < n) {
-            int count = min(TILE, n - base);
+            int count = min(TILE, k_end - base);
             bfp64_split_acc ax, ay, az;
             ax.clear();
             ay.clear();
             az.clear();
             _Pragma("unroll 1")
             for (int k = 0; k < count; ++k) {
-                nbody_bfp64_pair(
-                    xi, yi, zi, sx[k], sy[k], sz[k], sm1[k], sm0[k], eps2_q54, ax, ay, az
-                );
+                nbody_bfp64_pair(xi, yi, zi, sb[k], ax, ay, az);
             }
             fx += (ax.hi << 6) + ((ax.mid + (1LL << 25)) >> 26);
             fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
@@ -950,20 +1062,22 @@ k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_o
     }
 
     if (i < n) {
-        acc_out[i * 3 + 0] = bfp64_to_double<48>(fx, 0);
-        acc_out[i * 3 + 1] = bfp64_to_double<48>(fy, 0);
-        acc_out[i * 3 + 2] = bfp64_to_double<48>(fz, 0);
+        atomicAdd(&acc_out[i * 3 + 0], bfp64_to_double<48>(fx, 0));
+        atomicAdd(&acc_out[i * 3 + 1], bfp64_to_double<48>(fy, 0));
+        atomicAdd(&acc_out[i * 3 + 2], bfp64_to_double<48>(fz, 0));
     }
 }
 
-// 2D Split-K warp-specialised dual-pipe N-Body (160 threads = 4 BFP64 warps + 1 Native warp).
-static constexpr int kNBodySplitK = 4;
+// Decoupled 2D Split-K dual-pipe N-Body (160 threads = 4 BFP64 warps + 1 Native warp,
+// coprime to 4 SMSPs so Native warps distribute across all sub-partitions). BFP64 warps
+// sync only among themselves via bar.sync 1, 128; the Native warp streams bodies[k] from
+// L1/L2 with zero shared memory and zero CTA-wide barriers.
+static constexpr int kNBodyDualThreads = 160;
+
 __global__ void
 k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
     constexpr int TILE = 128;
-    __shared__ BodyD sb_d[TILE];
-    __shared__ int64_t sx[TILE], sy[TILE], sz[TILE];
-    __shared__ int32_t sm1[TILE], sm0[TILE];
+    __shared__ BfpBody sb[TILE];
 
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     int warp_id = threadIdx.x >> 5;
@@ -977,20 +1091,23 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
         int64_t xi = (i < n) ? double_to_bfp64<55>(bodies[i].x, 0) : 0LL;
         int64_t yi = (i < n) ? double_to_bfp64<55>(bodies[i].y, 0) : 0LL;
         int64_t zi = (i < n) ? double_to_bfp64<55>(bodies[i].z, 0) : 0LL;
-        const int64_t eps2_q54 = double_to_bfp64<54>(1e-2, 0);
         int64_t fx = 0LL, fy = 0LL, fz = 0LL;
 
         for (int base = k_start; base < k_end; base += TILE) {
-            if (threadIdx.x < TILE && base + threadIdx.x < k_end) {
+            if (base + threadIdx.x < k_end) {
                 BodyD bj = bodies[base + threadIdx.x];
-                sb_d[threadIdx.x] = bj;
-                sx[threadIdx.x] = double_to_bfp64<55>(bj.x, 0);
-                sy[threadIdx.x] = double_to_bfp64<55>(bj.y, 0);
-                sz[threadIdx.x] = double_to_bfp64<55>(bj.z, 0);
                 int64_t mq = double_to_bfp64<58>(bj.m, 0);
-                bfp64_split(mq, sm1[threadIdx.x], sm0[threadIdx.x]);
+                int32_t m1, m0;
+                bfp64_split(mq, m1, m0);
+                sb[threadIdx.x] = {
+                    double_to_bfp64<55>(bj.x, 0),
+                    double_to_bfp64<55>(bj.y, 0),
+                    double_to_bfp64<55>(bj.z, 0),
+                    m1,
+                    m0,
+                };
             }
-            __syncthreads();
+            asm volatile("bar.sync 1, 128;" ::: "memory");
             if (i < n) {
                 int count = min(TILE, k_end - base);
                 bfp64_split_acc ax, ay, az;
@@ -999,15 +1116,13 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
                 az.clear();
                 _Pragma("unroll 1")
                 for (int k = 0; k < count; ++k) {
-                    nbody_bfp64_pair(
-                        xi, yi, zi, sx[k], sy[k], sz[k], sm1[k], sm0[k], eps2_q54, ax, ay, az
-                    );
+                    nbody_bfp64_pair(xi, yi, zi, sb[k], ax, ay, az);
                 }
                 fx += (ax.hi << 6) + ((ax.mid + (1LL << 25)) >> 26);
                 fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
                 fz += (az.hi << 6) + ((az.mid + (1LL << 25)) >> 26);
             }
-            __syncthreads();
+            asm volatile("bar.sync 1, 128;" ::: "memory");
         }
         if (i < n) {
             atomicAdd(&acc_out[i * 3 + 0], bfp64_to_double<48>(fx, 0));
@@ -1015,42 +1130,26 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
             atomicAdd(&acc_out[i * 3 + 2], bfp64_to_double<48>(fz, 0));
         }
     } else {
-        BodyD bi = (i < n) ? bodies[i] : BodyD{0, 0, 0, 0};
+        if (i >= n) return;
+        BodyD bi = bodies[i];
         double ax = 0.0, ay = 0.0, az = 0.0;
         constexpr double eps2 = 1e-2;
-        for (int base = k_start; base < k_end; base += TILE) {
-            if (threadIdx.x < TILE && base + threadIdx.x < k_end) {
-                BodyD bj = bodies[base + threadIdx.x];
-                sb_d[threadIdx.x] = bj;
-                sx[threadIdx.x] = double_to_bfp64<55>(bj.x, 0);
-                sy[threadIdx.x] = double_to_bfp64<55>(bj.y, 0);
-                sz[threadIdx.x] = double_to_bfp64<55>(bj.z, 0);
-                int64_t mq = double_to_bfp64<58>(bj.m, 0);
-                bfp64_split(mq, sm1[threadIdx.x], sm0[threadIdx.x]);
-            }
-            __syncthreads();
-            if (i < n) {
-                int count = min(TILE, k_end - base);
-                _Pragma("unroll 4")
-                for (int k = 0; k < count; ++k) {
-                    double dx = sb_d[k].x - bi.x;
-                    double dy = sb_d[k].y - bi.y;
-                    double dz = sb_d[k].z - bi.z;
-                    double r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
-                    double inv_r = rsqrt(r2);
-                    double s = inv_r * inv_r * inv_r * sb_d[k].m;
-                    ax = fma(dx, s, ax);
-                    ay = fma(dy, s, ay);
-                    az = fma(dz, s, az);
-                }
-            }
-            __syncthreads();
+        _Pragma("unroll 4")
+        for (int k = k_start; k < k_end; ++k) {
+            BodyD bj = bodies[k];
+            double dx = bj.x - bi.x;
+            double dy = bj.y - bi.y;
+            double dz = bj.z - bi.z;
+            double r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
+            double inv_r = rsqrt(r2);
+            double s = inv_r * inv_r * inv_r * bj.m;
+            ax = fma(dx, s, ax);
+            ay = fma(dy, s, ay);
+            az = fma(dz, s, az);
         }
-        if (i < n) {
-            atomicAdd(&acc_out[i * 3 + 0], ax);
-            atomicAdd(&acc_out[i * 3 + 1], ay);
-            atomicAdd(&acc_out[i * 3 + 2], az);
-        }
+        atomicAdd(&acc_out[i * 3 + 0], ax);
+        atomicAdd(&acc_out[i * 3 + 1], ay);
+        atomicAdd(&acc_out[i * 3 + 2], az);
     }
 }
 
@@ -1117,8 +1216,8 @@ k_fir64_bfp64(const double* __restrict__ in, double* __restrict__ out, int n, in
     int out_base = base + tid * 4;
     if (out_base >= n) return;
 
-    const int4* v1 = reinterpret_cast<const int4*>(smem_a1);
-    const int4* v0 = reinterpret_cast<const int4*>(smem_a0);
+    const auto* v1 = reinterpret_cast<const int4*>(smem_a1);
+    const auto* v0 = reinterpret_cast<const int4*>(smem_a0);
     int4 c1 = v1[tid];
     int4 c0 = v0[tid];
 
@@ -1173,8 +1272,7 @@ k_fir64_bfp64(const double* __restrict__ in, double* __restrict__ out, int n, in
 // 60 LDS.U32 total across all 64 IMMA instructions (0.94 LDS per IMMA).
 __device__ __forceinline__ void fir64_tc_warp_sliding(
     const uint32_t* __restrict__ smem_u32,
-    const uint32_t (&smem_b0)[16][32],
-    const uint32_t (&smem_b1)[16][32],
+    const uint2 (&smem_b)[16][32],
     int warp_out_base,
     int lane,
     tc_fp64_acc& acc0,
@@ -1202,7 +1300,8 @@ __device__ __forceinline__ void fir64_tc_warp_sliding(
         _Pragma("unroll")
         for (int step = 0; step < 8; ++step) {
             int blk = step * 2 + parity;
-            tc_b_frag bf = {smem_b0[blk][lane], smem_b1[blk][lane]};
+            uint2 b_raw = smem_b[blk][lane];
+            tc_b_frag bf = {b_raw.x, b_raw.y};
             acc0.mma(p0, p1, q0, q1, bf);
             acc1.mma(p2, p3, q2, q3, bf);
             acc2.mma(p4, p5, q4, q5, bf);
@@ -1231,16 +1330,18 @@ __device__ __forceinline__ void fir64_tc_warp_sliding(
     }
 }
 
-// TC-FP64 64-tap FIR (2048 outputs/block = 8 warps x 4 sliding-window passes).
+// TC-FP64 64-tap FIR (2,048 outputs/block = 8 warps x 4 sliding-window passes,
+// 4 blocks/SM = 32 warps/SM, 56 regs, zero spills, 21.0 KB smem).
+static constexpr int kFirTcBlockOut = 2048;
+static constexpr int kFirTcThreads = 256;
+
 __global__ void
 k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, int32_t ex) {
     constexpr int PASSES = 4;
     constexpr int OUT_PER_WARP = 64 * PASSES;
-    constexpr int WARPS = 8;
-    constexpr int BLOCK_OUT = WARPS * OUT_PER_WARP;
-    __shared__ uint64_t smem_bal[BLOCK_OUT + 64];
-    __shared__ uint32_t smem_b0[16][32];
-    __shared__ uint32_t smem_b1[16][32];
+    constexpr int BLOCK_OUT = kFirTcBlockOut;
+    __shared__ alignas(16) uint64_t smem_bal[BLOCK_OUT + 64];
+    __shared__ alignas(8) uint2 smem_b[16][32];
 
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
@@ -1250,18 +1351,24 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
     _Pragma("unroll")
     for (int blk = warp_id; blk < 16; blk += 8) {
         tc_b_frag bf = c_fir_tc_b[blk][lane];
-        smem_b0[blk][lane] = bf.b0;
-        smem_b1[blk][lane] = bf.b1;
+        smem_b[blk][lane] = make_uint2(bf.b0, bf.b1);
     }
 
-    for (int idx = tid; idx < BLOCK_OUT + 64; idx += 256) {
-        smem_bal[idx] = tc_to_bal7(double_to_bfp64<kTcFracBits>(in[min(base + idx, n + 63)], ex));
+    const auto* in2 = reinterpret_cast<const double2*>(in);
+    auto* smem_bal2 = reinterpret_cast<ulonglong2*>(smem_bal);
+    int max_pair = (n + 62) >> 1;
+    for (int idx2 = tid; idx2 < (BLOCK_OUT + 64) / 2; idx2 += kFirTcThreads) {
+        double2 dv = in2[min((base >> 1) + idx2, max_pair)];
+        smem_bal2[idx2] = make_ulonglong2(
+            tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.x, ex)),
+            tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.y, ex))
+        );
     }
     __syncthreads();
 
     int g = lane >> 2;
     int ltid = lane & 3;
-    const uint32_t* smem_u32 = reinterpret_cast<const uint32_t*>(smem_bal);
+    const auto* smem_u32 = reinterpret_cast<const uint32_t*>(smem_bal);
 
     _Pragma("unroll 1")
     for (int pass = 0; pass < PASSES; ++pass) {
@@ -1273,18 +1380,10 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
         acc1.clear();
         acc2.clear();
         acc3.clear();
-        fir64_tc_warp_sliding(
-            smem_u32, smem_b0, smem_b1, warp_out_base, lane, acc0, acc1, acc2, acc3
-        );
+        fir64_tc_warp_sliding(smem_u32, smem_b, warp_out_base, lane, acc0, acc1, acc2, acc3);
 
-        int64_t r0a, r0b, r1a, r1b, r2a, r2b, r3a, r3b;
-        acc0.finalize_pair(r0a, r0b, lane);
-        acc1.finalize_pair(r1a, r1b, lane);
-        acc2.finalize_pair(r2a, r2b, lane);
-        acc3.finalize_pair(r3a, r3b, lane);
-
-        int64_t my_lo = (ltid == 0) ? r0a : ((ltid == 1) ? r1a : ((ltid == 2) ? r2a : r3a));
-        int64_t my_hi = (ltid == 0) ? r0b : ((ltid == 1) ? r1b : ((ltid == 2) ? r2b : r3b));
+        int64_t my_lo, my_hi;
+        tc_finalize_quad4(acc0, acc1, acc2, acc3, my_lo, my_hi, lane);
         int o0 = base + warp_out_base + ltid * 16 + g;
         int o1 = o0 + 8;
         if (o0 < n) out[o0] = bfp64_to_double<kTcFracBits>(my_lo, ex);
@@ -1292,117 +1391,135 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
     }
 }
 
-// Symmetric sub-partition dual-pipe FIR (4 TC-FP64 warps + 4 BFP64 warps = 1024 outputs/block).
-__global__ void
-k_fir64_dualpipe(const double* __restrict__ in, double* __restrict__ out, int n, int32_t ex) {
-    constexpr int BLOCK_OUT = 1024;
-    __shared__ uint64_t smem_bal[512 + 64];
-    __shared__ uint32_t smem_b0[16][32];
-    __shared__ uint32_t smem_b1[16][32];
-    __shared__ alignas(16) int32_t smem_a1[512 + 68];
-    __shared__ alignas(16) int32_t smem_a0[512 + 68];
+// Symmetric-SMSP dual-pipe TC+Native FIR (512 threads = 16 warps, 4 warps/SMSP, 5,120
+// outputs/block):
+//   - Warps 0..11 (3/SMSP): TC-FP64 (4,608 outputs, 90.0%, Tensor pipe)
+//   - Warps 12..15(1/SMSP): Native  (  512 outputs, 10.0%, FP64 pipe)
+// 2 blocks/SM = 32 warps/SM (64 regs/thread, zero spills, 46.1 KB smem, 1.25% halo).
+static constexpr int kFirDualBlockOut = 5120;
 
-    int tid = threadIdx.x;
-    int warp_id = tid >> 5;
-    int lane = tid & 31;
-    int base = blockIdx.x * BLOCK_OUT;
+__global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
+    const double* __restrict__ in,
+    double* __restrict__ out,
+    int n,
+    int32_t ex
+) {
+    constexpr int kTcOut = 4608;
+    constexpr int kNatOut = 512;
+    constexpr int kTotalPairs = (kFirDualBlockOut + 64) / 2;
 
-    _Pragma("unroll")
-    for (int blk = warp_id; blk < 16; blk += 8) {
-        tc_b_frag bf = c_fir_tc_b[blk][lane];
-        smem_b0[blk][lane] = bf.b0;
-        smem_b1[blk][lane] = bf.b1;
-    }
+    __shared__ alignas(16) uint64_t smem_bal[kTcOut + 64];
+    __shared__ alignas(8) uint2 smem_b[16][32];
+    __shared__ alignas(16) double smem_d[kNatOut + 64];
 
-    for (int idx = tid; idx < BLOCK_OUT + 64; idx += 256) {
-        double v = in[min(base + idx, n + 63)];
-        int64_t q58 = double_to_bfp64<58>(v, ex);
-        if (idx < 512 + 64) {
-            smem_bal[idx] = tc_to_bal7(q58 >> 4);
+    {
+        int tid = threadIdx.x;
+        int warp_id = tid >> 5;
+        int lane = tid & 31;
+        int base_pair = (blockIdx.x * kFirDualBlockOut) >> 1;
+
+        {
+            tc_b_frag bf = c_fir_tc_b[warp_id][lane];
+            smem_b[warp_id][lane] = make_uint2(bf.b0, bf.b1);
         }
-        if (idx >= 512) {
-            int32_t a1, a0;
-            bfp64_split(q58, a1, a0);
-            smem_a1[idx - 512] = a1;
-            smem_a0[idx - 512] = a0;
+
+        const auto* in2 = reinterpret_cast<const double2*>(in);
+        auto* smem_bal2 = reinterpret_cast<ulonglong2*>(smem_bal);
+        auto* smem_d2 = reinterpret_cast<double2*>(smem_d);
+        int max_pair = (n + 62) >> 1;
+
+        for (int idx2 = tid; idx2 < kTotalPairs; idx2 += 512) {
+            double2 dv = in2[min(base_pair + idx2, max_pair)];
+            if (idx2 < (kTcOut + 64) / 2) {
+                smem_bal2[idx2] = make_ulonglong2(
+                    tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.x, ex)),
+                    tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.y, ex))
+                );
+            }
+            if (idx2 >= kTcOut / 2) {
+                smem_d2[idx2 - kTcOut / 2] = dv;
+            }
         }
     }
     __syncthreads();
 
-    if (warp_id < 4) {
-        int g = lane >> 2, ltid = lane & 3;
-        const uint32_t* smem_u32 = reinterpret_cast<const uint32_t*>(smem_bal);
-        _Pragma("unroll")
-        for (int pass = 0; pass < 2; ++pass) {
-            int warp_out_base = warp_id * 128 + pass * 64;
-            if (base + warp_out_base >= n) continue;
+    int warp_id = threadIdx.x >> 5;
+    int lane = threadIdx.x & 31;
+    int base = blockIdx.x * kFirDualBlockOut;
+
+    if (warp_id < 12) {
+        _Pragma("unroll 1")
+        for (int pass = 0; pass < 6; ++pass) {
+            int warp_out_base = warp_id * 384 + pass * 64;
+            if (base + warp_out_base >= n) break;
             tc_fp64_acc acc0, acc1, acc2, acc3;
             acc0.clear();
             acc1.clear();
             acc2.clear();
             acc3.clear();
             fir64_tc_warp_sliding(
-                smem_u32, smem_b0, smem_b1, warp_out_base, lane, acc0, acc1, acc2, acc3
+                reinterpret_cast<const uint32_t*>(smem_bal),
+                smem_b,
+                warp_out_base,
+                lane,
+                acc0,
+                acc1,
+                acc2,
+                acc3
             );
 
-            int64_t r0a, r0b, r1a, r1b, r2a, r2b, r3a, r3b;
-            acc0.finalize_pair(r0a, r0b, lane);
-            acc1.finalize_pair(r1a, r1b, lane);
-            acc2.finalize_pair(r2a, r2b, lane);
-            acc3.finalize_pair(r3a, r3b, lane);
-
-            int64_t my_lo = (ltid == 0) ? r0a : ((ltid == 1) ? r1a : ((ltid == 2) ? r2a : r3a));
-            int64_t my_hi = (ltid == 0) ? r0b : ((ltid == 1) ? r1b : ((ltid == 2) ? r2b : r3b));
+            int64_t my_lo, my_hi;
+            tc_finalize_quad4(acc0, acc1, acc2, acc3, my_lo, my_hi, lane);
+            int g = lane >> 2;
+            int ltid = lane & 3;
             int o0 = base + warp_out_base + ltid * 16 + g;
             if (o0 < n) out[o0] = bfp64_to_double<kTcFracBits>(my_lo, ex);
             if (o0 + 8 < n) out[o0 + 8] = bfp64_to_double<kTcFracBits>(my_hi, ex);
         }
     } else {
-        int bfp_tid = (warp_id - 4) * 32 + lane;
-        int out_base = base + 512 + bfp_tid * 4;
+        int n_tid = (warp_id - 12) * 32 + lane;
+        int out_base = base + kTcOut + n_tid * 4;
         if (out_base >= n) return;
-        const int4* v1 = reinterpret_cast<const int4*>(smem_a1);
-        const int4* v0 = reinterpret_cast<const int4*>(smem_a0);
-        int4 c1 = v1[bfp_tid], c0 = v0[bfp_tid];
-        bfp64_split_acc acc0, acc1, acc2, acc3;
-        acc0.clear();
-        acc1.clear();
-        acc2.clear();
-        acc3.clear();
+        const auto* sd2 = reinterpret_cast<const double2*>(smem_d);
+        double2 d_cur0 = sd2[n_tid * 2 + 0];
+        double2 d_cur1 = sd2[n_tid * 2 + 1];
+        double acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
         _Pragma("unroll 4")
         for (int blk = 0; blk < 16; ++blk) {
-            int4 n1 = v1[bfp_tid + blk + 1], n0 = v0[bfp_tid + blk + 1];
+            double2 d_nxt0 = sd2[n_tid * 2 + blk * 2 + 2];
+            double2 d_nxt1 = sd2[n_tid * 2 + blk * 2 + 3];
             int k = blk * 4;
-            int32_t b1_0 = c_fir_b1[k + 0], b0_0 = c_fir_b0[k + 0];
-            acc0.mac_limbs(c1.x, c0.x, b1_0, b0_0);
-            acc1.mac_limbs(c1.y, c0.y, b1_0, b0_0);
-            acc2.mac_limbs(c1.z, c0.z, b1_0, b0_0);
-            acc3.mac_limbs(c1.w, c0.w, b1_0, b0_0);
+            double w0 = c_fir_d[k + 0];
+            acc0 = fma(d_cur0.x, w0, acc0);
+            acc1 = fma(d_cur0.y, w0, acc1);
+            acc2 = fma(d_cur1.x, w0, acc2);
+            acc3 = fma(d_cur1.y, w0, acc3);
 
-            int32_t b1_1 = c_fir_b1[k + 1], b0_1 = c_fir_b0[k + 1];
-            acc0.mac_limbs(c1.y, c0.y, b1_1, b0_1);
-            acc1.mac_limbs(c1.z, c0.z, b1_1, b0_1);
-            acc2.mac_limbs(c1.w, c0.w, b1_1, b0_1);
-            acc3.mac_limbs(n1.x, n0.x, b1_1, b0_1);
+            double w1 = c_fir_d[k + 1];
+            acc0 = fma(d_cur0.y, w1, acc0);
+            acc1 = fma(d_cur1.x, w1, acc1);
+            acc2 = fma(d_cur1.y, w1, acc2);
+            acc3 = fma(d_nxt0.x, w1, acc3);
 
-            int32_t b1_2 = c_fir_b1[k + 2], b0_2 = c_fir_b0[k + 2];
-            acc0.mac_limbs(c1.z, c0.z, b1_2, b0_2);
-            acc1.mac_limbs(c1.w, c0.w, b1_2, b0_2);
-            acc2.mac_limbs(n1.x, n0.x, b1_2, b0_2);
-            acc3.mac_limbs(n1.y, n0.y, b1_2, b0_2);
+            double w2 = c_fir_d[k + 2];
+            acc0 = fma(d_cur1.x, w2, acc0);
+            acc1 = fma(d_cur1.y, w2, acc1);
+            acc2 = fma(d_nxt0.x, w2, acc2);
+            acc3 = fma(d_nxt0.y, w2, acc3);
 
-            int32_t b1_3 = c_fir_b1[k + 3], b0_3 = c_fir_b0[k + 3];
-            acc0.mac_limbs(c1.w, c0.w, b1_3, b0_3);
-            acc1.mac_limbs(n1.x, n0.x, b1_3, b0_3);
-            acc2.mac_limbs(n1.y, n0.y, b1_3, b0_3);
-            acc3.mac_limbs(n1.z, n0.z, b1_3, b0_3);
-            c1 = n1;
-            c0 = n0;
+            double w3 = c_fir_d[k + 3];
+            acc0 = fma(d_cur1.y, w3, acc0);
+            acc1 = fma(d_nxt0.x, w3, acc1);
+            acc2 = fma(d_nxt0.y, w3, acc2);
+            acc3 = fma(d_nxt1.x, w3, acc3);
+
+            d_cur0 = d_nxt0;
+            d_cur1 = d_nxt1;
         }
-        out[out_base + 0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-        if (out_base + 1 < n) out[out_base + 1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
-        if (out_base + 2 < n) out[out_base + 2] = bfp64_to_double<58>(acc2.finalize<58>(), ex);
-        if (out_base + 3 < n) out[out_base + 3] = bfp64_to_double<58>(acc3.finalize<58>(), ex);
+        out[out_base + 0] = acc0;
+        if (out_base + 1 < n) out[out_base + 1] = acc1;
+        if (out_base + 2 < n) out[out_base + 2] = acc2;
+        if (out_base + 3 < n) out[out_base + 3] = acc3;
     }
 }
 
@@ -1457,8 +1574,7 @@ inline void init_stencil_constants(cuda::stream_ref stream) {
                                      : ((r2 == 1) ? (1.0 / 24.0)
                                                   : ((r2 == 2) ? (1.0 / 72.0) : (1.0 / 96.0)));
                 h_d[tap] = w;
-                int64_t q58 =
-                    static_cast<int64_t>(std::llround(w * static_cast<double>(1LL << 58)));
+                auto q58 = static_cast<int64_t>(std::llround(w * static_cast<double>(1LL << 58)));
                 h_b0[tap] = static_cast<int32_t>(q58);
                 h_b1[tap] = static_cast<int32_t>((q58 + 0x80000000LL) >> 32);
                 ++tap;
@@ -1489,7 +1605,7 @@ inline void init_fir_constants(cuda::stream_ref stream) {
         double x = (static_cast<double>(k) - 31.5) * 0.25;
         double w = (std::sin(x) / x) * (0.54 - 0.46 * std::cos(2.0 * M_PI * k / 63.0)) * 0.05;
         h_d[k] = w;
-        int64_t q58 = static_cast<int64_t>(std::llround(w * static_cast<double>(1LL << 58)));
+        auto q58 = static_cast<int64_t>(std::llround(w * static_cast<double>(1LL << 58)));
         h_b0[k] = static_cast<int32_t>(q58);
         h_b1[k] = static_cast<int32_t>((q58 + 0x80000000LL) >> 32);
     }

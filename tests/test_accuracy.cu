@@ -693,7 +693,10 @@ int main() try {
         stream.sync();
         total_fail += eval_rel_tol(h_got, h_ref, 5e-15, 1.0, "Workload poly15 BFP64_PS");
 
-        auto cfg_dp = cuda::make_config(cuda::grid_dims((NP + 383) / 384), cuda::block_dims<224>());
+        auto cfg_dp = cuda::make_config(
+            cuda::grid_dims((NP + kPolyDualBlockItems - 1) / kPolyDualBlockItems),
+            cuda::block_dims<352>()
+        );
         cuda::launch(stream, cfg_dp, k_poly_bfp64_dualpipe, d_in.data(), d_got.data(), NP);
         cuda::copy_bytes(
             stream,
@@ -764,8 +767,8 @@ int main() try {
         auto ref_int = extract_interior(h_ref);
 
         auto cfg_bfp = cuda::make_config(
-            cuda::grid_dims(dim3((NX - 2 + 31) / 32, (NY - 2 + 7) / 8, gz_blocks)),
-            cuda::block_dims(dim3(16, 8, 1))
+            cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 7) / 8, gz_blocks)),
+            cuda::block_dims<256>()
         );
         cuda::launch(
             stream, cfg_bfp, k_stencil27_bfp64_zstream, d_in.data(), d_got.data(), NX, NY, NZ, kEx
@@ -780,8 +783,8 @@ int main() try {
             eval_rel_tol(extract_interior(h_got), ref_int, 2e-15, 1.0, "Workload stencil27 BFP64");
 
         auto cfg_dp = cuda::make_config(
-            cuda::grid_dims(dim3((NX - 2 + 31) / 32, (NY - 2 + 9) / 10, gz_blocks)),
-            cuda::block_dims<160>()
+            cuda::grid_dims(dim3((NX - 2 + 63) / 64, (NY - 2 + 9) / 10, gz_blocks)),
+            cuda::block_dims<320>()
         );
         cuda::launch(
             stream, cfg_dp, k_stencil27_dualpipe, d_in.data(), d_got.data(), NX, NY, NZ, kEx
@@ -875,9 +878,12 @@ int main() try {
         stream.sync();
         eval_dot_bw(h_ref, h_ld_ref, h_abs_force, "Workload nbody Native vs LD", 64.0);
 
-        cuda::launch(
-            stream, cuda::distribute<64>(NB), k_nbody_bfp64_cubic, d_bodies.data(), d_got.data(), NB
+        cudaMemsetAsync(d_got.data(), 0, sizeof(double) * NB * 3, stream.get());
+        auto cfg_bfp = cuda::make_config(
+            cuda::grid_dims(dim3((NB + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodySplitK, 1)),
+            cuda::block_dims<kNBodyBfpThreads>()
         );
+        cuda::launch(stream, cfg_bfp, k_nbody_bfp64_cubic, d_bodies.data(), d_got.data(), NB);
         cuda::copy_bytes(
             stream,
             cuda::std::span<const double>{d_got.data(), NB * 3},
@@ -888,7 +894,10 @@ int main() try {
 
         cudaMemsetAsync(d_got.data(), 0, sizeof(double) * NB * 3, stream.get());
         auto cfg_dp = cuda::make_config(
-            cuda::grid_dims(dim3((NB + 159) / 160, kNBodySplitK, 1)), cuda::block_dims<160>()
+            cuda::grid_dims(
+                dim3((NB + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodySplitK, 1)
+            ),
+            cuda::block_dims<kNBodyDualThreads>()
         );
         cuda::launch(stream, cfg_dp, k_nbody_dualpipe, d_bodies.data(), d_got.data(), NB);
         cuda::copy_bytes(
@@ -939,8 +948,10 @@ int main() try {
         stream.sync();
         total_fail += eval_rel_tol(h_got, h_ref, 2e-15, 1.0, "Workload fir64 BFP64_58b");
 
-        auto cfg_tc =
-            cuda::make_config(cuda::grid_dims((NF + 2047) / 2048), cuda::block_dims<256>());
+        auto cfg_tc = cuda::make_config(
+            cuda::grid_dims((NF + kFirTcBlockOut - 1) / kFirTcBlockOut),
+            cuda::block_dims<kFirTcThreads>()
+        );
         cuda::launch(stream, cfg_tc, k_fir64_tc_fp64, d_in.data(), d_got.data(), NF, kEx);
         cuda::copy_bytes(
             stream,
@@ -950,16 +961,17 @@ int main() try {
         stream.sync();
         total_fail += eval_rel_tol(h_got, h_ref, 2e-15, 1.0, "Workload fir64 TC_FP64_MMA_S8");
 
-        auto cfg_dp =
-            cuda::make_config(cuda::grid_dims((NF + 1023) / 1024), cuda::block_dims<256>());
-        cuda::launch(stream, cfg_dp, k_fir64_dualpipe, d_in.data(), d_got.data(), NF, kEx);
+        auto cfg_tp = cuda::make_config(
+            cuda::grid_dims((NF + kFirDualBlockOut - 1) / kFirDualBlockOut), cuda::block_dims<512>()
+        );
+        cuda::launch(stream, cfg_tp, k_fir64_dualpipe, d_in.data(), d_got.data(), NF, kEx);
         cuda::copy_bytes(
             stream,
             cuda::std::span<const double>{d_got.data(), NF},
             cuda::std::span<double>{h_got.data(), NF}
         );
         stream.sync();
-        total_fail += eval_rel_tol(h_got, h_ref, 2e-15, 1.0, "Workload fir64 DualPipe_TC_BFP");
+        total_fail += eval_rel_tol(h_got, h_ref, 2e-15, 1.0, "Workload fir64 DualPipe_TC_Nat");
     }
 
     std::printf("\nTotal accuracy failures: %d\n", total_fail);
