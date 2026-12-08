@@ -227,9 +227,9 @@ __device__ __forceinline__ ufp64 ufp64_rcp(ufp64 b) {
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t delta_q61 = e_q61 + (e2_raw >> 31);
+    int64_t delta_q61 = e_q61 + (static_cast<int32_t>(e2_raw >> 31) + 128);
 
-    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto delta_32 = static_cast<int32_t>(delta_q61 >> 8);
     int64_t dy;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(dy) : "r"(delta_32), "r"(r0_q30));
     int64_t p = (static_cast<int64_t>(r0_q30) << 32) + (dy >> 21);
@@ -237,8 +237,8 @@ __device__ __forceinline__ ufp64 ufp64_rcp(ufp64 b) {
     return {big ? (p >> 1) : p, -b.exp - 1 + (big ? 1 : 0)};
 }
 
-// Division a/b overlapping q0 = a*r0 with br = b*r0 and applying delta in 1 IMAD.WIDE
-// (6 IMAD.WIDE.S32 total, max 1 ULP IEEE FP64).
+// Division a/b overlapping q0 = a*r0 with br = b*r0 and applying delta in
+// 1 IMAD.WIDE (6 IMAD.WIDE.S32 total, <= 2 ULP IEEE FP64).
 __device__ __forceinline__ ufp64 ufp64_div(ufp64 a, ufp64 b) {
     if (a.m == 0LL) return {0LL, kUfp64ZeroExp};
     int32_t r0_q30 = ufp64_rcp_seed_q30(b.m);
@@ -250,9 +250,9 @@ __device__ __forceinline__ ufp64 ufp64_div(ufp64 a, ufp64 b) {
     auto e_top = static_cast<int32_t>(e_q61 >> 15);
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
-    int64_t delta_q61 = e_q61 + (e2_raw >> 31);
+    int64_t delta_q61 = e_q61 + (static_cast<int32_t>(e2_raw >> 31) + 128);
 
-    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto delta_32 = static_cast<int32_t>(delta_q61 >> 8);
     auto q0_hi = static_cast<int32_t>((q0_raw + 0x80000000LL) >> 32);
     int64_t qd;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(qd) : "r"(q0_hi), "r"(delta_32));
@@ -263,7 +263,7 @@ __device__ __forceinline__ ufp64 ufp64_div(ufp64 a, ufp64 b) {
     if (pmag_hi < (1u << 29)) {
         return {p << 1, exp - 1};
     }
-    if (pmag_hi >= (1u << 30)) {
+    if (__builtin_expect(pmag_hi >= (1u << 30), 0)) {
         return {p >> 1, exp + 1};
     }
     return {p, exp};
@@ -299,9 +299,9 @@ __device__ __forceinline__ ufp64 ufp64_rsqrt(ufp64 a) {
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
     auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
-    int64_t delta_q61 = (e_q61 >> 1) + ((e2_32 * 3) >> 3);
+    int64_t delta_q61 = (e_q61 >> 1) + (((e2_32 * 3) >> 3) + 128);
 
-    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto delta_32 = static_cast<int32_t>(delta_q61 >> 8);
     int64_t dy;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(dy) : "r"(delta_32), "r"(y0_q30));
     int64_t p = (static_cast<int64_t>(y0_q30) << 32) + (dy >> 21);
@@ -309,9 +309,8 @@ __device__ __forceinline__ ufp64 ufp64_rsqrt(ufp64 a) {
     return {big ? (p >> 1) : p, -half_exp - 1 + (big ? 1 : 0)};
 }
 
-// Square root sqrt(a) = s0 + s0 * delta (6 IMAD.WIDE.S32 total, max 1 ULP IEEE FP64).
+// Branch-free square root sqrt(a) = s0 + s0 * delta (6 IMAD.WIDE.S32 total, max 1 ULP IEEE FP64).
 __device__ __forceinline__ ufp64 ufp64_sqrt(ufp64 a) {
-    if (a.m == 0LL) return {0LL, kUfp64ZeroExp};
     auto mag_hi = static_cast<uint32_t>(static_cast<uint64_t>(a.m) >> 32);
     int32_t odd = a.exp & 1;
     int32_t half_exp = a.exp >> 1;
@@ -329,22 +328,26 @@ __device__ __forceinline__ ufp64 ufp64_sqrt(ufp64 a) {
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
     auto e2_32 = static_cast<int32_t>(e2_raw >> 31);
-    int64_t delta_q61 = (e_q61 >> 1) + ((e2_32 * 3) >> 3);
+    int64_t delta_q61 = (e_q61 >> 1) + (((e2_32 * 3) >> 3) + 128);
 
-    auto delta_32 = static_cast<int32_t>((delta_q61 + 128LL) >> 8);
+    auto delta_32 = static_cast<int32_t>(delta_q61 >> 8);
     auto s0_hi = static_cast<int32_t>((s0_q61 + 0x80000000LL) >> 32);
     int64_t sd;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(sd) : "r"(s0_hi), "r"(delta_32));
     int64_t p = s0_q61 + (sd >> 21);
 
     auto pmag_hi = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
-    if (pmag_hi >= (1u << 30)) {
-        return {p >> 1, half_exp + 1};
+    int64_t m_out = p;
+    int32_t e_out = half_exp;
+    if (__builtin_expect(pmag_hi >= (1u << 30), 0)) {
+        m_out = p >> 1;
+        e_out = half_exp + 1;
+    } else if (__builtin_expect(pmag_hi < (1u << 29), 0)) {
+        m_out = p << 1;
+        e_out = half_exp - 1;
     }
-    if (pmag_hi < (1u << 29)) {
-        return {p << 1, half_exp - 1};
-    }
-    return {p, half_exp};
+    bool is_zero = (a.m == 0LL);
+    return {is_zero ? 0LL : m_out, is_zero ? kUfp64ZeroExp : e_out};
 }
 
 // Squaring a*a via 2 IMAD.WIDE.S32 instructions (exploits cross-term symmetry).
