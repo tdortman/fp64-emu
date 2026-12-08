@@ -880,7 +880,9 @@ int main() try {
 
         cudaMemsetAsync(d_got.data(), 0, sizeof(double) * NB * 3, stream.get());
         auto cfg_bfp = cuda::make_config(
-            cuda::grid_dims(dim3((NB + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodySplitK, 1)),
+            cuda::grid_dims(
+                dim3((NB + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodyBfpSplitK, 1)
+            ),
             cuda::block_dims<kNBodyBfpThreads>()
         );
         cuda::launch(stream, cfg_bfp, k_nbody_bfp64_cubic, d_bodies.data(), d_got.data(), NB);
@@ -895,7 +897,7 @@ int main() try {
         cudaMemsetAsync(d_got.data(), 0, sizeof(double) * NB * 3, stream.get());
         auto cfg_dp = cuda::make_config(
             cuda::grid_dims(
-                dim3((NB + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodySplitK, 1)
+                dim3((NB + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodyDualSplitK, 1)
             ),
             cuda::block_dims<kNBodyDualThreads>()
         );

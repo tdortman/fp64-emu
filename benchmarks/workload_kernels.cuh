@@ -85,10 +85,9 @@ __global__ void k_poly_df64_opt(const double* in, double* out, int n) {
     out[i] = acc_sum;
 }
 
-// Q5.58 multiply at shared exponent e = 1 (unit 2^-57).
-__device__ __forceinline__ int64_t bfp58_s1_mul_presplit(int64_t a, int32_t b1, int32_t b0) {
-    int32_t a1, a0;
-    bfp64_split(a, a1, a0);
+// Q5.58 multiply from pre-split limbs at shared exponent e = 1 (unit 2^-57).
+__device__ __forceinline__ int64_t
+bfp58_s1_mul_limbs(int32_t a1, int32_t a0, int32_t b1, int32_t b0) {
     int64_t mid, hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
@@ -96,10 +95,8 @@ __device__ __forceinline__ int64_t bfp58_s1_mul_presplit(int64_t a, int32_t b1, 
     return (hi << 7) + (mid >> 25);
 }
 
-// Q5.58 squaring at shared exponent e = 1 via 2 IMAD.WIDE.S32.
-__device__ __forceinline__ int64_t bfp58_s1_sqr(int64_t a) {
-    int32_t a1, a0;
-    bfp64_split(a, a1, a0);
+// Q5.58 squaring from pre-split limbs at shared exponent e = 1 via 2 IMAD.WIDE.S32.
+__device__ __forceinline__ int64_t bfp58_s1_sqr_limbs(int32_t a1, int32_t a0) {
     int64_t mid, hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(a0));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(hi) : "r"(a1), "r"(a1));
@@ -130,35 +127,35 @@ __device__ __forceinline__ int64_t bfp54_s0_mul(int64_t a, int64_t b) {
     return (hi << 10) + ((mid + (lo >> 32) + (1LL << 21)) >> 22);
 }
 
-// Paterson-Stockmeyer degree-15 polynomial evaluator using split accumulators.
-// Splits x, x^2, x^3 once and evaluates the four degree-3 blocks via mac_limbs.
+// Paterson-Stockmeyer degree-15 polynomial evaluator with fused Horner-block accumulators.
+// Accumulates p * x^4 into the same bfp64_split_acc as the next degree-3 block, eliminating
+// 3 intermediate 64-bit shift/recombine epilogues per evaluation.
 __device__ __forceinline__ int64_t bfp58_eval_poly15_ps(int64_t x) {
     int32_t x_1, x_0, x2_1, x2_0, x3_1, x3_0, x4_1, x4_0;
     bfp64_split(x, x_1, x_0);
-    int64_t x2 = bfp58_s1_sqr(x);
+    int64_t x2 = bfp58_s1_sqr_limbs(x_1, x_0);
     bfp64_split(x2, x2_1, x2_0);
-    int64_t x3 = bfp58_s1_mul_presplit(x2, x_1, x_0);
-    int64_t x4 = bfp58_s1_sqr(x2);
+    int64_t x3 = bfp58_s1_mul_limbs(x2_1, x2_0, x_1, x_0);
+    int64_t x4 = bfp58_s1_sqr_limbs(x2_1, x2_0);
     bfp64_split(x3, x3_1, x3_0);
     bfp64_split(x4, x4_1, x4_0);
 
-    auto eval_blk = [&](int base_k) -> int64_t {
+    auto eval_blk = [&](int base_k, bool has_prev, int64_t prev) -> int64_t {
         bfp64_split_acc acc;
         acc.clear();
+        if (has_prev) {
+            acc.mac_presplit(prev, x4_1, x4_0);
+        }
         acc.mac_limbs(x_1, x_0, c_poly_b1[base_k + 1], c_poly_b0[base_k + 1]);
         acc.mac_limbs(x2_1, x2_0, c_poly_b1[base_k + 2], c_poly_b0[base_k + 2]);
         acc.mac_limbs(x3_1, x3_0, c_poly_b1[base_k + 3], c_poly_b0[base_k + 3]);
         return ((acc.hi << 7) + (acc.mid >> 25)) + c_poly_bfp[base_k];
     };
 
-    int64_t b3 = eval_blk(12);
-    int64_t b2 = eval_blk(8);
-    int64_t b1 = eval_blk(4);
-    int64_t b0 = eval_blk(0);
-
-    int64_t p = bfp58_s1_mul_presplit(b3, x4_1, x4_0) + b2;
-    p = bfp58_s1_mul_presplit(p, x4_1, x4_0) + b1;
-    p = bfp58_s1_mul_presplit(p, x4_1, x4_0) + b0;
+    int64_t p = eval_blk(12, false, 0LL);
+    p = eval_blk(8, true, p);
+    p = eval_blk(4, true, p);
+    p = eval_blk(0, true, p);
     return p;
 }
 
@@ -190,7 +187,8 @@ __global__ void k_poly_bfp64_ps(const double* in, double* out, int n) {
 // 8 BFP + 3 Native warps on every sub-partition at 91.7% occupancy (38 regs, zero spills).
 static constexpr int kPolyDualBlockItems = 608;
 
-__global__ void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
+__global__
+__launch_bounds__(352, 4) void k_poly_bfp64_dualpipe(const double* in, double* out, int n) {
     int warp_id = threadIdx.x >> 5;
     int lane = threadIdx.x & 31;
     int block_base = blockIdx.x * kPolyDualBlockItems;
@@ -418,20 +416,32 @@ __global__ void k_stencil27_bfp64_zstream(
     int stride_y = nx, stride_z = nx * ny;
     constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 10 * 66 = 660 <= 3 * 256
 
+    int pref_xy[3], pref_tile[3];
+    _Pragma("unroll")
+    for (int iter = 0; iter < 3; ++iter) {
+        int idx = tid + iter * 256;
+        if (idx < kPlaneElems) {
+            int ly = idx / (BX + 2);
+            int lx = idx - ly * (BX + 2);
+            pref_tile[iter] = ly * STRIDE_X + lx;
+            pref_xy[iter] = min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1);
+        } else {
+            pref_tile[iter] = -1;
+            pref_xy[iter] = 0;
+        }
+    }
+
     auto load_plane_sync = [&](int slot, int iz) {
+        int z_off = iz * stride_z;
+        int2* dst = &tile[slot][0][0];
         _Pragma("unroll")
         for (int iter = 0; iter < 3; ++iter) {
-            int idx = tid + iter * 256;
-            if (idx < kPlaneElems) {
-                int ly = idx / (BX + 2);
-                int lx = idx - ly * (BX + 2);
-                double v =
-                    in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y +
-                       min(base_x + lx, nx - 1)];
+            if (pref_tile[iter] >= 0) {
+                double v = in[z_off + pref_xy[iter]];
                 int64_t q = double_to_bfp64<58>(v, ex);
                 int32_t a1, a0;
                 bfp64_split(q, a1, a0);
-                tile[slot][ly][lx] = make_int2(a1, a0);
+                dst[pref_tile[iter]] = make_int2(a1, a0);
             }
         }
     };
@@ -452,15 +462,11 @@ __global__ void k_stencil27_bfp64_zstream(
         double pref[3];
         int iz_next = gz + 2;
         if (iz_next < nz) {
+            int z_off = iz_next * stride_z;
             _Pragma("unroll")
             for (int iter = 0; iter < 3; ++iter) {
-                int idx = tid + iter * 256;
-                if (idx < kPlaneElems) {
-                    int ly = idx / (BX + 2);
-                    int lx = idx - ly * (BX + 2);
-                    pref[iter] =
-                        in[iz_next * stride_z + min(base_y + ly, ny - 1) * stride_y +
-                           min(base_x + lx, nx - 1)];
+                if (pref_tile[iter] >= 0) {
+                    pref[iter] = in[z_off + pref_xy[iter]];
                 }
             }
         }
@@ -499,16 +505,14 @@ __global__ void k_stencil27_bfp64_zstream(
         }
 
         if (iz_next < nz) {
+            int2* dst = &tile[p3][0][0];
             _Pragma("unroll")
             for (int iter = 0; iter < 3; ++iter) {
-                int idx = tid + iter * 256;
-                if (idx < kPlaneElems) {
-                    int ly = idx / (BX + 2);
-                    int lx = idx - ly * (BX + 2);
+                if (pref_tile[iter] >= 0) {
                     int64_t q = double_to_bfp64<58>(pref[iter], ex);
                     int32_t a1, a0;
                     bfp64_split(q, a1, a0);
-                    tile[p3][ly][lx] = make_int2(a1, a0);
+                    dst[pref_tile[iter]] = make_int2(a1, a0);
                 }
             }
         }
@@ -547,9 +551,24 @@ __global__ void k_stencil27_dualpipe(
     int stride_y = nx, stride_z = nx * ny;
     constexpr int kPlaneElems = (BY + 2) * (BX + 2);  // 12 * 66 = 792 <= 3 * 320
 
-    auto store_plane = [&](int slot, int idx, double v) {
-        int ly = idx / (BX + 2);
-        int lx = idx - ly * (BX + 2);
+    int pref_xy[3], pref_tile[3];
+    _Pragma("unroll")
+    for (int iter = 0; iter < 3; ++iter) {
+        int idx = tid + iter * 320;
+        if (idx < kPlaneElems) {
+            int ly = idx / (BX + 2);
+            int lx = idx - ly * (BX + 2);
+            pref_tile[iter] = (ly << 8) | lx;
+            pref_xy[iter] = min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1);
+        } else {
+            pref_tile[iter] = -1;
+            pref_xy[iter] = 0;
+        }
+    }
+
+    auto store_plane = [&](int slot, int packed_yx, double v) {
+        int ly = packed_yx >> 8;
+        int lx = packed_yx & 0xFF;
         if (ly < BY_BFP + 2) {
             int64_t q = double_to_bfp64<58>(v, ex);
             int32_t a1, a0;
@@ -562,16 +581,11 @@ __global__ void k_stencil27_dualpipe(
     };
 
     auto load_plane_sync = [&](int slot, int iz) {
+        int z_off = iz * stride_z;
         _Pragma("unroll")
         for (int iter = 0; iter < 3; ++iter) {
-            int idx = tid + iter * 320;
-            if (idx < kPlaneElems) {
-                int ly = idx / (BX + 2);
-                int lx = idx - ly * (BX + 2);
-                double v =
-                    in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y +
-                       min(base_x + lx, nx - 1)];
-                store_plane(slot, idx, v);
+            if (pref_tile[iter] >= 0) {
+                store_plane(slot, pref_tile[iter], in[z_off + pref_xy[iter]]);
             }
         }
     };
@@ -593,15 +607,11 @@ __global__ void k_stencil27_dualpipe(
         double pref[3];
         int iz_next = gz + 2;
         if (iz_next < nz) {
+            int z_off = iz_next * stride_z;
             _Pragma("unroll")
             for (int iter = 0; iter < 3; ++iter) {
-                int idx = tid + iter * 320;
-                if (idx < kPlaneElems) {
-                    int ly = idx / (BX + 2);
-                    int lx = idx - ly * (BX + 2);
-                    pref[iter] =
-                        in[iz_next * stride_z + min(base_y + ly, ny - 1) * stride_y +
-                           min(base_x + lx, nx - 1)];
+                if (pref_tile[iter] >= 0) {
+                    pref[iter] = in[z_off + pref_xy[iter]];
                 }
             }
         }
@@ -674,9 +684,8 @@ __global__ void k_stencil27_dualpipe(
         if (iz_next < nz) {
             _Pragma("unroll")
             for (int iter = 0; iter < 3; ++iter) {
-                int idx = tid + iter * 320;
-                if (idx < kPlaneElems) {
-                    store_plane(p3, idx, pref[iter]);
+                if (pref_tile[iter] >= 0) {
+                    store_plane(p3, pref_tile[iter], pref[iter]);
                 }
             }
         }
@@ -945,11 +954,10 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     uint64_t r2_left = r2_u64 << lz_even;
     auto r2_norm = static_cast<int64_t>(r2_left >> 2);  // R * 2^60, R in [1, 4)
 
-    uint32_t top24 = (static_cast<uint32_t>(r2_left >> 32) << odd) >> 8;
-    auto exp_f = static_cast<uint32_t>(128 - odd);
-    float r_f = __uint_as_float((exp_f << 23) | (top24 & 0x7FFFFFu));
+    auto r2_norm_hi = static_cast<uint32_t>(static_cast<uint64_t>(r2_norm) >> 32);
+    uint32_t fbits = (r2_norm_hi >> (6 - odd)) + (odd ? 0x3F000000u : 0x3F800000u);
     float y0_f;
-    asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0_f) : "f"(r_f));
+    asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0_f) : "f"(__uint_as_float(fbits)));
     int32_t y0_q29 = __float2int_rn(y0_f * 536870912.0f);  // (0.5, 1.0] in Q2.29
 
     int64_t y0_sq_q58;
@@ -973,7 +981,8 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     int64_t e2_raw;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(e2_raw) : "r"(e_top), "r"(e_top));
     auto e2_32 = static_cast<int32_t>(e2_raw >> 32);
-    int64_t fac3_q60 = (1LL << 60) + e_q60 + (e_q60 >> 1) + ((e2_32 * 15) >> 3);
+    int64_t delta3_q60 = e_q60 + (e_q60 >> 1) + ((e2_32 * 15) >> 3);
+    auto delta3_32 = static_cast<int32_t>((delta3_q60 + 128LL) >> 8);
 
     int32_t y3_1, y3_0;
     bfp64_split(y3_q57, y3_1, y3_0);
@@ -981,16 +990,13 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_mid) : "r"(y3_1), "r"(bj.m0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ym_mid) : "r"(y3_0), "r"(bj.m1));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(ym_hi) : "r"(y3_1), "r"(bj.m1));
-    int64_t y3m_q57 = (ym_hi << 6) + (ym_mid >> 26);
+    int64_t y3m_q60 = (ym_hi << 9) + (ym_mid >> 23);
 
-    int32_t ym1, ym0, f1, f0;
-    bfp64_split(y3m_q57, ym1, ym0);
-    bfp64_split(fac3_q60, f1, f0);
-    int64_t s_mid, s_hi;
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(s_mid) : "r"(ym1), "r"(f0));
-    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(s_mid) : "r"(ym0), "r"(f1));
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(s_hi) : "r"(ym1), "r"(f1));
-    uint64_t s_norm_q62 = (static_cast<uint64_t>(s_hi) << 9) + static_cast<uint64_t>(s_mid >> 23);
+    int32_t ym1, ym0;
+    bfp64_split(y3m_q60, ym1, ym0);
+    auto d_hi = static_cast<int64_t>(__mulhi(ym0, delta3_32));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(d_hi) : "r"(ym1), "r"(delta3_32));
+    uint64_t s_norm_q62 = (static_cast<uint64_t>(y3m_q60) << 2) + static_cast<uint64_t>(d_hi >> 18);
 
     int32_t rsh = 23 - 3 * (lz_even >> 1);
     int32_t rsh_safe = max(rsh, 1);
@@ -1008,8 +1014,9 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     az.mid += static_cast<int64_t>(__mulhi(dz0, s0));
 }
 
-// 2D Split-K BFP64 N-Body (128 threads/block x Split-K=4, packed BfpBody LDS.128).
-static constexpr int kNBodySplitK = 4;
+// 2D Split-K BFP64 N-Body (128 threads/block x Split-K=12 = 1,536 blocks = 99.7% SM balance on
+// 70 SMs at 75% occupancy, TILE=128 packed BfpBody LDS.128).
+static constexpr int kNBodyBfpSplitK = 12;
 static constexpr int kNBodyBfpThreads = 128;
 
 __global__ void
@@ -1018,7 +1025,7 @@ k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_o
     __shared__ BfpBody sb[TILE];
 
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    int chunk = (n + kNBodySplitK - 1) / kNBodySplitK;
+    int chunk = (n + kNBodyBfpSplitK - 1) / kNBodyBfpSplitK;
     int k_start = blockIdx.y * chunk;
     int k_end = min(k_start + chunk, n);
 
@@ -1068,22 +1075,23 @@ k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_o
     }
 }
 
-// Decoupled 2D Split-K dual-pipe N-Body (160 threads = 4 BFP64 warps + 1 Native warp,
-// coprime to 4 SMSPs so Native warps distribute across all sub-partitions). BFP64 warps
-// sync only among themselves via bar.sync 1, 128; the Native warp streams bodies[k] from
-// L1/L2 with zero shared memory and zero CTA-wide barriers.
-static constexpr int kNBodyDualThreads = 160;
+// Decoupled 2D Split-K dual-pipe N-Body (224 threads = 6 BFP64 warps + 1 Native warp,
+// coprime to 4 SMSPs so Native warps balance across all sub-partitions at 85.7%:14.3%).
+// BFP64 warps sync only among themselves via bar.sync 1, 192; the Native warp streams
+// bodies[k] from L1/L2 with zero shared memory and zero CTA-wide barriers.
+static constexpr int kNBodyDualSplitK = 17;
+static constexpr int kNBodyDualThreads = 224;
 
 __global__ void
 k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
-    constexpr int TILE = 128;
+    constexpr int TILE = 192;
     __shared__ BfpBody sb[TILE];
 
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     int warp_id = threadIdx.x >> 5;
-    bool is_bfp = (warp_id < 4);
+    bool is_bfp = (warp_id < 6);
 
-    int chunk = (n + kNBodySplitK - 1) / kNBodySplitK;
+    int chunk = (n + kNBodyDualSplitK - 1) / kNBodyDualSplitK;
     int k_start = blockIdx.y * chunk;
     int k_end = min(k_start + chunk, n);
 
@@ -1107,7 +1115,7 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
                     m0,
                 };
             }
-            asm volatile("bar.sync 1, 128;" ::: "memory");
+            asm volatile("bar.sync 1, 192;" ::: "memory");
             if (i < n) {
                 int count = min(TILE, k_end - base);
                 bfp64_split_acc ax, ay, az;
@@ -1122,7 +1130,7 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
                 fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
                 fz += (az.hi << 6) + ((az.mid + (1LL << 25)) >> 26);
             }
-            asm volatile("bar.sync 1, 128;" ::: "memory");
+            asm volatile("bar.sync 1, 192;" ::: "memory");
         }
         if (i < n) {
             atomicAdd(&acc_out[i * 3 + 0], bfp64_to_double<48>(fx, 0));
@@ -1331,7 +1339,7 @@ __device__ __forceinline__ void fir64_tc_warp_sliding(
 }
 
 // TC-FP64 64-tap FIR (2,048 outputs/block = 8 warps x 4 sliding-window passes,
-// 4 blocks/SM = 32 warps/SM, 56 regs, zero spills, 21.0 KB smem).
+// 4 blocks/SM = 32 warps/SM, zero spills, 21.0 KB smem).
 static constexpr int kFirTcBlockOut = 2048;
 static constexpr int kFirTcThreads = 256;
 

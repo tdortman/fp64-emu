@@ -193,7 +193,7 @@ static void bench_nbody(nvbench::state& state) {
             cudaMemsetAsync(d_acc.data(), 0, sizeof(double) * N * 3, s.get());
             auto cfg = cuda::make_config(
                 cuda::grid_dims(
-                    dim3((N + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodySplitK, 1)
+                    dim3((N + kNBodyBfpThreads - 1) / kNBodyBfpThreads, kNBodyBfpSplitK, 1)
                 ),
                 cuda::block_dims<kNBodyBfpThreads>()
             );
@@ -202,7 +202,7 @@ static void bench_nbody(nvbench::state& state) {
             cudaMemsetAsync(d_acc.data(), 0, sizeof(double) * N * 3, s.get());
             auto cfg = cuda::make_config(
                 cuda::grid_dims(
-                    dim3((N + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodySplitK, 1)
+                    dim3((N + kNBodyDualThreads - 1) / kNBodyDualThreads, kNBodyDualSplitK, 1)
                 ),
                 cuda::block_dims<kNBodyDualThreads>()
             );
