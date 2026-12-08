@@ -1,0 +1,10 @@
+build/
+.clangd
+*.ncu-rep
+*.nsys-rep
+/subprojects/*
+!/subprojects/packagefiles
+!/subprojects/*.wrap
+.direnv
+.envrc
+results
