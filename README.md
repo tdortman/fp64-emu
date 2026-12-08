@@ -4,44 +4,53 @@ Header-only CUDA C++20 emulators under `include/fp64_emu/` that keep at least 53
 
 ## Emulators
 
-- `include/fp64_emu/ufp64.cuh`: `uFP64` stores a 62-bit signed integer mantissa and 32-bit exponent across the full IEEE-754 range, with a 23-bit `MUFU` seed plus one cubic Halley step for `div`, `sqrt`, and `rsqrt`.
+- `include/fp64_emu/ufp64.cuh`: `uFP64` stores a 62-bit signed integer mantissa and 32-bit exponent across the full IEEE-754 range, with a 20-bit `MUFU` seed plus one cubic Halley step for `div`, `sqrt`, and `rsqrt`.
 - `include/fp64_emu/bfp64.cuh`: `BFP64` uses warp-shared Q5.58 fixed-point with `IADD.64` adds and 3-`IMAD.WIDE` split accumulators, and falls back to `uFP64` on `NaN`, `Inf`, or wide exponent spreads.
-- `include/fp64_emu/tc_fp64.cuh`: `TC-FP64` splits Q1.54 operands into 7 balanced `int8` limbs for `mma.sync.aligned.m16n8k32.s8` on shared-weight workloads such as FIR filters.
+- `include/fp64_emu/tc_fp64.cuh`: `TC-FP64` splits Q1.54 operands into 7 balanced `int8` limbs for Toeplitz `mma.sync.aligned.m16n8k32.s8` on shared-weight workloads such as FIR filters.
+- `include/fp64_emu/ozaki2_fp64.cuh`: `Ozaki2` reduces balanced base-256 limbs across 15 coprime moduli up to 256 via `DP4A`, runs dense `mma.sync.aligned.m16n8k32.s8` per modulus, and folds residues onto the FP32 pipe in 6 exact radix-2^15 signed lanes for 90-bit CRT reconstruction.
 
 Dual-pipe workload kernels assign a fraction of warps per block to hardware `double` alongside `BFP64` or `TC-FP64`, since native FP64 runs on an independent pipe on `sm_120`.
 
 ## Benchmarks
 
-Measured on an RTX 5070 Ti locked to 2400 MHz with CUDA 13.5, NVBench Cold GPU times. Every kernel compiles with zero register spills and passes `tests/test_accuracy.cu` with zero failures.
+Measured on an RTX 5070 Ti locked to 2400 MHz with CUDA 13.5, NVBench Cold GPU times. Every kernel compiles with zero register spills and passes the GoogleTest suite in `tests/test_accuracy.cu`.
+
+The CCCL column uses NVIDIA CCCL's fastest 53-bit-capable emulator, `cuda::experimental::fp64emu_unpacked_mid` from `<cuda/fpemu>`. Its `mad` variant is listed for `fma` because CCCL's strict `fma` runs at 109.4 GFMAs/s. Packed `fp64emu_mid` and `fp64emu_high` are slower across all operations.
 
 ### Micro-operations
 
-| Op      | Native FP64   | Pure emulation          | Speedup |
-| ------- | ------------: | ----------------------: | ------: |
-| `add`   | 278.1 Gops/s  | 838.5 Gops/s `uFP64`    |   3.01x |
-| `add`   | 278.1 Gops/s  | 8.923 Tops/s `BFP64`    |  32.08x |
-| `mul`   | 278.4 Gops/s  | 747.7 Gops/s `uFP64`    |   2.69x |
-| `mul`   | 278.4 Gops/s  | 1.084 Tops/s `BFP64`    |   3.89x |
-| `fma`   | 278.4 GFMAs/s | 401.1 GFMAs/s `uFP64`   |   1.44x |
-| `fma`   | 278.4 GFMAs/s | 2.550 TFMAs/s `TC-FP64` |   9.16x |
-| `div`   | 37.31 Gops/s  | 272.9 Gops/s `uFP64`    |   7.32x |
-| `sqrt`  | 37.18 Gops/s  | 255.8 Gops/s `uFP64`    |   6.88x |
-| `rsqrt` | 47.46 Gops/s  | 311.4 Gops/s `uFP64`    |   6.56x |
+| Op      |   Native FP64 |        CCCL `fp64emu` |          Pure emulation | vs Native | vs CCCL |
+| ------- | ------------: | --------------------: | ----------------------: | --------: | ------: |
+| `add`   |  278.2 Gops/s |          428.9 Gops/s |    838.4 Gops/s `uFP64` |     3.01x |   1.95x |
+| `add`   |  278.2 Gops/s |          428.9 Gops/s |    8.940 Tops/s `BFP64` |    32.14x |  20.84x |
+| `mul`   |  278.5 Gops/s |          832.3 Gops/s |    747.6 Gops/s `uFP64` |     2.69x |   0.90x |
+| `mul`   |  278.5 Gops/s |          832.3 Gops/s |    1.084 Tops/s `BFP64` |     3.89x |   1.30x |
+| `fma`   | 278.4 GFMAs/s |   295.1 GFMAs/s `mad` |   401.2 GFMAs/s `uFP64` |     1.44x |   1.36x |
+| `fma`   | 278.4 GFMAs/s |   295.1 GFMAs/s `mad` |   2.240 TFMAs/s `BFP64` |     8.05x |   7.59x |
+| `fma`   | 278.4 GFMAs/s |   295.1 GFMAs/s `mad` | 2.549 TFMAs/s `TC-FP64` |     9.16x |   8.64x |
+| `fma`   | 278.4 GFMAs/s |   295.1 GFMAs/s `mad` |  10.10 TFMAs/s `Ozaki2` |    36.29x |  34.24x |
+| `div`   |  37.32 Gops/s |          92.67 Gops/s |    272.9 Gops/s `uFP64` |     7.31x |   2.94x |
+| `sqrt`  |  37.18 Gops/s |          100.3 Gops/s |    255.8 Gops/s `uFP64` |     6.88x |   2.55x |
+| `rsqrt` |  47.47 Gops/s | 51.57 Gops/s `1/sqrt` |    311.2 Gops/s `uFP64` |     6.56x |   6.03x |
+
+`Ozaki2` reaches 88.6% of the RTX 5070 Ti INT8 Tensor Core ceiling divided by 15 moduli at 2385 MHz when inner-dimension accumulation amortizes CRT folding across 1,024 FMAs.
 
 ### Workloads
 
-| Workload    | Native FP64 | Pure emulation            | Dual-pipe               | Peak speedup |
-| ----------- | ----------: | ------------------------: | ----------------------: | -----------: |
-| `poly15`    |    2.023 ms | 387.6 us `BFP64`, 5.22x   | 339.8 us, 2.96 TFLOP/s  |        5.95x |
-| `stencil27` |    1.644 ms | 406.0 us `BFP64`, 4.05x   | 414.1 us, 656 GB/s      |        4.05x |
-| `nbody`     |   16.782 ms | 2.917 ms `BFP64`, 5.75x   | 2.815 ms, 95.4 Gpairs/s |        5.96x |
-| `fir64`     |    3.817 ms | 506.0 us `TC-FP64`, 7.54x | 493.0 us, 4.36 TFLOP/s  |        7.74x |
+| Workload    | Native FP64 | CCCL `fp64emu` |            Pure emulation |               Dual-pipe | vs Native | vs CCCL |
+| ----------- | ----------: | -------------: | ------------------------: | ----------------------: | --------: | ------: |
+| `poly15`    |    2.023 ms |       2.192 ms |   387.6 us `BFP64`, 5.22x |  339.8 us, 2.96 TFLOP/s |     5.95x |   6.45x |
+| `stencil27` |    1.644 ms |       1.852 ms |   406.2 us `BFP64`, 4.05x |      413.8 us, 656 GB/s |     4.05x |   4.56x |
+| `nbody`     |   16.778 ms |      22.701 ms |   2.917 ms `BFP64`, 5.75x | 2.815 ms, 95.4 Gpairs/s |     5.96x |   8.06x |
+| `fir64`     |    3.817 ms |       4.116 ms | 506.4 us `TC-FP64`, 7.54x |  493.3 us, 4.35 TFLOP/s |     7.74x |   8.34x |
 
-`stencil27` reaches 685 GB/s batched on `BFP64`, which is 76.5% of theoretical GDDR7 bandwidth and 90.4% of raw `cudaMemcpy` D2D on this card. `nbody` `BFP64` runs faster than 48-bit `DF64` at 2.962 ms while holding 28.6 `eps64` backward error against 80-bit `long double`, lower than native FP64 at 34.7 `eps64`.
+CCCL `fp64emu_unpacked_mid` trails native 1:64 FP64 on all four workloads because scalar per-element unpacking and normalization cannot amortize across warp-shared exponents or Tensor Core tiles. On `fir64`, `Ozaki2` runs in 530.1 us, 7.20x native and 7.76x CCCL, behind Toeplitz `TC-FP64` at 506.4 us because `K = 64` taps does not fully amortize 15-modulus input conversion.
+
+`stencil27` reaches 685 GB/s batched on `BFP64`, which is 76.5% of theoretical GDDR7 bandwidth and 90.4% of raw `cudaMemcpy` D2D on this card. `nbody` `BFP64` runs faster than 48-bit `DF64` at 2.962 ms and CCCL 48-bit `fp32mp2_mid` at 3.799 ms while holding 28.6 `eps64` backward error against 80-bit `long double`, lower than native FP64 at 34.7 `eps64`.
 
 ## Build and run
 
-Requires Nix with flakes. The dev shell provides CUDA 13.5, Meson, Ninja, `clang-tidy`, and `clang-format`.
+Requires Nix with flakes. The dev shell provides CUDA 13.5, Meson, Ninja, `clang-tidy`, and `clang-format`. Meson fetches CCCL, NVBench, `nlohmann_json`, and GoogleTest via wraps under `subprojects/`.
 
 ```bash
 nix develop
