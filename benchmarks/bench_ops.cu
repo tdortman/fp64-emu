@@ -431,10 +431,14 @@ __global__ void k_fma_bfp64_split(double* out, double b) {
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_0), "r"(b1));
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.hi) : "r"(x3_1), "r"(b1));
 
-        x0_1 ^= 1;
-        x1_1 ^= 1;
-        x2_1 ^= 1;
-        x3_1 ^= 1;
+        x0_1 += 1;
+        x0_0 += 1;
+        x1_1 += 1;
+        x1_0 += 1;
+        x2_1 += 1;
+        x2_0 += 1;
+        x3_1 += 1;
+        x3_0 += 1;
     }
     int64_t s =
         acc0.finalize<58>() + acc1.finalize<58>() + acc2.finalize<58>() + acc3.finalize<58>();
@@ -477,10 +481,14 @@ __global__ void k_fma_bfp64_dualpipe(double* out, double b, double c) {
 
         d0 = fma(d0, b, c);
 
-        x0_1 ^= 1;
-        x1_1 ^= 1;
-        x2_1 ^= 1;
-        x3_1 ^= 1;
+        x0_1 += 1;
+        x0_0 += 1;
+        x1_1 += 1;
+        x1_0 += 1;
+        x2_1 += 1;
+        x2_0 += 1;
+        x3_1 += 1;
+        x3_0 += 1;
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_1), "r"(b0));
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.mid) : "r"(x0_0), "r"(b1));
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc0.hi) : "r"(x0_1), "r"(b1));
@@ -496,6 +504,14 @@ __global__ void k_fma_bfp64_dualpipe(double* out, double b, double c) {
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_1), "r"(b0));
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.mid) : "r"(x3_0), "r"(b1));
         asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(acc3.hi) : "r"(x3_1), "r"(b1));
+        x0_1 += 1;
+        x0_0 += 1;
+        x1_1 += 1;
+        x1_0 += 1;
+        x2_1 += 1;
+        x2_0 += 1;
+        x3_1 += 1;
+        x3_0 += 1;
     }
     int64_t s =
         acc0.finalize<58>() + acc1.finalize<58>() + acc2.finalize<58>() + acc3.finalize<58>();
@@ -641,10 +657,14 @@ __global__ void k_fma_tripipe(double* out, uint32_t a_seed, uint32_t b_seed, dou
             asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.mid) : "r"(x3_1), "r"(b0));
             asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.mid) : "r"(x3_0), "r"(b1));
             asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(ba3.hi) : "r"(x3_1), "r"(b1));
-            x0_1 ^= 1;
-            x1_1 ^= 1;
-            x2_1 ^= 1;
-            x3_1 ^= 1;
+            x0_1 += 1;
+            x0_0 += 1;
+            x1_1 += 1;
+            x1_0 += 1;
+            x2_1 += 1;
+            x2_0 += 1;
+            x3_1 += 1;
+            x3_0 += 1;
         }
         int64_t s =
             ba0.finalize<58>() + ba1.finalize<58>() + ba2.finalize<58>() + ba3.finalize<58>();
