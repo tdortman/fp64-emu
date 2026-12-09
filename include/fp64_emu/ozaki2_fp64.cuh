@@ -294,8 +294,8 @@ __host__ __device__ constexpr float oz2_c5(int p) {
     return kTab[p];
 }
 
-// Normalised uFP64 representation of M = prod(oz2_mod): M ~ kOzMantM * 2^(kOzExpM - 61).
-static constexpr int64_t kOzMantM = 3968168847609103120LL;
+// Normalised uFP64 representation of M = prod(oz2_mod): M ~ kOzMantM * 2^(kOzExpM - 60).
+static constexpr int64_t kOzMantM = 1984084423804551560LL;
 static constexpr int32_t kOzExpM = 117;
 
 // Reduce balanced-7 limbs {bal_lo, bal_hi} = tc_to_bal7(x) modulo oz2_mod(P) into [-128, 127].
@@ -493,31 +493,31 @@ struct oz2_crt_acc {
         uint64_t carry_hi = (sign_mask != 0 && f_lo == 0u) ? 1ULL : 0ULL;
         uint64_t mag_hi = (hi64 ^ sign64) + carry_hi;
 
-        uint64_t mag62;
+        uint64_t mag61;
         int32_t e_frac;
         if (mag_hi != 0ULL) {
             int lz = __clzll(mag_hi);
             e_frac = -1 - lz;
-            if (lz <= 2) {
-                mag62 = mag_hi >> (2 - lz);
+            if (lz <= 3) {
+                mag61 = mag_hi >> (3 - lz);
             } else {
-                int sh = lz - 2;
+                int sh = lz - 3;
                 if (sh < 32) {
-                    mag62 = (mag_hi << sh) | (static_cast<uint64_t>(mag_lo) >> (32 - sh));
+                    mag61 = (mag_hi << sh) | (static_cast<uint64_t>(mag_lo) >> (32 - sh));
                 } else {
-                    mag62 = (mag_hi << sh) | (static_cast<uint64_t>(mag_lo) << (sh - 32));
+                    mag61 = (mag_hi << sh) | (static_cast<uint64_t>(mag_lo) << (sh - 32));
                 }
             }
         } else if (mag_lo != 0u) {
             int lz = __clz(mag_lo);
-            mag62 = static_cast<uint64_t>(mag_lo) << (lz + 30);
+            mag61 = static_cast<uint64_t>(mag_lo) << (lz + 29);
             e_frac = (31 - lz) - 96;
         } else {
             return 0.0;
         }
 
-        auto sm62 = static_cast<int64_t>((mag62 ^ sign64) - sign64);
-        ufp64 frac_u = {sm62, e_frac};
+        auto sm61 = static_cast<int64_t>((mag61 ^ sign64) - sign64);
+        ufp64 frac_u = {sm61, e_frac};
         ufp64 scale_u = {kOzMantM, kOzExpM + exp_scale};
         return ufp64_to_double(ufp64_mul(frac_u, scale_u));
     }
