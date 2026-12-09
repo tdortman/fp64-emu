@@ -186,6 +186,9 @@ __global__ void k_test_df_tf(
     double* out_df_kouya,
     double* out_df_opt,
     double* out_tf_kouya,
+    double* out_tf_anch_mul,
+    double* out_bfp58_mul,
+    double* out_bfp63_mul,
     int n
 ) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -196,6 +199,16 @@ __global__ void k_test_df_tf(
 
     tf72 ta = tf72_from_double(a[i]), tb = tf72_from_double(b[i]), tc = tf72_from_double(c[i]);
     out_tf_kouya[i] = tf72_to_double(tf72_fma_kouya2026(ta, tb, tc));
+    out_tf_anch_mul[i] = tf72_to_double(tf72_mul_anchored(ta, tb));
+
+    int32_t ea = ieee_double_exp(a[i]) + 1;
+    int32_t eb = ieee_double_exp(b[i]) + 1;
+    int64_t ba58 = double_to_bfp64<58>(a[i], ea);
+    int64_t bb58 = double_to_bfp64<58>(b[i], eb);
+    out_bfp58_mul[i] = bfp64_to_double<58>(bfp64_mul<58>(ba58, bb58), ea + eb);
+    int64_t ba63 = double_to_bfp64<63>(a[i], ea);
+    int64_t bb63 = double_to_bfp64<63>(b[i], eb);
+    out_bfp63_mul[i] = bfp64_to_double<63>(bfp64_mul<63>(ba63, bb63), ea + eb);
 }
 
 // 16-term BFP64 dot product with warp-adaptive fallback to uFP64 on outlier warps.
@@ -707,6 +720,9 @@ TEST_F(ScalarEmulatorTest, Tf72AndDf64Baselines) {
     auto d_dfk = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
     auto d_dfo = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
     auto d_tfk = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
+    auto d_tfa = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
+    auto d_b58 = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
+    auto d_b63 = cuda::make_buffer<double>(stream, pool, NH, cuda::no_init);
 
     cuda::launch(
         stream,
@@ -718,9 +734,12 @@ TEST_F(ScalarEmulatorTest, Tf72AndDf64Baselines) {
         d_dfk.data(),
         d_dfo.data(),
         d_tfk.data(),
+        d_tfa.data(),
+        d_b58.data(),
+        d_b63.data(),
         NH
     );
-    std::vector<double> h_dfk(NH), h_dfo(NH), h_tfk(NH);
+    std::vector<double> h_dfk(NH), h_dfo(NH), h_tfk(NH), h_tfa(NH), h_b58(NH), h_b63(NH);
     cuda::copy_bytes(
         stream, cuda::std::span<const double>{d_dfk.data(), NH}, cuda::std::span<double>{h_dfk}
     );
@@ -730,9 +749,22 @@ TEST_F(ScalarEmulatorTest, Tf72AndDf64Baselines) {
     cuda::copy_bytes(
         stream, cuda::std::span<const double>{d_tfk.data(), NH}, cuda::std::span<double>{h_tfk}
     );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_tfa.data(), NH}, cuda::std::span<double>{h_tfa}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_b58.data(), NH}, cuda::std::span<double>{h_b58}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_b63.data(), NH}, cuda::std::span<double>{h_b63}
+    );
     stream.sync();
 
     std::vector<double> ref_fma_h(ref_fma.begin(), ref_fma.begin() + NH);
+    std::vector<double> ref_mul_h(ref_mul.begin(), ref_mul.begin() + NH);
+    expect_ulp_tol(h_tfa, ref_mul_h, 1, "TF64 Anchored-FMA mul");
+    expect_ulp_tol(h_b58, ref_mul_h, 1, "BFP64 Q5.58 funnel-shift mul");
+    expect_ulp_tol(h_b63, ref_mul_h, 1, "BFP64 Q0.63 mul");
     std::vector<double> ref_scale_h(ref_fma_scale.begin(), ref_fma_scale.begin() + NH);
     expect_ulp_tol(h_tfk, ref_fma_h, 2, "TF72 Kouya2026 (72b)");
     // DF64 has 48-bit significand (eps48 = 32 * eps64); three 48-bit input conversions plus

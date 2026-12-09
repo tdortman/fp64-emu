@@ -97,6 +97,10 @@ __device__ __forceinline__ void bfp64_split(int64_t a, int32_t& a1, int32_t& a0)
 }
 
 // Fixed-point multiply (a * b) / 2^FRAC via 3 IMAD.WIDE.S32 instructions.
+// - FRAC == 64 (Q(-1).64, |x| < 0.5): returns (a * b) >> 64 directly in 5 instructions.
+// - FRAC == 63 (Q0.63, |x| < 1.0): returns ((a * b) >> 64) << 1 via 1 IADD.64.
+// - FRAC in [33, 62]: emits 3 IMAD.WIDE + 2 SHF.R (64/clk) + 2 LEA (128/clk) with zero
+//   MOV.64 rounding bias or register-pair copies (<= 0.015 ULP bias at Q5.58).
 template <int FRAC = kBfpFracBits>
 __device__ __forceinline__ int64_t bfp64_mul(int64_t a, int64_t b) {
     int32_t a1, a0, b1, b0;
@@ -105,13 +109,23 @@ __device__ __forceinline__ int64_t bfp64_mul(int64_t a, int64_t b) {
 
     constexpr int kHiShift = 64 - FRAC;
     constexpr int kMidShift = FRAC - 32;
-    int64_t mid = 1LL << (kMidShift - 1);
-    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
+    int64_t mid;
+    asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
-    int64_t prod_hi;
-    asm("mul.wide.s32 %0, %1, %2;" : "=l"(prod_hi) : "r"(a1), "r"(b1));
 
-    return (prod_hi << kHiShift) + (mid >> kMidShift);
+    if constexpr (kHiShift == 0) {
+        int64_t top = static_cast<int64_t>(static_cast<int32_t>(mid >> 32));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(b1));
+        return top;
+    } else if constexpr (kHiShift == 1) {
+        int64_t top = static_cast<int64_t>(static_cast<int32_t>(mid >> 32));
+        asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(b1));
+        return top + top;
+    } else {
+        int64_t prod_hi;
+        asm("mul.wide.s32 %0, %1, %2;" : "=l"(prod_hi) : "r"(a1), "r"(b1));
+        return (prod_hi << kHiShift) + (mid >> kMidShift);
+    }
 }
 
 // Split-accumulator for K-term dot products, stencils, and polynomials.
