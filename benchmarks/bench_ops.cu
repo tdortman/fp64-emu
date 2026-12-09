@@ -94,6 +94,25 @@ __global__ void k_add_ufp64(double* out, double b) {
         ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
 }
 
+// Balanced dual-pipe uFP64 add: 3 uFP64 adds on INT32 pipe + 1 native DADD on FP64 pipe.
+template <int ITERS>
+__global__ void k_add_ufp64_dualpipe(double* out, double b) {
+    ufp64 ub = ufp64_from_double(b);
+    ufp64 a0 = ufp64_from_double(1.1 + threadIdx.x * 1e-4);
+    ufp64 a1 = ufp64_from_double(1.2 + threadIdx.x * 1e-4);
+    ufp64 a2 = ufp64_from_double(1.3 + threadIdx.x * 1e-4);
+    double d0 = 1.4 + threadIdx.x * 1e-4;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_add(a0, ub);
+        d0 = __dadd_rn(d0, b);
+        a1 = ufp64_add(a1, ub);
+        a2 = ufp64_add(a2, ub);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + d0;
+}
+
 template <int ITERS>
 __global__ void k_add_bfp64(double* out, int64_t b0, int64_t b1) {
     int64_t a0 = (1LL << 50) + threadIdx.x, a1 = a0 + 17LL, a2 = a0 + 31LL, a3 = a0 + 53LL;
@@ -210,28 +229,80 @@ __global__ void k_mul_bfp64(double* out, double b) {
     out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1);
 }
 
-// Dual-pipe uFP64 mul: 4 uFP64 muls on INT32 pipe + 1 native DMUL on FP64 pipe.
+template <int ITERS>
+__global__ void k_mul_tf64_anchored(double* out, double b) {
+    tf72 tb = tf72_from_double(b);
+    tf72 a0 = tf72_from_double(1.0001 + threadIdx.x * 1e-6);
+    tf72 a1 = tf72_from_double(1.0002 + threadIdx.x * 1e-6);
+    tf72 a2 = tf72_from_double(1.0003 + threadIdx.x * 1e-6);
+    tf72 a3 = tf72_from_double(1.0004 + threadIdx.x * 1e-6);
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = tf72_mul_anchored(a0, tb);
+        a1 = tf72_mul_anchored(a1, tb);
+        a2 = tf72_mul_anchored(a2, tb);
+        a3 = tf72_mul_anchored(a3, tb);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        tf72_to_double(a0) + tf72_to_double(a1) + tf72_to_double(a2) + tf72_to_double(a3);
+}
+
+// Balanced warp-specialised dual-pipe TF64_Anchored + native DMUL (12 warps: 8 TF64 on FP32 pipe +
+// 4 Native on FP64 pipe, zero INT32 ALU; 2 TF64 + 1 Native per SMSP).
+template <int T_ITERS, int N_ITERS>
+__global__ void k_mul_tf64_dualpipe(double* out, double b) {
+    int warp_id = threadIdx.x >> 5;
+    int gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (warp_id < 8) {
+        tf72 tb = tf72_from_double(b);
+        tf72 a0 = tf72_from_double(1.0001 + threadIdx.x * 1e-6);
+        tf72 a1 = tf72_from_double(1.0002 + threadIdx.x * 1e-6);
+        tf72 a2 = tf72_from_double(1.0003 + threadIdx.x * 1e-6);
+        tf72 a3 = tf72_from_double(1.0004 + threadIdx.x * 1e-6);
+        _Pragma("unroll 4")
+        for (int i = 0; i < T_ITERS; ++i) {
+            a0 = tf72_mul_anchored(a0, tb);
+            a1 = tf72_mul_anchored(a1, tb);
+            a2 = tf72_mul_anchored(a2, tb);
+            a3 = tf72_mul_anchored(a3, tb);
+        }
+        out[gid] =
+            tf72_to_double(a0) + tf72_to_double(a1) + tf72_to_double(a2) + tf72_to_double(a3);
+    } else {
+        double d0 = 1.0001 + threadIdx.x * 1e-6;
+        double d1 = d0 + 1e-4, d2 = d0 + 2e-4, d3 = d0 + 3e-4;
+        _Pragma("unroll 8")
+        for (int i = 0; i < N_ITERS; ++i) {
+            d0 = __dmul_rn(d0, b);
+            d1 = __dmul_rn(d1, b);
+            d2 = __dmul_rn(d2, b);
+            d3 = __dmul_rn(d3, b);
+        }
+        out[gid] = d0 + d1 + d2 + d3;
+    }
+}
+
+// Balanced dual-pipe uFP64 mul: 3 uFP64 muls on INT32 pipe + 1 native DMUL on FP64 pipe (3.1:1
+// match).
 template <int ITERS>
 __global__ void k_mul_ufp64_dualpipe(double* out, double b) {
     ufp64 ub = ufp64_from_double(b);
     ufp64 a0 = ufp64_from_double(1.0001 + threadIdx.x * 1e-6);
     ufp64 a1 = ufp64_from_double(1.0002 + threadIdx.x * 1e-6);
     ufp64 a2 = ufp64_from_double(1.0003 + threadIdx.x * 1e-6);
-    ufp64 a3 = ufp64_from_double(1.0004 + threadIdx.x * 1e-6);
     double d0 = 1.0005 + threadIdx.x * 1e-6;
     _Pragma("unroll 8")
     for (int i = 0; i < ITERS; ++i) {
         a0 = ufp64_mul(a0, ub);
-        a1 = ufp64_mul(a1, ub);
         d0 = __dmul_rn(d0, b);
+        a1 = ufp64_mul(a1, ub);
         a2 = ufp64_mul(a2, ub);
-        a3 = ufp64_mul(a3, ub);
     }
     out[blockIdx.x * blockDim.x + threadIdx.x] =
-        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3) + d0;
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + d0;
 }
 
-// Dual-pipe BFP64 mul: 4 BFP64 muls + 1 native DMUL per iteration.
+// Balanced dual-pipe BFP64 Q5.58 mul: 5 BFP64 muls + 1 native DMUL per iteration.
 template <int ITERS>
 __global__ void k_mul_bfp64_dualpipe(double* out, double b) {
     int64_t ib = double_to_bfp64<58>(b, 1);
@@ -239,7 +310,8 @@ __global__ void k_mul_bfp64_dualpipe(double* out, double b) {
     int64_t a1 = double_to_bfp64<58>(1.0002 + threadIdx.x * 1e-6, 1);
     int64_t a2 = double_to_bfp64<58>(1.0003 + threadIdx.x * 1e-6, 1);
     int64_t a3 = double_to_bfp64<58>(1.0004 + threadIdx.x * 1e-6, 1);
-    double d0 = 1.0005 + threadIdx.x * 1e-6;
+    int64_t a4 = double_to_bfp64<58>(1.0005 + threadIdx.x * 1e-6, 1);
+    double d0 = 1.0006 + threadIdx.x * 1e-6;
     _Pragma("unroll 8")
     for (int i = 0; i < ITERS; ++i) {
         a0 = bfp64_mul<58>(a0, ib);
@@ -247,8 +319,10 @@ __global__ void k_mul_bfp64_dualpipe(double* out, double b) {
         d0 = __dmul_rn(d0, b);
         a2 = bfp64_mul<58>(a2, ib);
         a3 = bfp64_mul<58>(a3, ib);
+        a4 = bfp64_mul<58>(a4, ib);
     }
-    out[blockIdx.x * blockDim.x + threadIdx.x] = bfp64_to_double<58>(a0 + a1 + a2 + a3, 1) + d0;
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        bfp64_to_double<58>(a0 + a1 + a2 + a3 + a4, 1) + d0;
 }
 
 template <typename T, int ITERS>
@@ -371,6 +445,28 @@ __global__ void k_fma_ufp64(double* out, double b, double c) {
     }
     out[blockIdx.x * blockDim.x + threadIdx.x] =
         ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + ufp64_to_double(a3);
+}
+
+// Balanced dual-pipe uFP64 fma: 3 uFP64 FMAs on INT32 pipe + 2 native DFMAs on FP64 pipe (1.5:1
+// match).
+template <int ITERS>
+__global__ void k_fma_ufp64_dualpipe(double* out, double b, double c) {
+    ufp64 ub = ufp64_from_double(b), uc = ufp64_from_double(c);
+    ufp64 a0 = ufp64_from_double(1.0 + threadIdx.x * 1e-5);
+    ufp64 a1 = ufp64_from_double(1.1 + threadIdx.x * 1e-5);
+    ufp64 a2 = ufp64_from_double(1.2 + threadIdx.x * 1e-5);
+    double d0 = 1.3 + threadIdx.x * 1e-5;
+    double d1 = 1.4 + threadIdx.x * 1e-5;
+    _Pragma("unroll 4")
+    for (int i = 0; i < ITERS; ++i) {
+        a0 = ufp64_fma(a0, ub, uc);
+        d0 = fma(d0, b, c);
+        a1 = ufp64_fma(a1, ub, uc);
+        d1 = fma(d1, b, c);
+        a2 = ufp64_fma(a2, ub, uc);
+    }
+    out[blockIdx.x * blockDim.x + threadIdx.x] =
+        ufp64_to_double(a0) + ufp64_to_double(a1) + ufp64_to_double(a2) + d0 + d1;
 }
 
 template <typename T, bool UseMad, int ITERS>
@@ -593,6 +689,69 @@ __global__ void k_fma_ozaki2_crt(double* out, uint32_t a_seed, uint32_t b_seed) 
         c2.finalize(-2 * kOzFracBits) + c3.finalize(-2 * kOzFracBits);
 }
 
+// Warp-specialised Ozaki-II CRT + native DFMA dual-pipe FMA (12 warps: 8 Ozaki-II on Tensor pipe
+// + 4 Native on FP64 pipe; 2 Ozaki-II + 1 Native per SMSP).
+template <int OZ_ITERS, int N_ITERS>
+__global__ void
+k_fma_ozaki2_dualpipe(double* out, uint32_t a_seed, uint32_t b_seed, double db, double dc) {
+    int warp_id = threadIdx.x >> 5;
+    int lane = threadIdx.x & 31;
+    int gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (warp_id < 8) {
+        uint32_t a0 = a_seed ^ lane, a1 = a0 ^ 0x01010101u, a2 = a0 ^ 0x02020202u,
+                 a3 = a0 ^ 0x03030303u;
+        uint32_t b0 = b_seed, b1 = b_seed ^ 0x01010101u;
+        oz2_crt_acc c0, c1, c2, c3;
+        c0.clear();
+        c1.clear();
+        c2.clear();
+        c3.clear();
+        auto run_mod = [&]<int P>() {
+            uint32_t ap0 = a0 ^ static_cast<uint32_t>(P * 0x05030107u);
+            uint32_t bp0 = b0 ^ static_cast<uint32_t>(P * 0x03070501u);
+            uint32_t be0 = bp0 ^ 0x11223344u;
+            int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+            int32_t e0 = 0, e1 = 0, e2 = 0, e3 = 0;
+            _Pragma("unroll")
+            for (int it = 0; it < OZ_ITERS; ++it) {
+                oz2_mma_s8(d0, d1, d2, d3, ap0, a1, a2, a3, bp0, b1);
+                oz2_mma_s8(e0, e1, e2, e3, ap0, a1, a2, a3, be0, b1);
+            }
+            c0.fold_premul<P>(d0 + e0);
+            c1.fold_premul<P>(d1 + e1);
+            c2.fold_premul<P>(d2 + e2);
+            c3.fold_premul<P>(d3 + e3);
+        };
+        run_mod.template operator()<0>();
+        run_mod.template operator()<1>();
+        run_mod.template operator()<2>();
+        run_mod.template operator()<3>();
+        run_mod.template operator()<4>();
+        run_mod.template operator()<5>();
+        run_mod.template operator()<6>();
+        run_mod.template operator()<7>();
+        run_mod.template operator()<8>();
+        run_mod.template operator()<9>();
+        run_mod.template operator()<10>();
+        run_mod.template operator()<11>();
+        run_mod.template operator()<12>();
+        run_mod.template operator()<13>();
+        run_mod.template operator()<14>();
+        out[gid] = c0.finalize(-2 * kOzFracBits) + c1.finalize(-2 * kOzFracBits) +
+                   c2.finalize(-2 * kOzFracBits) + c3.finalize(-2 * kOzFracBits);
+    } else {
+        double a0 = 1.0 + threadIdx.x * 1e-5, a1 = a0 + 0.1, a2 = a0 + 0.2, a3 = a0 + 0.3;
+        _Pragma("unroll 8")
+        for (int i = 0; i < N_ITERS; ++i) {
+            a0 = fma(a0, db, dc);
+            a1 = fma(a1, db, dc);
+            a2 = fma(a2, db, dc);
+            a3 = fma(a3, db, dc);
+        }
+        out[gid] = a0 + a1 + a2 + a3;
+    }
+}
+
 // Warp-specialised tri-pipe FMA across Tensor, INT32, and native FP64 pipes:
 //   - Warps 0..3 (4 warps): TC-FP64 (10 FMAs/thread/iter)
 //   - Warps 4..6 (3 warps): BFP64 split-acc (12 FMAs/thread/iter)
@@ -732,28 +891,38 @@ __global__ void k_div_ufp64(double* out, double a) {
         ufp64_to_double(b0) + ufp64_to_double(b1) + ufp64_to_double(b2) + ufp64_to_double(b3);
 }
 
-// Dual-pipe div: 5 uFP64_div + 1 native DDIV per iteration.
-template <int ITERS>
+// Warp-specialised dual-pipe div: 8 uFP64 warps (INT32+SFU) + 4 native DDIV warps (FP64) across
+// 12 warps/block (2 uFP64 + 1 Native per SMSP).
+template <int U_ITERS, int N_ITERS>
 __global__ void k_div_ufp64_dualpipe(double* out, double a) {
-    ufp64 ua = ufp64_from_double(a);
-    ufp64 b0 = ufp64_from_double(1.5 + threadIdx.x * 1e-4);
-    ufp64 b1 = ufp64_from_double(1.6 + threadIdx.x * 1e-4);
-    ufp64 b2 = ufp64_from_double(1.7 + threadIdx.x * 1e-4);
-    ufp64 b3 = ufp64_from_double(1.8 + threadIdx.x * 1e-4);
-    ufp64 b4 = ufp64_from_double(1.9 + threadIdx.x * 1e-4);
-    double d0 = 2.0 + threadIdx.x * 1e-4;
-    _Pragma("unroll 4")
-    for (int i = 0; i < ITERS; ++i) {
-        b0 = ufp64_div(ua, b0);
-        b1 = ufp64_div(ua, b1);
-        d0 = __ddiv_rn(a, d0);
-        b2 = ufp64_div(ua, b2);
-        b3 = ufp64_div(ua, b3);
-        b4 = ufp64_div(ua, b4);
+    int warp_id = threadIdx.x >> 5;
+    int gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (warp_id < 8) {
+        ufp64 ua = ufp64_from_double(a);
+        ufp64 b0 = ufp64_from_double(1.5 + threadIdx.x * 1e-4);
+        ufp64 b1 = ufp64_from_double(1.6 + threadIdx.x * 1e-4);
+        ufp64 b2 = ufp64_from_double(1.7 + threadIdx.x * 1e-4);
+        ufp64 b3 = ufp64_from_double(1.8 + threadIdx.x * 1e-4);
+        _Pragma("unroll 4")
+        for (int i = 0; i < U_ITERS; ++i) {
+            b0 = ufp64_div(ua, b0);
+            b1 = ufp64_div(ua, b1);
+            b2 = ufp64_div(ua, b2);
+            b3 = ufp64_div(ua, b3);
+        }
+        out[gid] =
+            ufp64_to_double(b0) + ufp64_to_double(b1) + ufp64_to_double(b2) + ufp64_to_double(b3);
+    } else {
+        double b0 = 1.5 + threadIdx.x * 1e-4, b1 = b0 + 0.1, b2 = b0 + 0.2, b3 = b0 + 0.3;
+        _Pragma("unroll 4")
+        for (int i = 0; i < N_ITERS; ++i) {
+            b0 = __ddiv_rn(a, b0);
+            b1 = __ddiv_rn(a, b1);
+            b2 = __ddiv_rn(a, b2);
+            b3 = __ddiv_rn(a, b3);
+        }
+        out[gid] = b0 + b1 + b2 + b3;
     }
-    out[blockIdx.x * blockDim.x + threadIdx.x] = ufp64_to_double(b0) + ufp64_to_double(b1) +
-                                                 ufp64_to_double(b2) + ufp64_to_double(b3) +
-                                                 ufp64_to_double(b4) + d0;
 }
 
 template <int ITERS>
@@ -943,6 +1112,8 @@ static void bench_add(nvbench::state& state) {
             cuda::launch(s, cfg, k_add_tf72<ITERS>, d_out.data(), 0.1234567890123456);
         } else if (method == "uFP64_61b") {
             cuda::launch(s, cfg, k_add_ufp64<ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "uFP64_DualPipe") {
+            cuda::launch(s, cfg, k_add_ufp64_dualpipe<ITERS>, d_out.data(), 0.1234567890123456);
         } else if (method == "BFP64_58b") {
             cuda::launch(s, cfg, k_add_bfp64<ITERS>, d_out.data(), 0x123456789LL, 0x987654321LL);
         } else if (method == "CCCL_fp32mp2_mid") {
@@ -996,6 +1167,7 @@ NVBENCH_BENCH(bench_add).add_string_axis(
         "CCCL_fp32mp2_mid",
         "TF72_72b",
         "uFP64_61b",
+        "uFP64_DualPipe",
         "BFP64_58b",
         "CCCL_fp64emu_mid",
         "CCCL_fp64emu_high",
@@ -1009,14 +1181,27 @@ static void bench_mul(nvbench::state& state) {
     cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
     cuda::stream stream{dev};
     auto pool = cuda::device_default_memory_pool(dev);
-    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    constexpr int kWsBlocks = 840;
+    constexpr int kWsBlockSize = 384;
+    constexpr std::size_t kWsThreads = static_cast<std::size_t>(kWsBlocks) * kWsBlockSize;
+    auto d_out = cuda::make_buffer<double>(
+        stream, pool, (method == "TF64_DualPipe") ? kWsThreads : kThreads, cuda::no_init
+    );
     stream.sync();
 
     constexpr int ITERS = 256;
-    const std::size_t ops_per_iter =
-        (method == "uFP64_DualPipe" || method == "BFP64_DualPipe") ? 5 : 4;
-    state.add_element_count(kThreads * ITERS * ops_per_iter, "Ops");
+    constexpr int kTfNatIters = 160;
+    if (method == "TF64_DualPipe") {
+        state.add_element_count(
+            static_cast<std::size_t>(kWsBlocks) * (256ULL * ITERS * 4 + 128ULL * kTfNatIters * 4),
+            "Ops"
+        );
+    } else {
+        const std::size_t ops_per_iter = (method == "BFP64_DualPipe") ? 6 : 4;
+        state.add_element_count(kThreads * ITERS * ops_per_iter, "Ops");
+    }
     auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+    auto cfg_ws = cuda::make_config(cuda::grid_dims(kWsBlocks), cuda::block_dims<kWsBlockSize>());
 
     state.exec([&](nvbench::launch& launch) {
         cuda::stream_ref s{launch.get_stream()};
@@ -1026,6 +1211,12 @@ static void bench_mul(nvbench::state& state) {
             cuda::launch(s, cfg, k_mul_df64<ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "TF72_72b") {
             cuda::launch(s, cfg, k_mul_tf72<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "TF64_Anchored") {
+            cuda::launch(s, cfg, k_mul_tf64_anchored<ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "TF64_DualPipe") {
+            cuda::launch(
+                s, cfg_ws, k_mul_tf64_dualpipe<ITERS, kTfNatIters>, d_out.data(), 0.999999123456789
+            );
         } else if (method == "uFP64_61b") {
             cuda::launch(s, cfg, k_mul_ufp64<ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "uFP64_DualPipe") {
@@ -1084,6 +1275,8 @@ NVBENCH_BENCH(bench_mul).add_string_axis(
         "DF64_48b",
         "CCCL_fp32mp2_mid",
         "TF72_72b",
+        "TF64_Anchored",
+        "TF64_DualPipe",
         "uFP64_61b",
         "uFP64_DualPipe",
         "BFP64_58b",
@@ -1100,19 +1293,37 @@ static void bench_fma(nvbench::state& state) {
     cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
     cuda::stream stream{dev};
     auto pool = cuda::device_default_memory_pool(dev);
-    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    constexpr int kWsBlocks = 840;
+    constexpr int kWsBlockSize = 384;
+    constexpr std::size_t kWsThreads = static_cast<std::size_t>(kWsBlocks) * kWsBlockSize;
+    auto d_out = cuda::make_buffer<double>(
+        stream, pool, (method == "Ozaki2_DualPipe") ? kWsThreads : kThreads, cuda::no_init
+    );
     stream.sync();
 
     constexpr int ITERS = 256;
-    std::size_t ops_per_iter = 4;
-    if (method == "BFP64_DualPipe")
-        ops_per_iter = 9;
-    else if (method == "TriPipe_TC_BFP_Native")
-        ops_per_iter = 10;
-    else if (method == "Ozaki2_CRT_S8")
-        ops_per_iter = 16;
-    state.add_element_count(kThreads * ITERS * ops_per_iter, "FMAs");
+    constexpr int kOzDualIters = 16;
+    constexpr int kOzDualNatIters = 56;
+    if (method == "Ozaki2_DualPipe") {
+        state.add_element_count(
+            static_cast<std::size_t>(kWsBlocks) *
+                (256ULL * 256ULL * kOzDualIters + 128ULL * kOzDualNatIters * 4),
+            "FMAs"
+        );
+    } else {
+        std::size_t ops_per_iter = 4;
+        if (method == "uFP64_DualPipe")
+            ops_per_iter = 5;
+        else if (method == "BFP64_DualPipe")
+            ops_per_iter = 9;
+        else if (method == "TriPipe_TC_BFP_Native")
+            ops_per_iter = 10;
+        else if (method == "Ozaki2_CRT_S8")
+            ops_per_iter = 16;
+        state.add_element_count(kThreads * ITERS * ops_per_iter, "FMAs");
+    }
     auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+    auto cfg_ws = cuda::make_config(cuda::grid_dims(kWsBlocks), cuda::block_dims<kWsBlockSize>());
 
     state.exec([&](nvbench::launch& launch) {
         cuda::stream_ref s{launch.get_stream()};
@@ -1140,6 +1351,15 @@ static void bench_fma(nvbench::state& state) {
             cuda::launch(
                 s, cfg, k_fma_ufp64<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
             );
+        } else if (method == "uFP64_DualPipe") {
+            cuda::launch(
+                s,
+                cfg,
+                k_fma_ufp64_dualpipe<ITERS>,
+                d_out.data(),
+                0.999999123456789,
+                0.1234567890123456
+            );
         } else if (method == "BFP64_SplitAcc_58b") {
             cuda::launch(s, cfg, k_fma_bfp64_split<ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "BFP64_DualPipe") {
@@ -1155,6 +1375,17 @@ static void bench_fma(nvbench::state& state) {
             cuda::launch(s, cfg, k_fma_tc_fp64<ITERS>, d_out.data(), 0x01020304u, 0x05060708u);
         } else if (method == "Ozaki2_CRT_S8") {
             cuda::launch(s, cfg, k_fma_ozaki2_crt<16>, d_out.data(), 0x01020304u, 0x05060708u);
+        } else if (method == "Ozaki2_DualPipe") {
+            cuda::launch(
+                s,
+                cfg_ws,
+                k_fma_ozaki2_dualpipe<kOzDualIters, kOzDualNatIters>,
+                d_out.data(),
+                0x01020304u,
+                0x05060708u,
+                0.999999123456789,
+                0.1234567890123456
+            );
         } else if (method == "TriPipe_TC_BFP_Native") {
             cuda::launch(
                 s,
@@ -1243,10 +1474,12 @@ NVBENCH_BENCH(bench_fma).add_string_axis(
         "CCCL_fp32mp2_low",
         "TF72_Kouya26_72b",
         "uFP64_61b",
+        "uFP64_DualPipe",
         "BFP64_SplitAcc_58b",
         "BFP64_DualPipe",
         "TC_FP64_MMA_S8",
         "Ozaki2_CRT_S8",
+        "Ozaki2_DualPipe",
         "TriPipe_TC_BFP_Native",
         "CCCL_fp64emu_mid_mad",
         "CCCL_fp64emu_high_fma",
@@ -1262,13 +1495,26 @@ static void bench_div_sqrt(nvbench::state& state) {
     cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
     cuda::stream stream{dev};
     auto pool = cuda::device_default_memory_pool(dev);
-    auto d_out = cuda::make_buffer<double>(stream, pool, kThreads, cuda::no_init);
+    constexpr int kWsBlocks = 840;
+    constexpr int kWsBlockSize = 384;
+    constexpr std::size_t kWsThreads = static_cast<std::size_t>(kWsBlocks) * kWsBlockSize;
+    auto d_out = cuda::make_buffer<double>(
+        stream, pool, (method == "uFP64_DualPipe") ? kWsThreads : kThreads, cuda::no_init
+    );
     stream.sync();
 
     constexpr int ITERS = 64;
-    const std::size_t ops_per_iter = (method == "uFP64_DualPipe") ? 6 : 4;
-    state.add_element_count(kThreads * ITERS * ops_per_iter, "Ops");
+    constexpr int kDivNatIters = 16;
+    if (method == "uFP64_DualPipe") {
+        state.add_element_count(
+            static_cast<std::size_t>(kWsBlocks) * (256ULL * ITERS * 4 + 128ULL * kDivNatIters * 4),
+            "Ops"
+        );
+    } else {
+        state.add_element_count(kThreads * ITERS * 4, "Ops");
+    }
     auto cfg = cuda::make_config(cuda::grid_dims(kGridBlocks), cuda::block_dims<kBlockSize>());
+    auto cfg_ws = cuda::make_config(cuda::grid_dims(kWsBlocks), cuda::block_dims<kWsBlockSize>());
 
     if (op == "div") {
         state.exec([&](nvbench::launch& launch) {
@@ -1288,7 +1534,13 @@ static void bench_div_sqrt(nvbench::state& state) {
             } else if (method == "uFP64_Cubic_60b") {
                 cuda::launch(s, cfg, k_div_ufp64<ITERS>, d_out.data(), 3.141592653589793);
             } else if (method == "uFP64_DualPipe") {
-                cuda::launch(s, cfg, k_div_ufp64_dualpipe<ITERS>, d_out.data(), 3.141592653589793);
+                cuda::launch(
+                    s,
+                    cfg_ws,
+                    k_div_ufp64_dualpipe<ITERS, kDivNatIters>,
+                    d_out.data(),
+                    3.141592653589793
+                );
             } else if (method == "CCCL_fp64emu_high") {
                 cuda::launch(
                     s,
