@@ -76,6 +76,8 @@
             ninja
             pkg-config
             cmake
+            elan
+            cadical
           ];
         in
         {

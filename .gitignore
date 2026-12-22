@@ -8,3 +8,4 @@ build/
 .direnv
 .envrc
 results
+proofs/.lake/
