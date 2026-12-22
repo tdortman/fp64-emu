@@ -217,11 +217,12 @@ __device__ bool within_ulp(double got, double ref, long long max_ulp) {
     return (g ^ r) >= 0 && llabs(g - r) <= max_ulp;
 }
 
-enum UfpOp : int { kAdd, kSub, kMul, kDiv, kFma, kSqrt, kRcp, kSqr, kUfpOps };
+enum UfpOp : int { kAdd, kSub, kMul, kDiv, kFma, kSqrt, kRcp, kSqr, kAddCancelling, kUfpOps };
 
 __device__ double native_op(int op, double a, double b, double c) {
     switch (op) {
         case kAdd:
+        case kAddCancelling:
             return __dadd_rn(a, b);
         case kSub:
             return __dadd_rn(a, -b);
@@ -263,6 +264,12 @@ __device__ U ufp64_op(int op, U a, U b, U c) {
             return ufp64_sqrt(a);
         case kRcp:
             return ufp64_rcp(a);
+        case kAddCancelling:
+            if constexpr (std::is_same_v<U, ufp64>) {
+                return ufp64_add_cancelling(a, b);
+            } else {
+                return ufp64_add(a, b);
+            }
         default:
             return ufp64_sqr(a);
     }
@@ -802,7 +809,9 @@ void expect_no_mismatch(
     const char* suite,
     int mode
 ) {
-    const char* const names[] = {"add", "sub", "mul", "div", "fma", "sqrt", "rcp", "sqr"};
+    const char* const names[] = {
+        "add", "sub", "mul", "div", "fma", "sqrt", "rcp", "sqr", "add_cancelling"
+    };
     std::vector<UfpMismatch> h_out(d_out.size());
     cuda::copy_bytes(stream, d_out, cuda::std::span<UfpMismatch>{h_out});
     stream.sync();

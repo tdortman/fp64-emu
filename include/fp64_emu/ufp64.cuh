@@ -306,6 +306,55 @@ __device__ __forceinline__ ufp64 ufp64_sub(ufp64 a, ufp64 b) {
 
 // Fused multiply-add a * b + c. Same structure as ufp64_add with 32 more fraction bits, which leave
 // about 1 rounding in 500 and cancellations past 28 bits to the FP64 instruction.
+// ufp64_add for error-free transformations such as two_sum, where most sums cancel deeply or to
+// zero. Same result. Those cases stay on the hot path, which makes it slower than ufp64_add when
+// they are rare.
+__device__ __forceinline__ ufp64 ufp64_add_cancelling(ufp64 a, ufp64 b) {
+    float diff = __fsub_rn(a.exp, b.exp);
+    // Equal exponents put the larger mantissa first, which gives unlike-signed zeros a + sign.
+    bool swap = (a.exp < b.exp) || (a.exp == b.exp && static_cast<int32_t>(ufp64_hi(a.m)) <
+                                                          static_cast<int32_t>(ufp64_hi(b.m)));
+    int64_t small = swap ? a.m : b.m;
+    uint32_t n = ufp64_shift_count(diff);
+    int64_t aligned = ufp64_sar(small, n);
+    int64_t sum = (swap ? b.m : a.m) + aligned;
+    float e = ufp64_max_exp(a.exp, b.exp);
+    auto hi = static_cast<int32_t>(ufp64_hi(sum));
+    // Below 2^32 the leading bit is found in the low word. Exponents are then at most 1 apart, so
+    // the sum is exact.
+    bool deep = static_cast<uint32_t>(hi + 1) < 2u;
+    uint32_t amt;
+    asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(deep ? static_cast<int32_t>(sum >> 1) : hi));
+    uint32_t s = min(amt, 32u) + (deep ? 30u : 0xFFFFFFFFu);
+    // Leading bit at 62, rounding at bit 10. The rounding add may carry into bit 63, so the final
+    // shift takes its sign from the sum.
+    uint64_t m = ufp64_shl(static_cast<uint64_t>(sum), s) + 0x200ULL;
+    auto m_lo = static_cast<uint32_t>(m);
+    auto m_hi = static_cast<uint32_t>(m >> 32);
+    bool tie = (m_lo & 1023u) == 0u;
+    uint32_t r_lo = ufp64_funnel_shr(m_lo, m_hi, 2u) & (tie ? 0xFFFFFE00u : 0xFFFFFF00u);
+    uint32_t r_hi = ufp64_funnel_shr(m_hi, static_cast<uint32_t>(hi >> 31), 2u);
+    bool zero = sum == 0LL;
+    ufp64 r = {
+        ufp64_make_i64(r_lo, zero ? 0x10000000u : r_hi),
+        zero ? -kUfp64Inf : __fadd_rn(e, ufp64_small_to_float(2 - static_cast<int32_t>(s)))
+    };
+    // Below 8 bits of alignment the sum is exact, so a tie is a true one. Above, alignment rounds
+    // down, so a tie that dropped nonzero bits lies above half.
+    bool inexact_tie = tie && !(fabsf(diff) < 8.0f);
+    bool range = !(fabsf(e) < 1022.0f) && e != -kUfp64Inf;
+    if (ufp64_any(inexact_tie || range)) {
+        if (inexact_tie &&
+            ufp64_shl(static_cast<uint64_t>(aligned), n) != static_cast<uint64_t>(small)) {
+            r.m = ufp64_make_i64(ufp64_funnel_shr(m_lo, m_hi, 2u) & 0xFFFFFF00u, r_hi);
+        }
+        if (ufp64_any(range)) {
+            r = ufp64_from_double(__dadd_rn(ufp64_to_double(a), ufp64_to_double(b)));
+        }
+    }
+    return r;
+}
+
 __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
     // Product {p, p_frac} in the scale of c, |p| in [2^60, 2^62].
     ufp64_product x = ufp64_mul_exact(a.m, b.m);
