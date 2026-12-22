@@ -136,6 +136,12 @@ __device__ __forceinline__ int64_t ufp64_sar(int64_t m, uint32_t n) {
     return r;
 }
 
+__device__ __forceinline__ int32_t ufp64_sar32(int32_t m, uint32_t n) {
+    int32_t r;
+    asm("shr.s32 %0, %1, %2;" : "=r"(r) : "r"(m), "r"(n));
+    return r;
+}
+
 __device__ __forceinline__ uint64_t ufp64_shl(uint64_t m, uint32_t n) {
     uint64_t r;
     asm("shl.b64 %0, %1, %2;" : "=l"(r) : "l"(m), "r"(n));
@@ -190,6 +196,26 @@ __device__ __forceinline__ ufp64_product ufp64_mul_exact(int64_t a, int64_t b) {
     top = static_cast<int64_t>(static_cast<int32_t>(mid >> 32));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(b1));
     return {top, static_cast<uint32_t>(mid), static_cast<uint32_t>(low)};
+}
+
+// High 96 bits {top, mid} of the exact product a * b:
+//   0 <= a * b - (top * 2^64 + mid * 2^32) < 2^32.
+struct ufp64_product96 {
+    int64_t top;
+    uint32_t mid;
+};
+
+__device__ __forceinline__ ufp64_product96 ufp64_mul_hi96(int64_t a, int64_t b) {
+    auto a0 = static_cast<int32_t>(a);
+    auto a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+    auto b0 = static_cast<int32_t>(b);
+    auto b1 = static_cast<int32_t>((b + 0x80000000LL) >> 32);
+    auto mid = static_cast<int64_t>(__mulhi(a0, b0));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a1), "r"(b0));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(mid) : "r"(a0), "r"(b1));
+    auto top = static_cast<int64_t>(static_cast<int32_t>(mid >> 32));
+    asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(b1));
+    return {top, static_cast<uint32_t>(mid)};
 }
 
 // Round the exact product p = a.m * b.m to binary64.
@@ -304,8 +330,6 @@ __device__ __forceinline__ ufp64 ufp64_sub(ufp64 a, ufp64 b) {
     return ufp64_add(a, {-b.m, b.exp});
 }
 
-// Fused multiply-add a * b + c. Same structure as ufp64_add with 32 more fraction bits, which leave
-// about 1 rounding in 500 and cancellations past 28 bits to the FP64 instruction.
 // ufp64_add for error-free transformations such as two_sum, where most sums cancel deeply or to
 // zero. Same result. Those cases stay on the hot path, which makes it slower than ufp64_add when
 // they are rare.
@@ -355,26 +379,27 @@ __device__ __forceinline__ ufp64 ufp64_add_cancelling(ufp64 a, ufp64 b) {
     return r;
 }
 
+// Fused multiply-add a * b + c. Same structure as ufp64_add with 32 more fraction bits; a
+// 21-bit guard band keeps rounding fallbacks rare, leaving only deep cancellations, near-ties,
+// and out-of-range results to the FP64 instruction.
 __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
-    // Product {p, p_frac} in the scale of c, |p| in [2^60, 2^62].
-    ufp64_product x = ufp64_mul_exact(a.m, b.m);
-    auto top_lo = static_cast<uint32_t>(x.top);
-    uint32_t p_frac = ufp64_funnel_shl(x.low, x.mid, 4u);
-    int64_t p = ufp64_make_i64(
-        ufp64_funnel_shl(x.mid, top_lo, 4u), ufp64_funnel_shl(top_lo, ufp64_hi(x.top), 4u)
-    );
-    float p_exp = __fadd_rn(a.exp, b.exp);
+    // Product {p, x.mid} = (a.m * b.m) / 2^64, |p| in [2^56, 2^58], at exponent a.exp + b.exp + 4.
+    ufp64_product96 x = ufp64_mul_hi96(a.m, b.m);
+    int64_t p = x.top;
+    float p_exp = __fadd_rn(__fadd_rn(a.exp, b.exp), 4.0f);
 
     float diff = __fsub_rn(p_exp, c.exp);
     bool swap = (diff < 0.0f);
     uint32_t n = ufp64_shift_count(diff);
     int64_t small = swap ? p : c.m;
-    if (n > 63u) small = 0LL;
-
-    // {sum, frac}, short of the exact sum by less than 2 units of 2^-32.
     int64_t sum = swap ? c.m : p;
+
+    // 96-bit aligned sum {sum, frac}, short of the exact sum by less than 2 units of 2^-32 for
+    // every n >= 0.
     uint32_t frac =
-        ufp64_hi(static_cast<int64_t>(ufp64_shl(static_cast<uint64_t>(small), 64u - n)));
+        (n > 63u)
+            ? static_cast<uint32_t>(ufp64_sar32(static_cast<int32_t>(ufp64_hi(small)), n - 64u))
+            : ufp64_hi(static_cast<int64_t>(ufp64_shl(static_cast<uint64_t>(small), 64u - n)));
     asm("{\n\t"
         ".reg .u32 al, ah, sl, sh, f;\n\t"
         "mov.b64      {al, ah}, %2;\n\t"
@@ -386,29 +411,37 @@ __device__ __forceinline__ ufp64 ufp64_fma(ufp64 a, ufp64 b, ufp64 c) {
         "mov.b64      %0, {sl, sh};\n\t"
         "}"
         : "+l"(sum), "+r"(frac)
-        : "l"(ufp64_sar(small, n)), "r"(p_frac), "r"(swap ? n : 0u));
+        : "l"(ufp64_sar(small, n)), "r"(x.mid), "r"(swap ? n : 0u));
 
     float e = ufp64_max_exp(p_exp, c.exp);
     auto hi = static_cast<int32_t>(ufp64_hi(sum));
     auto lo = static_cast<uint32_t>(sum);
-    uint32_t s = ufp64_norm_shift(hi);
+    uint32_t amt;
+    asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(hi));
+    // |sum| < 2^62 guarantees amt >= 2. Leading bit at 61, rounding midpoint at bit 8 (0x100).
+    uint32_t s = amt - 2u;
     uint32_t m_lo = ufp64_funnel_shl(frac, lo, s);
-    uint64_t m = static_cast<uint64_t>(
-                     ufp64_make_i64(m_lo, ufp64_funnel_shl(lo, static_cast<uint32_t>(hi), s))
-                 ) +
-                 0x200ULL;
-    auto r_hi = static_cast<uint32_t>(m >> 32);
+    uint32_t m_hi = ufp64_funnel_shl(lo, static_cast<uint32_t>(hi), s);
+    // 21 bits below ULP; for amt <= 20 (s <= 18), shortfall < 1/2 unit of guard.
+    uint32_t guard = ufp64_funnel_shl(frac, lo, amt + 10u);
+    uint32_t r_lo, r_hi;
+    asm("{\n\t"
+        ".reg .u32 ml, mh;\n\t"
+        "add.cc.u32      ml, %2, 0x100;\n\t"
+        "addc.u32        mh, %3, 0;\n\t"
+        "shf.r.clamp.b32 %0, ml, mh, 1;\n\t"
+        "and.b32         %0, %0, 0xFFFFFF00;\n\t"
+        "shr.s32         %1, mh, 1;\n\t"
+        "}"
+        : "=r"(r_lo), "=r"(r_hi)
+        : "r"(m_lo), "r"(m_hi));
     ufp64 r = {
-        ufp64_make_i64(
-            ufp64_funnel_shr(static_cast<uint32_t>(m), r_hi, 2u) & 0xFFFFFF00u,
-            ufp64_funnel_shr(r_hi, static_cast<uint32_t>(hi >> 31), 2u)
-        ),
-        __fadd_rn(e, ufp64_small_to_float(2 - static_cast<int32_t>(s)))
+        ufp64_make_i64(r_lo, r_hi),
+        __fadd_rn(e, ufp64_small_to_float(1 - static_cast<int32_t>(s)))
     };
 
-    // Discarded bits within 1 unit of half.
-    bool ambiguous = (((m_lo + 1u) ^ 0x200u) & 0x3FEu) == 0u;
-    bool deep = static_cast<uint32_t>(hi + 1) < 2u;
+    bool ambiguous = (((guard + 1u) ^ 0x00100000u) & 0x001FFFFEu) == 0u;
+    bool deep = static_cast<uint32_t>(hi + 2048) < 4096u;
     bool cold = ambiguous || deep || !(fabsf(r.exp) < 1022.0f);
     if (ufp64_any(cold)) {
         bool zeros = (e == -kUfp64Inf);
