@@ -3,6 +3,7 @@
 #include "fp64_emu/ozaki2_fp64.cuh"
 #include "fp64_emu/tc_fp64.cuh"
 #include "fp64_emu/ufp64.cuh"
+#include "fp64_emu/ufp64_fast.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 using namespace fp64_emu;
@@ -49,9 +51,10 @@ void expect_ieee_special_match(double got, double ref, const char* op, double a,
         EXPECT_TRUE(std::isinf(got) && std::signbit(got) == std::signbit(ref))
             << op << "(" << a << ", " << b << "): got=" << got << ", expected " << ref;
     } else if (ref == 0.0) {
-        EXPECT_EQ(got, 0.0) << op << "(" << a << ", " << b << "): got=" << got << ", expected 0.0";
+        EXPECT_TRUE(got == 0.0 && std::signbit(got) == std::signbit(ref))
+            << op << "(" << a << ", " << b << "): got=" << got << ", expected " << ref;
     } else {
-        EXPECT_LE(double_ulp_diff(got, ref), 2ULL)
+        EXPECT_EQ(double_ulp_diff(got, ref), 0ULL)
             << op << "(" << a << ", " << b << "): got=" << got << ", ref=" << ref;
     }
 }
@@ -114,6 +117,214 @@ __global__ void k_ufp64_chain(const double* x, double* out_ufp, double* out_nat,
     }
     out_nat[i] = an;
     out_ufp[i] = ufp64_to_double(au);
+}
+
+struct UfpClosureOut {
+    double sqr40, mul_sqr40, pow41, rcp_rcp, sub_zero, add_neg_zero;
+};
+
+// Chains that stay unpacked, so special values and overflow must survive without ufp64_to_double.
+template <typename U>
+__global__ void k_ufp64_closure(const double* x, UfpClosureOut* ufp, UfpClosureOut* nat, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    double xn = x[i];
+    U xu = ufp64_unpack<U>(xn);
+    double sn = xn, pn = xn;
+    U su = xu, mu = xu, pu = xu;
+    for (int k = 0; k < 40; ++k) {
+        sn = sn * sn;
+        su = ufp64_sqr(su);
+        mu = ufp64_mul(mu, mu);
+        pn = pn * xn;
+        pu = ufp64_mul(pu, xu);
+    }
+    U pz = ufp64_unpack<U>(0.0), nz = ufp64_unpack<U>(-0.0);
+    nat[i] = {sn, sn, pn, 1.0 / (1.0 / xn), (xn - 0.0) - xn, (xn + -0.0) - xn};
+    ufp[i] = {
+        ufp64_to_double(su),
+        ufp64_to_double(mu),
+        ufp64_to_double(pu),
+        ufp64_to_double(ufp64_rcp(ufp64_rcp(xu))),
+        ufp64_to_double(ufp64_sub(ufp64_sub(xu, pz), xu)),
+        ufp64_to_double(ufp64_sub(ufp64_add(xu, nz), xu)),
+    };
+}
+
+// Adversarial operands: long runs of ones or zeros, single set or cleared bits, and random
+// mantissas, with exponents clustered (0), spread by up to 130 (1), near underflow (2), near
+// overflow (3), or anywhere including subnormals, Inf, and NaN (4).
+constexpr int kUfpExpModes = 5;
+
+__device__ uint64_t test_rng(uint64_t& state) {
+    state += 0x9E3779B97F4A7C15ULL;
+    uint64_t z = state;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+__device__ double adversarial_double(uint64_t& state, int mode) {
+    uint64_t r = test_rng(state);
+    uint64_t frac = 0ULL;
+    uint64_t bit = 1ULL << (test_rng(state) % 52);
+    switch (r % 6) {
+        case 0:
+            break;
+        case 1:
+            frac = ~0ULL;
+            break;
+        case 2:
+            frac = bit;
+            break;
+        case 3:
+            frac = ~bit;
+            break;
+        case 4:
+            frac = ((r >> 8) & 1ULL) != 0ULL ? ~(bit - 1ULL) : bit - 1ULL;
+            break;
+        default:
+            frac = test_rng(state);
+            break;
+    }
+    uint64_t e = test_rng(state);
+    switch (mode) {
+        case 0:
+            e = 1021 + e % 5;
+            break;
+        case 1:
+            e = 958 + e % 130;
+            break;
+        case 2:
+            e = e % 60;
+            break;
+        case 3:
+            e = 2046 - e % 60;
+            break;
+        default:
+            e = e % 2048;
+            break;
+    }
+    return __longlong_as_double(
+        static_cast<long long>((r & (1ULL << 63)) | (e << 52) | (frac & 0x000FFFFFFFFFFFFFULL))
+    );
+}
+
+// NaN for NaN, else encodings at most max_ulp apart with the same sign, zeros and Inf included.
+__device__ bool within_ulp(double got, double ref, long long max_ulp) {
+    if (isnan(got) || isnan(ref)) return isnan(got) && isnan(ref);
+    long long g = __double_as_longlong(got), r = __double_as_longlong(ref);
+    return (g ^ r) >= 0 && llabs(g - r) <= max_ulp;
+}
+
+enum UfpOp : int { kAdd, kSub, kMul, kDiv, kFma, kSqrt, kRcp, kSqr, kUfpOps };
+
+__device__ double native_op(int op, double a, double b, double c) {
+    switch (op) {
+        case kAdd:
+            return __dadd_rn(a, b);
+        case kSub:
+            return __dadd_rn(a, -b);
+        case kMul:
+            return __dmul_rn(a, b);
+        case kDiv:
+            return __ddiv_rn(a, b);
+        case kFma:
+            return __fma_rn(a, b, c);
+        case kSqrt:
+            return __dsqrt_rn(a);
+        case kRcp:
+            return __ddiv_rn(1.0, a);
+        default:
+            return __dmul_rn(a, a);
+    }
+}
+
+// Contract of a single operation: bit-exact for ufp64, 1 ULP and 2 for fma for ufp64_fast.
+template <typename U>
+__device__ constexpr long long max_op_ulp(int op) {
+    return std::is_same_v<U, ufp64> ? 0 : (op == kFma ? 2 : 1);
+}
+
+template <typename U>
+__device__ U ufp64_op(int op, U a, U b, U c) {
+    switch (op) {
+        case kAdd:
+            return ufp64_add(a, b);
+        case kSub:
+            return ufp64_sub(a, b);
+        case kMul:
+            return ufp64_mul(a, b);
+        case kDiv:
+            return ufp64_div(a, b);
+        case kFma:
+            return ufp64_fma(a, b, c);
+        case kSqrt:
+            return ufp64_sqrt(a);
+        case kRcp:
+            return ufp64_rcp(a);
+        default:
+            return ufp64_sqr(a);
+    }
+}
+
+struct UfpMismatch {
+    unsigned count;
+    int op;
+    double a, b, c, got, ref;
+};
+
+// Every operation on adversarial operands, a third of them near-cancelling, against native FP64.
+template <typename U>
+__global__ void k_ufp64_adversarial_ops(UfpMismatch* out, int mode, int iters) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint64_t rng = (static_cast<uint64_t>(tid) << 8) + static_cast<uint64_t>(mode);
+    UfpMismatch bad{};
+    for (int i = 0; i < iters; ++i) {
+        double a = adversarial_double(rng, mode);
+        double b = adversarial_double(rng, mode);
+        double c = adversarial_double(rng, mode);
+        uint64_t r = test_rng(rng);
+        long long nudge = static_cast<long long>((r >> 8) % 5) - 2;
+        if (r % 6 == 0) c = __longlong_as_double(__double_as_longlong(-(a * b)) + nudge);
+        if (r % 6 == 1) b = __longlong_as_double(__double_as_longlong(-a) + nudge);
+        U ua = ufp64_unpack<U>(a), ub = ufp64_unpack<U>(b), uc = ufp64_unpack<U>(c);
+        for (int op = 0; op < kUfpOps; ++op) {
+            double got = ufp64_to_double(ufp64_op(op, ua, ub, uc));
+            double ref = native_op(op, a, b, c);
+            if (!within_ulp(got, ref, max_op_ulp<U>(op))) {
+                bad = {bad.count + 1, op, a, b, c, got, ref};
+            }
+        }
+    }
+    out[tid] = bad;
+}
+
+// Random programs over four registers that stay unpacked for 32 operations at a time.
+__global__ void k_ufp64_bit_exact_programs(UfpMismatch* out, int mode, int programs) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint64_t rng = (static_cast<uint64_t>(tid) << 8) + 128ULL + static_cast<uint64_t>(mode);
+    UfpMismatch bad{};
+    for (int p = 0; p < programs; ++p) {
+        double nat[4];
+        ufp64 emu[4];
+        for (int j = 0; j < 4; ++j) {
+            nat[j] = adversarial_double(rng, mode);
+            emu[j] = ufp64_from_double(nat[j]);
+        }
+        for (int step = 0; step < 32; ++step) {
+            uint64_t r = test_rng(rng);
+            int x = r & 3, y = (r >> 2) & 3, z = (r >> 4) & 3, d = (r >> 6) & 3;
+            int op = static_cast<int>((r >> 8) % kUfpOps);
+            nat[d] = native_op(op, nat[x], nat[y], nat[z]);
+            emu[d] = ufp64_op(op, emu[x], emu[y], emu[z]);
+        }
+        for (int j = 0; j < 4; ++j) {
+            double got = ufp64_to_double(emu[j]);
+            if (!within_ulp(got, nat[j], 0)) bad = {bad.count + 1, -1, 0, 0, 0, got, nat[j]};
+        }
+    }
+    out[tid] = bad;
 }
 
 __global__ void k_bfp64_warp_check_test(
@@ -335,14 +546,14 @@ TEST(Ufp64EdgeCases, PowerOfTwoNeighborhoodsAndBoundaries) {
             if (++rt_fail <= 3) ADD_FAILURE() << "rt(" << x << ")=" << o.rt_a;
         }
 
-        // Add & sub (finite results <= 1 ULP, overflow -> +-Inf).
+        // Every op but rsqrt is correctly rounded, including subnormals and overflow to +-Inf.
         double ref_add = x + y;
         if (std::isinf(ref_add)) {
             if (!(std::isinf(o.add) && std::signbit(o.add) == std::signbit(ref_add))) {
                 if (++add_fail <= 3)
                     ADD_FAILURE() << "add(" << x << "," << y << ")=" << o.add << " ref=" << ref_add;
             }
-        } else if (double_ulp_diff(o.add, ref_add) > 1) {
+        } else if (double_ulp_diff(o.add, ref_add) > 0) {
             if (++add_fail <= 3)
                 ADD_FAILURE() << "add(" << x << "," << y << ")=" << o.add << " ref=" << ref_add;
         }
@@ -353,24 +564,23 @@ TEST(Ufp64EdgeCases, PowerOfTwoNeighborhoodsAndBoundaries) {
                 if (++sub_fail <= 3)
                     ADD_FAILURE() << "sub(" << x << "," << y << ")=" << o.sub << " ref=" << ref_sub;
             }
-        } else if (double_ulp_diff(o.sub, ref_sub) > 1) {
+        } else if (double_ulp_diff(o.sub, ref_sub) > 0) {
             if (++sub_fail <= 3)
                 ADD_FAILURE() << "sub(" << x << "," << y << ")=" << o.sub << " ref=" << ref_sub;
         }
 
-        // Mul (finite results <= 2 ULP including subnormal rounding, overflow -> +-Inf).
         double ref_mul = x * y;
         if (std::isinf(ref_mul)) {
             if (!(std::isinf(o.mul) && std::signbit(o.mul) == std::signbit(ref_mul))) {
                 if (++mul_fail <= 3)
                     ADD_FAILURE() << "mul(" << x << "," << y << ")=" << o.mul << " ref=" << ref_mul;
             }
-        } else if (double_ulp_diff(o.mul, ref_mul) > 2) {
+        } else if (double_ulp_diff(o.mul, ref_mul) > 0) {
             if (++mul_fail <= 3)
                 ADD_FAILURE() << "mul(" << x << "," << y << ")=" << o.mul << " ref=" << ref_mul;
         }
 
-        // Div (nonzero y; finite <= 2 ULP, overflow -> +-Inf).
+        // Div (nonzero y).
         if (y != 0.0) {
             double ref_div = x / y;
             if (std::isinf(ref_div)) {
@@ -379,7 +589,7 @@ TEST(Ufp64EdgeCases, PowerOfTwoNeighborhoodsAndBoundaries) {
                         ADD_FAILURE()
                             << "div(" << x << "," << y << ")=" << o.div << " ref=" << ref_div;
                 }
-            } else if (double_ulp_diff(o.div, ref_div) > 2) {
+            } else if (double_ulp_diff(o.div, ref_div) > 0) {
                 if (++div_fail <= 3)
                     ADD_FAILURE() << "div(" << x << "," << y << ")=" << o.div << " ref=" << ref_div;
             }
@@ -394,21 +604,21 @@ TEST(Ufp64EdgeCases, PowerOfTwoNeighborhoodsAndBoundaries) {
                         if (++rcp_fail <= 3)
                             ADD_FAILURE() << "rcp(" << x << ")=" << o.rcp_a << " ref=" << ref_rcp;
                     }
-                } else if (double_ulp_diff(o.rcp_a, ref_rcp) > 2) {
+                } else if (double_ulp_diff(o.rcp_a, ref_rcp) > 0) {
                     if (++rcp_fail <= 3)
                         ADD_FAILURE() << "rcp(" << x << ")=" << o.rcp_a << " ref=" << ref_rcp;
                 }
             }
             if (x >= 0.0) {
                 double ref_sq = std::sqrt(x);
-                if (double_ulp_diff(o.sqrt_a, ref_sq) > 2) {
+                if (double_ulp_diff(o.sqrt_a, ref_sq) > 0) {
                     if (++sqrt_fail <= 3)
                         ADD_FAILURE() << "sqrt(" << x << ")=" << o.sqrt_a << " ref=" << ref_sq;
                 }
             }
             if (x > 0.0) {
                 double ref_rsq = static_cast<double>(1.0L / std::sqrt(static_cast<long double>(x)));
-                if (double_ulp_diff(o.rsqrt_a, ref_rsq) > 2) {
+                if (double_ulp_diff(o.rsqrt_a, ref_rsq) > 1) {
                     if (++rsqrt_fail <= 3)
                         ADD_FAILURE() << "rsqrt(" << x << ")=" << o.rsqrt_a << " ref=" << ref_rsq;
                 }
@@ -418,7 +628,7 @@ TEST(Ufp64EdgeCases, PowerOfTwoNeighborhoodsAndBoundaries) {
                 if (!(std::isinf(o.sqr_a) && !std::signbit(o.sqr_a))) {
                     if (++sqr_fail <= 3) ADD_FAILURE() << "sqr(" << x << ")=" << o.sqr_a;
                 }
-            } else if (double_ulp_diff(o.sqr_a, ref_sqr) > 2) {
+            } else if (double_ulp_diff(o.sqr_a, ref_sqr) > 0) {
                 if (++sqr_fail <= 3)
                     ADD_FAILURE() << "sqr(" << x << ")=" << o.sqr_a << " ref=" << ref_sqr;
             }
@@ -497,30 +707,154 @@ TEST(Ufp64EdgeCases, IeeeSpecialValues) {
         expect_ieee_special_match(o.add, x + y, "add", x, y);
         expect_ieee_special_match(o.sub, x - y, "sub", x, y);
         expect_ieee_special_match(o.mul, x * y, "mul", x, y);
-        // Note: ufp64 represents zero without a sign bit ({0, kUfp64ZeroExp}), so division by -0.0
-        // yields unsigned +Inf magnitude; skip sign check only on finite / (-0.0).
-        if (!(y == 0.0 && std::signbit(y) && !std::isnan(x) && x != 0.0)) {
-            expect_ieee_special_match(o.div, x / y, "div", x, y);
-        } else {
-            EXPECT_TRUE(std::isinf(o.div)) << "div(" << x << ", -0.0) got=" << o.div;
-        }
+        expect_ieee_special_match(o.div, x / y, "div", x, y);
         if (i % specials.size() == 0) {
-            if (!(x == 0.0 && std::signbit(x))) {
-                expect_ieee_special_match(o.rcp_a, 1.0 / x, "rcp", x, 0.0);
-            } else {
-                EXPECT_TRUE(std::isinf(o.rcp_a));
-            }
+            expect_ieee_special_match(o.rcp_a, 1.0 / x, "rcp", x, 0.0);
             expect_ieee_special_match(o.sqrt_a, std::sqrt(x), "sqrt", x, 0.0);
             if (x < 0.0 || std::isnan(x)) {
                 EXPECT_TRUE(std::isnan(o.rsqrt_a)) << "rsqrt(" << x << ")=" << o.rsqrt_a;
             } else if (x == 0.0) {
-                EXPECT_TRUE(std::isinf(o.rsqrt_a) && !std::signbit(o.rsqrt_a))
-                    << "rsqrt(0)=" << o.rsqrt_a;
+                EXPECT_TRUE(std::isinf(o.rsqrt_a) && std::signbit(o.rsqrt_a) == std::signbit(x))
+                    << "rsqrt(" << x << ")=" << o.rsqrt_a;
             } else if (std::isinf(x)) {
                 EXPECT_EQ(o.rsqrt_a, 0.0) << "rsqrt(+Inf)=" << o.rsqrt_a;
             }
             expect_ieee_special_match(o.sqr_a, x * x, "sqr", x, 0.0);
         }
+    }
+}
+
+template <typename U>
+class Ufp64TypedTest : public testing::Test {};
+using Ufp64Types = testing::Types<ufp64, ufp64_fast>;
+TYPED_TEST_SUITE(Ufp64TypedTest, Ufp64Types);
+
+TYPED_TEST(Ufp64TypedTest, UnpackedChainsKeepSpecialsAndSaturate) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    const double pinf = std::numeric_limits<double>::infinity();
+    // Magnitudes whose 40-step chains are exact, overflow, or underflow.
+    const std::vector<double> hx = {
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        2.0,
+        -2.0,
+        0.5,
+        -0.5,
+        DBL_MAX,
+        -DBL_MAX,
+        DBL_MIN,
+        pinf,
+        -pinf,
+        qnan,
+    };
+    const int n = static_cast<int>(hx.size());
+
+    auto dx = cuda::make_buffer<double>(stream, pool, n, cuda::no_init);
+    auto d_ufp = cuda::make_buffer<UfpClosureOut>(stream, pool, n, cuda::no_init);
+    auto d_nat = cuda::make_buffer<UfpClosureOut>(stream, pool, n, cuda::no_init);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{hx}, cuda::std::span<double>{dx.data(), dx.size()}
+    );
+    cuda::launch(
+        stream,
+        cuda::distribute<256>(n),
+        k_ufp64_closure<TypeParam>,
+        dx.data(),
+        d_ufp.data(),
+        d_nat.data(),
+        n
+    );
+    std::vector<UfpClosureOut> h_ufp(n), h_nat(n);
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const UfpClosureOut>{d_ufp.data(), d_ufp.size()},
+        cuda::std::span<UfpClosureOut>{h_ufp}
+    );
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const UfpClosureOut>{d_nat.data(), d_nat.size()},
+        cuda::std::span<UfpClosureOut>{h_nat}
+    );
+    stream.sync();
+
+    for (int i = 0; i < n; ++i) {
+        const auto &u = h_ufp[i], &r = h_nat[i];
+        expect_ieee_special_match(u.sqr40, r.sqr40, "sqr^40", hx[i], 0.0);
+        expect_ieee_special_match(u.mul_sqr40, r.mul_sqr40, "square-by-mul^40", hx[i], 0.0);
+        expect_ieee_special_match(u.pow41, r.pow41, "pow41", hx[i], 0.0);
+        // 1/DBL_MAX is subnormal, which only ufp64_fast keeps exact.
+        double rcp_rcp = std::is_same_v<TypeParam, ufp64> ? r.rcp_rcp : hx[i];
+        expect_ieee_special_match(u.rcp_rcp, rcp_rcp, "rcp(rcp)", hx[i], 0.0);
+        expect_ieee_special_match(u.sub_zero, r.sub_zero, "(x-0)-x", hx[i], 0.0);
+        expect_ieee_special_match(u.add_neg_zero, r.add_neg_zero, "(x+-0)-x", hx[i], 0.0);
+    }
+}
+
+void expect_no_mismatch(
+    cuda::stream& stream,
+    cuda::std::span<const UfpMismatch> d_out,
+    const char* suite,
+    int mode
+) {
+    const char* const names[] = {"add", "sub", "mul", "div", "fma", "sqrt", "rcp", "sqr"};
+    std::vector<UfpMismatch> h_out(d_out.size());
+    cuda::copy_bytes(stream, d_out, cuda::std::span<UfpMismatch>{h_out});
+    stream.sync();
+    uint64_t total = 0;
+    const UfpMismatch* first = nullptr;
+    for (const auto& m : h_out) {
+        total += m.count;
+        if (m.count != 0 && first == nullptr) first = &m;
+    }
+    ASSERT_EQ(total, 0ULL) << suite << " mode " << mode << ": "
+                           << (first->op >= 0 ? names[first->op] : "program") << std::hexfloat
+                           << " a=" << first->a << " b=" << first->b << " c=" << first->c
+                           << " got=" << first->got << " native=" << first->ref;
+}
+
+TYPED_TEST(Ufp64TypedTest, AdversarialOperationsMeetContract) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+
+    constexpr int kThreads = 1 << 15;
+    auto d_out = cuda::make_buffer<UfpMismatch>(stream, pool, kThreads, cuda::no_init);
+    for (int mode = 0; mode < kUfpExpModes; ++mode) {
+        cuda::launch(
+            stream,
+            cuda::distribute<256>(kThreads),
+            k_ufp64_adversarial_ops<TypeParam>,
+            d_out.data(),
+            mode,
+            256
+        );
+        expect_no_mismatch(stream, {d_out.data(), d_out.size()}, "ops", mode);
+    }
+}
+
+TEST(Ufp64EdgeCases, RandomProgramsMatchNativeBits) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+
+    constexpr int kThreads = 1 << 15;
+    auto d_out = cuda::make_buffer<UfpMismatch>(stream, pool, kThreads, cuda::no_init);
+    for (int mode = 0; mode < kUfpExpModes; ++mode) {
+        cuda::launch(
+            stream,
+            cuda::distribute<256>(kThreads),
+            k_ufp64_bit_exact_programs,
+            d_out.data(),
+            mode,
+            64
+        );
+        expect_no_mismatch(stream, {d_out.data(), d_out.size()}, "programs", mode);
     }
 }
 
@@ -599,13 +933,11 @@ TEST(Ufp64EdgeCases, CatastrophicCancellationAndFmaSpecials) {
     );
     stream.sync();
 
-    const double eps64 = std::ldexp(1.0, -53);
     for (int i = 0; i < 4096; ++i) {
         double ref = std::fma(ha[i], hb[i], hc[i]);
-        double scale = std::fabs(ha[i] * hb[i]) + std::fabs(hc[i]);
-        double bw = (scale > 0.0) ? (std::fabs(h_out[i] - ref) / scale) / eps64 : 0.0;
-        EXPECT_LE(bw, 2.001) << "i=" << i << " a=" << ha[i] << " b=" << hb[i] << " c=" << hc[i]
-                             << " got=" << h_out[i] << " ref=" << ref;
+        EXPECT_EQ(double_ulp_diff(h_out[i], ref), 0ULL)
+            << "i=" << i << " a=" << ha[i] << " b=" << hb[i] << " c=" << hc[i]
+            << " got=" << h_out[i] << " ref=" << ref;
     }
     for (int i = 4096; i < n; ++i) {
         double ref = std::fma(ha[i], hb[i], hc[i]);

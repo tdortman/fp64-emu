@@ -1,5 +1,6 @@
 #pragma once
 #include "tc_fp64.cuh"
+#include "ufp64_fast.cuh"
 
 // Ozaki-II (Chinese Remainder Theorem) Tensor Core FP64 engine for sm_120.
 //
@@ -517,8 +518,8 @@ struct oz2_crt_acc {
         }
 
         auto sm61 = static_cast<int64_t>((mag61 ^ sign64) - sign64);
-        ufp64 frac_u = {sm61, e_frac};
-        ufp64 scale_u = {kOzMantM, kOzExpM + exp_scale};
+        ufp64_fast frac_u = {sm61, static_cast<float>(e_frac)};
+        ufp64_fast scale_u = {kOzMantM, static_cast<float>(kOzExpM + exp_scale)};
         return ufp64_to_double(ufp64_mul(frac_u, scale_u));
     }
 };

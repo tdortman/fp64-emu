@@ -62,7 +62,7 @@ uint64_t double_ulp_diff(double a, double b) {
 }
 
 // Strict IEEE-754 comparison for both special values and finite outputs.
-// Note: ufp64 canonicalizes signed zero (+0.0 == -0.0) and quiet NaN payloads.
+// Signed zeros must match; NaN payloads are canonicalised to a quiet NaN.
 void expect_ieee_close(
     double got,
     double ref,
@@ -79,18 +79,9 @@ void expect_ieee_close(
         return;
     }
     if (std::isinf(ref)) {
-        // ufp64 canonicalizes signed zero (-0.0 -> +0.0), so division/rsqrt by -0.0
-        // yields Inf with the +0.0 sign rather than -0.0's sign bit.
-        bool neg_zero_input = (a == 0.0 && std::signbit(a)) || (b == 0.0 && std::signbit(b));
-        if (neg_zero_input) {
-            EXPECT_TRUE(std::isinf(got))
-                << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b)
-                << std::dec << "): expected +-Inf, got " << got;
-        } else {
-            EXPECT_TRUE(std::isinf(got) && std::signbit(got) == std::signbit(ref))
-                << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b)
-                << std::dec << "): expected " << ref << ", got " << got;
-        }
+        EXPECT_TRUE(std::isinf(got) && std::signbit(got) == std::signbit(ref))
+            << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b)
+            << std::dec << "): expected " << ref << ", got " << got;
         return;
     }
     EXPECT_FALSE(std::isnan(got)) << op << "(0x" << std::hex << double_to_bits(a) << ", 0x"
@@ -106,12 +97,9 @@ void expect_ieee_close(
           << "): unexpected Inf (ref=" << ref << ")";
         return;
     }
-    if (ref == 0.0) {
-        EXPECT_LE(double_ulp_diff(got, 0.0), max_ulp)
-            << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b)
-            << std::dec << "): expected ~0, got " << got;
-        return;
-    }
+    EXPECT_EQ(std::signbit(got), std::signbit(ref))
+        << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b) << std::dec
+        << "): wrong sign, got=" << got << ", ref=" << ref;
     EXPECT_LE(double_ulp_diff(got, ref), max_ulp)
         << op << "(0x" << std::hex << double_to_bits(a) << ", 0x" << double_to_bits(b) << std::dec
         << "): got=" << got << " (0x" << std::hex << double_to_bits(got) << "), ref=" << ref
@@ -299,7 +287,7 @@ __global__ void k_gauss_legendre_pi(
         out_nat->pi_val = (sum * sum) / (four * t);
     }
 
-    // 2. uFP64 (our unpacked 61-bit emulator)
+    // 2. uFP64
     {
         ufp64 one = ufp64_from_double(one_in[0]);
         ufp64 two = ufp64_add(one, one);
@@ -665,34 +653,15 @@ TEST(CcclVectors, SpecialValueMatrixAllOpsAndBfpGuard) {
     for (size_t i = 0; i < n; ++i) {
         double a = ha[i], b = hb[i], c = hc[i];
         expect_ieee_close(h_out[i].rt, a, 0, "roundtrip", a);
-        expect_ieee_close(h_out[i].add, a + b, 2, "add", a, b);
-        expect_ieee_close(h_out[i].sub, a - b, 2, "sub", a, b);
-        expect_ieee_close(h_out[i].mul, a * b, 2, "mul", a, b);
-        expect_ieee_close(h_out[i].div, a / b, 2, "div", a, b);
-        expect_ieee_close(h_out[i].rcp, 1.0 / b, 2, "rcp", b);
-        expect_ieee_close(h_out[i].sq, std::sqrt(a), 2, "sqrt", a);
+        expect_ieee_close(h_out[i].add, a + b, 0, "add", a, b);
+        expect_ieee_close(h_out[i].sub, a - b, 0, "sub", a, b);
+        expect_ieee_close(h_out[i].mul, a * b, 0, "mul", a, b);
+        expect_ieee_close(h_out[i].div, a / b, 0, "div", a, b);
+        expect_ieee_close(h_out[i].rcp, 1.0 / b, 0, "rcp", b);
+        expect_ieee_close(h_out[i].sq, std::sqrt(a), 0, "sqrt", a);
         expect_ieee_close(h_out[i].rsq, 1.0 / std::sqrt(a), 2, "rsqrt", a);
-        expect_ieee_close(h_out[i].sqr, a * a, 2, "sqr", a);
-
-        double fma_ref = std::fma(a, b, c);
-        if (std::isnan(fma_ref) || std::isinf(fma_ref)) {
-            expect_ieee_close(h_out[i].fma, fma_ref, 2, "fma", a, b);
-        } else {
-            double prod = a * b;
-            // If intermediate a*b overflows while c is finite opposite-sign Inf it's already
-            // handled; if a*b is finite, verify backward error on the full special matrix.
-            if (std::isfinite(prod)) {
-                double scale = std::fabs(prod) + std::fabs(c);
-                if (scale == 0.0) {
-                    expect_ieee_close(h_out[i].fma, fma_ref, 2, "fma", a, b);
-                } else {
-                    double bw = (std::fabs(h_out[i].fma - fma_ref) / scale) / std::ldexp(1.0, -53);
-                    EXPECT_LE(bw, 2.001)
-                        << "fma special i=" << i << " a=" << a << " b=" << b << " c=" << c
-                        << " got=" << h_out[i].fma << " ref=" << fma_ref;
-                }
-            }
-        }
+        expect_ieee_close(h_out[i].sqr, a * a, 0, "sqr", a);
+        expect_ieee_close(h_out[i].fma, std::fma(a, b, c), 0, "fma", a, b);
     }
 
     // Verify bfp64_warp_check rejects sNaN, payload qNaN, subnormals, and Inf in any lane.
@@ -787,34 +756,15 @@ TEST(CcclVectors, RawBitPatternFuzzingAllOps) {
     for (size_t i = 0; i < n; ++i) {
         double a = ha[i], b = hb[i], c = hc[i];
         expect_ieee_close(h_out[i].rt, a, 0, "fuzz_rt", a);
-        expect_ieee_close(h_out[i].add, a + b, 2, "fuzz_add", a, b);
-        expect_ieee_close(h_out[i].sub, a - b, 2, "fuzz_sub", a, b);
-        expect_ieee_close(h_out[i].mul, a * b, 2, "fuzz_mul", a, b);
-        expect_ieee_close(h_out[i].div, a / b, 2, "fuzz_div", a, b);
-        expect_ieee_close(h_out[i].rcp, 1.0 / b, 2, "fuzz_rcp", b);
-        expect_ieee_close(h_out[i].sq, std::sqrt(a), 2, "fuzz_sqrt", a);
+        expect_ieee_close(h_out[i].add, a + b, 0, "fuzz_add", a, b);
+        expect_ieee_close(h_out[i].sub, a - b, 0, "fuzz_sub", a, b);
+        expect_ieee_close(h_out[i].mul, a * b, 0, "fuzz_mul", a, b);
+        expect_ieee_close(h_out[i].div, a / b, 0, "fuzz_div", a, b);
+        expect_ieee_close(h_out[i].rcp, 1.0 / b, 0, "fuzz_rcp", b);
+        expect_ieee_close(h_out[i].sq, std::sqrt(a), 0, "fuzz_sqrt", a);
         expect_ieee_close(h_out[i].rsq, 1.0 / std::sqrt(a), 2, "fuzz_rsqrt", a);
-        expect_ieee_close(h_out[i].sqr, a * a, 2, "fuzz_sqr", a);
-
-        double fma_ref = std::fma(a, b, c);
-        if (std::isnan(fma_ref) || std::isinf(fma_ref)) {
-            expect_ieee_close(h_out[i].fma, fma_ref, 2, "fuzz_fma", a, b);
-        } else {
-            // Note: ufp64 has unbounded int32_t exponent, so intermediate a*b does NOT overflow
-            // even when |a*b| > DBL_MAX (better than IEEE non-fused mul+add, matching true FMA!).
-            double prod = a * b;
-            if (std::isfinite(prod)) {
-                double scale = std::fabs(prod) + std::fabs(c);
-                if (scale == 0.0) {
-                    expect_ieee_close(h_out[i].fma, fma_ref, 2, "fuzz_fma", a, b);
-                } else {
-                    double bw = (std::fabs(h_out[i].fma - fma_ref) / scale) / std::ldexp(1.0, -53);
-                    EXPECT_LE(bw, 2.001)
-                        << "fuzz_fma i=" << i << " a=" << a << " b=" << b << " c=" << c
-                        << " got=" << h_out[i].fma << " ref=" << fma_ref;
-                }
-            }
-        }
+        expect_ieee_close(h_out[i].sqr, a * a, 0, "fuzz_sqr", a);
+        expect_ieee_close(h_out[i].fma, std::fma(a, b, c), 0, "fuzz_fma", a, b);
     }
 }
 
@@ -912,11 +862,11 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
     EXPECT_EQ(h_out[2].sub, -1.0);
 
     // Check CCCL fpmp/accuracy.pass.cpp near-cancelling high-exponent pair
-    EXPECT_LE(double_ulp_diff(h_out[3].add, ha[3] + hb[3]), 1ULL);
+    EXPECT_EQ(h_out[3].add, ha[3] + hb[3]);
 
     for (size_t i = 0; i < n; ++i) {
-        expect_ieee_close(h_out[i].add, ha[i] + hb[i], 1, "shift_add", ha[i], hb[i]);
-        expect_ieee_close(h_out[i].sub, ha[i] - hb[i], 1, "shift_sub", ha[i], hb[i]);
+        expect_ieee_close(h_out[i].add, ha[i] + hb[i], 0, "shift_add", ha[i], hb[i]);
+        expect_ieee_close(h_out[i].sub, ha[i] - hb[i], 0, "shift_sub", ha[i], hb[i]);
     }
 
     // Check double_to_bfp64<58> shift boundaries (rshift = 0..1000).
@@ -1061,9 +1011,6 @@ TEST(CcclVectors, GaussLegendrePiAndHornerExp) {
     check_pi("native_double", h_nat);
     check_pi("uFP64", h_ufp);
     check_pi("CCCL_fp64emu_unpacked_mid", h_cccl);
-    // uFP64 has 61-bit internal significand (9 guard bits), so it should beat or tie native double!
-    EXPECT_LE(double_ulp_diff(h_ufp.pi_val, kPi), 1ULL)
-        << "uFP64 Gauss-Legendre Pi got " << h_ufp.pi_val << " vs kPi " << kPi;
 
     // 2. Degree-7 exp(x) Taylor Horner (NVIDIA CCCL fpemu/core_unpacked.pass.cpp)
     constexpr size_t nh = 257;
@@ -1094,7 +1041,7 @@ TEST(CcclVectors, GaussLegendrePiAndHornerExp) {
     stream.sync();
 
     for (size_t i = 0; i < nh; ++i) {
-        EXPECT_LE(double_ulp_diff(h_ho[i].poly7_ufp, h_ho[i].poly7_nat), 4ULL)
+        EXPECT_EQ(h_ho[i].poly7_ufp, h_ho[i].poly7_nat)
             << "horner exp7 at x=" << hx[i] << ": ufp=" << h_ho[i].poly7_ufp
             << " nat=" << h_ho[i].poly7_nat;
     }

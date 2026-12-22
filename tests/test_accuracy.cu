@@ -249,7 +249,7 @@ __global__ void k_test_bfp64_dot16(const double* x, const double* w, double* out
         for (int k = 0; k < 16; ++k) s = fma(x[idx * 16 + k], w[k], s);
         out[idx] = s;
     } else {
-        ufp64 acc = {0LL, kUfp64ZeroExp};
+        ufp64 acc = ufp64_from_double(0.0);
         for (int k = 0; k < 16; ++k) {
             acc = ufp64_fma(ufp64_from_double(x[idx * 16 + k]), ufp64_from_double(w[k]), acc);
         }
@@ -620,12 +620,12 @@ TEST_F(ScalarEmulatorTest, Ufp64AllOps) {
     stream.sync();
 
     expect_ulp_tol(h_rt, ha, 0, "uFP64 round-trip");
-    expect_ulp_tol(h_add, ref_add, 1, "uFP64 add");
-    expect_ulp_tol(h_mul, ref_mul, 1, "uFP64 mul");
-    expect_bw_tol(h_fma, ref_fma, ref_fma_scale, 2.001, "uFP64 fma");
-    expect_ulp_tol(h_div, ref_div, 2, "uFP64 div");
-    expect_ulp_tol(h_sqrt, ref_sqrt, 2, "uFP64 sqrt");
-    expect_ulp_tol(h_rsqrt, ref_rsqrt, 2, "uFP64 rsqrt");
+    expect_ulp_tol(h_add, ref_add, 0, "uFP64 add");
+    expect_ulp_tol(h_mul, ref_mul, 0, "uFP64 mul");
+    expect_ulp_tol(h_fma, ref_fma, 0, "uFP64 fma");
+    expect_ulp_tol(h_div, ref_div, 0, "uFP64 div");
+    expect_ulp_tol(h_sqrt, ref_sqrt, 0, "uFP64 sqrt");
+    expect_ulp_tol(h_rsqrt, ref_rsqrt, 1, "uFP64 rsqrt");
 }
 
 TEST_F(ScalarEmulatorTest, CcclFp64EmuUnpackedMid) {
