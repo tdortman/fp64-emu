@@ -96,6 +96,17 @@ k_ufp64_fma_batch(const double* a, const double* b, const double* c, double* out
     );
 }
 
+__global__ void
+k_ufp64_fast_fma_batch(const double* a, const double* b, const double* c, double* out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    out[i] = ufp64_to_double(ufp64_fma(
+        ufp64_unpack<ufp64_fast>(a[i]),
+        ufp64_unpack<ufp64_fast>(b[i]),
+        ufp64_unpack<ufp64_fast>(c[i])
+    ));
+}
+
 // 500-step iterative Horner / recurrence chain to detect any mantissa denormalisation drift.
 __global__ void k_ufp64_chain(const double* x, double* out_ufp, double* out_nat, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -864,6 +875,46 @@ TEST(Ufp64EdgeCases, RandomProgramsMatchNativeBits) {
             64
         );
         expect_no_mismatch(stream, {d_out.data(), d_out.size()}, "programs", mode);
+    }
+}
+
+TEST(Ufp64EdgeCases, Ufp64FastFmaModerateCancellationWithin2Ulp) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+
+    auto bits_to_double = [](uint64_t u) {
+        double d = 0.0;
+        std::memcpy(&d, &u, sizeof(d));
+        return d;
+    };
+
+    // 6-bit cancellation right above 2^55 exercises the 128-bit fallback threshold in ufp64_fast.
+    std::vector<double> ha = {bits_to_double(0x2462f816ca7308e8ULL)};
+    std::vector<double> hb = {bits_to_double(0x3ab82bd44d7d1715ULL)};
+    std::vector<double> hc = {bits_to_double(0x9f2d28189ff8d836ULL)};
+
+    const int n = static_cast<int>(ha.size());
+    auto da = cuda::make_buffer<double>(stream, pool, n, cuda::no_init);
+    auto db = cuda::make_buffer<double>(stream, pool, n, cuda::no_init);
+    auto dc = cuda::make_buffer<double>(stream, pool, n, cuda::no_init);
+    auto d_out = cuda::make_buffer<double>(stream, pool, n, cuda::no_init);
+    cuda::copy_bytes(stream, cuda::std::span<const double>{ha}, cuda::std::span<double>{da.data(), da.size()});
+    cuda::copy_bytes(stream, cuda::std::span<const double>{hb}, cuda::std::span<double>{db.data(), db.size()});
+    cuda::copy_bytes(stream, cuda::std::span<const double>{hc}, cuda::std::span<double>{dc.data(), dc.size()});
+
+    cuda::launch(
+        stream, cuda::distribute<256>(n), k_ufp64_fast_fma_batch, da.data(), db.data(), dc.data(),
+        d_out.data(), n
+    );
+    std::vector<double> h_out(n);
+    cuda::copy_bytes(stream, cuda::std::span<const double>{d_out.data(), d_out.size()}, cuda::std::span<double>{h_out});
+    stream.sync();
+
+    for (int i = 0; i < n; ++i) {
+        double ref = std::fma(ha[i], hb[i], hc[i]);
+        EXPECT_LE(double_ulp_diff(h_out[i], ref), 2ULL)
+            << "case " << i << std::hexfloat << " got=" << h_out[i] << " ref=" << ref;
     }
 }
 

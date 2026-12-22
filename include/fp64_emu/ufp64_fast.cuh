@@ -161,9 +161,9 @@ __device__ __forceinline__ ufp64_fast ufp64_fma(ufp64_fast a, ufp64_fast b, ufp6
         int64_t raw = far ? m_big : sum;
         if (diff != diff && (p.m ^ c.m) < 0LL) raw = 0LL;
         int32_t up = 3 - down;
-        if ((sum_hi + 0x00800000u) < 0x01000000u && !far) {
-            // |sum| < 2^55 exposes the product bits smul61_top64 dropped: redo it in 128 bits.
-            // Such cancellation needs |d| <= 2.
+        if ((sum_hi + 0x02000000u) < 0x04000000u && !far) {
+            // |sum| < 2^57 exposes the product bits smul61_top64 dropped: redo it in 128 bits.
+            // Such cancellation needs -2 <= d <= 1.
             auto d = static_cast<int32_t>(diff);
             __int128 prod = static_cast<__int128>(a.m) * b.m;
             uint64_t c_lo = static_cast<uint64_t>(c.m) << (60 - d);
