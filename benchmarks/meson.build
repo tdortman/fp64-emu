@@ -21,3 +21,19 @@ executable(
     cuda_args: cuda_args,
     install: false,
 )
+
+executable(
+    'bench-npb-ep',
+    'bench_npb_ep.cu',
+    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args,
+    install: false,
+)
+
+executable(
+    'bench-orient2d',
+    'bench_orient2d.cu',
+    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args,
+    install: false,
+)

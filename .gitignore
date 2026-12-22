@@ -7,5 +7,5 @@ build/
 !/subprojects/*.wrap
 .direnv
 .envrc
-results
+/results/
 proofs/.lake/
