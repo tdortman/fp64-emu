@@ -28,40 +28,103 @@ cuda_driver_cmake_defines = driver_library_dir == '' ? {} : {
     'CUDA_nvml_LIBRARY': driver_library_dir / 'libnvidia-ml.so',
 }
 
-cccl_dep = subproject(
-    'cccl',
-    default_options: {'driver_library_dir': driver_library_dir},
-).get_variable('cccl_dep')
-
 inc = include_directories('include')
 
 fp64_emu_dep = declare_dependency(
     include_directories: inc,
-    dependencies: [cccl_dep],
+)
+meson.override_dependency('fp64-emu', fp64_emu_dep)
+
+install_headers(
+    'include/fp64_emu/atomic.cuh',
+    'include/fp64_emu/bfp64.cuh',
+    'include/fp64_emu/complex.cuh',
+    'include/fp64_emu/df64.cuh',
+    'include/fp64_emu/dgemm.cuh',
+    'include/fp64_emu/dual_pipe.cuh',
+    'include/fp64_emu/fp64_emu.cuh',
+    'include/fp64_emu/math.cuh',
+    'include/fp64_emu/ozaki2_fp64.cuh',
+    'include/fp64_emu/tc_fp64.cuh',
+    'include/fp64_emu/tf72.cuh',
+    'include/fp64_emu/ufp64.cuh',
+    'include/fp64_emu/ufp64_fast.cuh',
+    'include/fp64_emu/ufp64_pure.cuh',
+    subdir: 'fp64_emu',
+)
+install_headers(
+    'include/fp64_emu/detail/config.cuh',
+    'include/fp64_emu/detail/ptx.cuh',
+    'include/fp64_emu/detail/softfloat_f64.cuh',
+    subdir: 'fp64_emu/detail',
+)
+install_headers(
+    'include/fp64_emu/detail/math/cr.cuh',
+    'include/fp64_emu/detail/math/extra.cuh',
+    subdir: 'fp64_emu/detail/math',
+)
+install_headers(
+    'include/fp64_emu/detail/ufp64/add.cuh',
+    'include/fp64_emu/detail/ufp64/cmp.cuh',
+    'include/fp64_emu/detail/ufp64/cvt.cuh',
+    'include/fp64_emu/detail/ufp64/directed.cuh',
+    'include/fp64_emu/detail/ufp64/divsqrt.cuh',
+    'include/fp64_emu/detail/ufp64/fma.cuh',
+    'include/fp64_emu/detail/ufp64/limits.cuh',
+    'include/fp64_emu/detail/ufp64/mul.cuh',
+    'include/fp64_emu/detail/ufp64/ops.cuh',
+    'include/fp64_emu/detail/ufp64/round.cuh',
+    'include/fp64_emu/detail/ufp64/storage.cuh',
+    'include/fp64_emu/detail/ufp64/types.cuh',
+    'include/fp64_emu/detail/ufp64/warp.cuh',
+    subdir: 'fp64_emu/detail/ufp64',
+)
+
+pkgconfig = import('pkgconfig')
+pkgconfig.generate(
+    name: 'fp64-emu',
+    filebase: 'fp64-emu',
+    description: 'Header-only high-throughput FP64 emulation for NVIDIA Blackwell (sm_120)',
 )
 
 build_benchmarks = get_option('benchmarks').enabled()
 build_tests = get_option('tests').enabled()
 
+cccl_dep = disabler()
+if build_benchmarks or build_tests
+    cccl_dep = subproject(
+        'cccl',
+        default_options: {'driver_library_dir': driver_library_dir},
+    ).get_variable('cccl_dep')
+endif
+
 nvbench_dep = disabler()
 nvbench_main = disabler()
 if build_benchmarks
-    nlohmann_json_dep = subproject('nlohmann_json').get_variable('nlohmann_json_dep')
+    nlohmann_json_dep = subproject('nlohmann_json').get_variable(
+        'nlohmann_json_dep',
+    )
     cmake = import('cmake')
 
     nvbench_opts = cmake.subproject_options()
     nvbench_opts.set_override_option('cuda_std', 'c++17')
-    nvbench_opts.add_cmake_defines({
-        'CMAKE_CXX_STANDARD': '20',
-        'CCCL_DIR': meson.project_source_root() / 'subprojects/cccl/lib/cmake/cccl',
-        'CMAKE_PROJECT_NVBench_INCLUDE': meson.project_source_root() / 'subprojects/packagefiles/nvbench/cccl.cmake',
-        'CPM_nlohmann_json_SOURCE': meson.project_source_root() / 'subprojects/nlohmann_json-3.12.0',
-        'NVBENCH_JSON_INCLUDE': meson.project_source_root() / 'subprojects/nlohmann_json-3.12.0/include',
-    })
+    nvbench_opts.add_cmake_defines(
+        {
+            'CMAKE_CXX_STANDARD': '20',
+            'CCCL_DIR': meson.project_source_root() / 'subprojects/cccl/lib/cmake/cccl',
+            'CMAKE_PROJECT_NVBench_INCLUDE': meson.project_source_root() / 'subprojects/packagefiles/nvbench/cccl.cmake',
+            'CPM_nlohmann_json_SOURCE': meson.project_source_root() / 'subprojects/nlohmann_json-3.12.0',
+            'NVBENCH_JSON_INCLUDE': meson.project_source_root() / 'subprojects/nlohmann_json-3.12.0/include',
+        },
+    )
     if get_option('rapids_cmake_source') != ''
-        nvbench_opts.add_cmake_defines({
-            'FETCHCONTENT_SOURCE_DIR_RAPIDS-CMAKE': get_option('rapids_cmake_source'),
-        })
+        nvbench_opts.add_cmake_defines(
+            {
+                'FETCHCONTENT_SOURCE_DIR_RAPIDS-CMAKE': get_option(
+                    'rapids_cmake_source',
+                ),
+            },
+        )
     endif
     nvbench_opts.add_cmake_defines(cuda_driver_cmake_defines)
     nvbench_cmake = cmake.subproject(
