@@ -1,3 +1,7 @@
+// Test vectors and structure adapted from NVIDIA CCCL (libcudacxx/test/libcudacxx/cuda/numerics/
+// fpemu/*.pass.cpp), Copyright (c) NVIDIA Corporation & Affiliates, licensed under Apache License
+// v2.0 with LLVM Exceptions (https://llvm.org/LICENSE.txt).
+//
 #include "fp64_emu/bfp64.cuh"
 #include "fp64_emu/detail/softfloat_f64.cuh"
 #include "fp64_emu/ozaki2_fp64.cuh"

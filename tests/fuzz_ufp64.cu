@@ -515,8 +515,8 @@ __device__ void synth_triple_for_strategy(
 ) {
     uint64_t r = splitmix64(rng);
     if (strategy == 0) {
-        // Exact tie and near-midpoint synthesis tailored to each op.
-        cov |= kCovExactTie;
+        // Exact tie and near-midpoint synthesis tailored to each op (kCovExactTie is set from the
+        // actual TwoSum/TwoProd remainder in k_fuzz_ufp64_ops, not here).
         int e0 = static_cast<int>(r % 1900) - 950;
         if ((r >> 16) % 5 == 0)
             e0 = -1022 + static_cast<int>((r >> 20) % 10) - 5;                // subnormal edge
@@ -816,6 +816,34 @@ __global__ void k_fuzz_ufp64_ops(
         double got = static_cast<double>(res);
         double ref = eval_native_op(op, a, b, c);
         record_coverage(local_cov, a, b, got, res);
+        // Set kCovExactTie only when an actual exact half-ULP tie occurs (exact TwoSum/TwoProd
+        // remainder equals half an ULP of the finite normal rounded result).
+        if (op == kOpAdd || op == kOpSub || op == kOpAddCancelling || op == kOpMul ||
+            op == kOpSqr) {
+            uint64_t rb = f64_to_bits(ref);
+            uint32_t re = static_cast<uint32_t>((rb >> 52) & 0x7FFu);
+            if (re > 54u && re < 2047u) {
+                double rem = 0.0;
+                if (op == kOpMul || op == kOpSqr) {
+                    double bb = (op == kOpSqr) ? a : b;
+                    rem = __fma_rn(a, bb, -ref);
+                } else {
+                    double bb = (op == kOpSub) ? -b : b;
+                    double v = __dadd_rn(ref, -a);
+                    rem = __dadd_rn(__dadd_rn(a, -__dadd_rn(ref, -v)), __dadd_rn(bb, -v));
+                }
+                uint64_t eb = f64_to_bits(rem) & 0x7FFFFFFFFFFFFFFFULL;
+                if (eb != 0ULL && (eb & 0x000FFFFFFFFFFFFFULL) == 0ULL) {
+                    uint32_t ee = static_cast<uint32_t>(eb >> 52);
+                    const bool is_pow2 = ((rb & 0x000FFFFFFFFFFFFFULL) == 0ULL);
+                    const bool opp = (((f64_to_bits(rem) ^ rb) >> 63) != 0ULL);
+                    const uint32_t tie_exp = (is_pow2 && opp) ? (re - 54u) : (re - 53u);
+                    if (ee == tie_exp) {
+                        local_cov |= kCovExactTie;
+                    }
+                }
+            }
+        }
 
         if (inv != 0u) {
             record_failure(fail, 1u, 0u, op, strategy, tid, lane, it, a, b, c, got, ref, res, inv);
@@ -1360,8 +1388,10 @@ int main(int argc, char** argv) {
 
     auto t0 = std::chrono::steady_clock::now();
     uint64_t round = 0;
-    uint64_t total_ops = 0;
-    uint64_t total_chain_ops = 0;
+    uint64_t ops_ufp64 = 0, chains_ufp64 = 0;
+    uint64_t ops_fast = 0;
+    uint64_t ops_pure = 0, chains_pure = 0;
+    uint64_t ops_sf = 0, ops_mesa = 0, ops_cccl = 0;
 
     while (true) {
         if (max_rounds > 0) {
@@ -1376,7 +1406,7 @@ int main(int argc, char** argv) {
             cuda::launch(
                 stream, cfg, k_fuzz_ufp64_ops, seed, round, op_iters, d_fail.data(), d_cov.data()
             );
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_ufp64 += n_threads * static_cast<uint64_t>(op_iters);
             cuda::launch(
                 stream,
                 cfg,
@@ -1387,13 +1417,13 @@ int main(int argc, char** argv) {
                 d_fail.data(),
                 d_cov.data()
             );
-            total_chain_ops += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
+            chains_ufp64 += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
         }
         if (run_fast) {
             cuda::launch(
                 stream, cfg, k_fuzz_ufp64_fast, seed, round, op_iters, d_fail.data(), d_cov.data()
             );
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_fast += n_threads * static_cast<uint64_t>(op_iters);
         }
         if (run_pure) {
             cuda::launch(
@@ -1406,7 +1436,7 @@ int main(int argc, char** argv) {
                 d_fail.data(),
                 d_cov.data()
             );
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_pure += n_threads * static_cast<uint64_t>(op_iters);
             cuda::launch(
                 stream,
                 cfg,
@@ -1417,19 +1447,19 @@ int main(int argc, char** argv) {
                 d_fail.data(),
                 d_cov.data()
             );
-            total_chain_ops += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
+            chains_pure += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
         }
         if (run_sf) {
             cuda::launch(stream, cfg, k_fuzz_softfloat_ops, seed, round, op_iters, d_fail.data());
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_sf += n_threads * static_cast<uint64_t>(op_iters);
         }
         if (run_mesa) {
             cuda::launch(stream, cfg, k_fuzz_mesa_ops, seed, round, op_iters, d_fail.data());
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_mesa += n_threads * static_cast<uint64_t>(op_iters);
         }
         if (run_cccl) {
             cuda::launch(stream, cfg, k_fuzz_cccl_high, seed, round, op_iters, d_fail.data());
-            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            ops_cccl += n_threads * static_cast<uint64_t>(op_iters);
         }
 
         FuzzFailure h_fail{};
@@ -1456,17 +1486,27 @@ int main(int argc, char** argv) {
     stream.sync();
 
     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    uint64_t grand_total = total_ops + total_chain_ops;
     std::printf(
-        "PASS: %llu rounds in %.2fs | %.3fB total fuzzed ops (%.3fB single + %.3fB chain steps) | "
-        "%.2f Gop/s\n",
+        "PASS: %llu rounds in %.2fs (per-target counts, %d ops/target):\n",
         static_cast<unsigned long long>(round),
         elapsed,
-        static_cast<double>(grand_total) / 1e9,
-        static_cast<double>(total_ops) / 1e9,
-        static_cast<double>(total_chain_ops) / 1e9,
-        static_cast<double>(grand_total) / (elapsed * 1e9)
+        kNumOps
     );
+    auto print_target = [&](const char* name, uint64_t single_ops, uint64_t chain_ops) {
+        std::printf(
+            "  %-10s: %.3fB single (~%.3fB/op) + %.3fB chain steps\n",
+            name,
+            static_cast<double>(single_ops) / 1e9,
+            static_cast<double>(single_ops) / (static_cast<double>(kNumOps) * 1e9),
+            static_cast<double>(chain_ops) / 1e9
+        );
+    };
+    if (run_ufp64) print_target("ufp64", ops_ufp64, chains_ufp64);
+    if (run_pure) print_target("ufp64_pure", ops_pure, chains_pure);
+    if (run_fast) print_target("ufp64_fast", ops_fast, 0ULL);
+    if (run_sf) print_target("softfloat", ops_sf, 0ULL);
+    if (run_mesa) print_target("mesa", ops_mesa, 0ULL);
+    if (run_cccl) print_target("cccl", ops_cccl, 0ULL);
     if (run_ufp64) {
         print_coverage(h_cov);
     }

@@ -6,7 +6,11 @@ minimd_data_arg = '-DMINIMD_DATA_DIR="' + (
 
 test_accuracy = executable(
     'test-accuracy',
-    'test_accuracy.cu',
+    [
+        'test_accuracy_workloads.cu',
+        'test_accuracy_apps.cu',
+        'test_accuracy_math.cu',
+    ],
     dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args + [minimd_data_arg],
     install: false,
@@ -14,7 +18,10 @@ test_accuracy = executable(
 
 test_edge_cases = executable(
     'test-edge-cases',
-    'test_edge_cases.cu',
+    [
+        'test_edge_cases_arith.cu',
+        'test_edge_cases_ops.cu',
+    ],
     dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
@@ -52,12 +59,53 @@ fuzz_ufp64 = executable(
     install: false,
 )
 
+verify_mufu_seeds = executable(
+    'verify-mufu-seeds',
+    'verify_mufu_seeds.cu',
+    dependencies: [fp64_emu_dep, cccl_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
 test('accuracy', test_accuracy, protocol: 'gtest')
 test('edge-cases', test_edge_cases, protocol: 'gtest')
 test('ufp64-fma-fast-path', test_ufp64_fma_fast_path, protocol: 'gtest')
 test('cccl-vectors', test_cccl_vectors, protocol: 'gtest')
+test('verify-mufu-seeds', verify_mufu_seeds)
 test(
     'fuzz-ufp64-smoke',
     fuzz_ufp64,
     args: ['--target', 'all', '--rounds', '8', '--seed', '0x20261222'],
 )
+
+uv = find_program('uv', required: false)
+sass_targets = [test_accuracy, test_edge_cases]
+
+if cublas_lib.found()
+    test_dgemm_tc = executable(
+        'test-dgemm-tc',
+        'test_dgemm_tc.cu',
+        dependencies: [fp64_emu_dep, cccl_dep, cublas_dep, gtest_main_dep],
+        cuda_args: cuda_args,
+        install: false,
+    )
+    test('dgemm-tc', test_dgemm_tc, protocol: 'gtest')
+    sass_targets += [test_dgemm_tc]
+
+    test_multi_gpu = executable(
+        'test-multi-gpu',
+        'test_multi_gpu.cu',
+        dependencies: [fp64_emu_dep, cccl_dep, cublas_dep, gtest_main_dep],
+        cuda_args: cuda_args,
+        install: false,
+    )
+    test('multi-gpu', test_multi_gpu, protocol: 'gtest')
+endif
+
+if uv.found()
+    test(
+        'pure-sass-zero-fp64',
+        uv,
+        args: ['run', '--script', files('check_pure_sass.py'), sass_targets],
+    )
+endif

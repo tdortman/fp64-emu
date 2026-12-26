@@ -47,11 +47,12 @@ __device__ void add_ballots(ufp64 a, ufp64 b, uint8_t& wc1, uint8_t& wc2) {
     float diff = __fsub_rn(a.exp, b.exp);
     bool swap = (a.exp < b.exp);
     int64_t sum =
-        (swap ? b.m : a.m) + detail::ptx::sar(swap ? a.m : b.m, detail::ptx::shift_count(diff));
+        (swap ? b.m : a.m) +
+        detail::ptx::shift_right_arith64(swap ? a.m : b.m, detail::ptx::shift_count(diff));
     float e = detail::ptx::max_exp(a.exp, b.exp);
-    auto hi = static_cast<int32_t>(detail::ptx::hi(sum));
+    auto hi = static_cast<int32_t>(detail::ptx::high_u32(sum));
     uint32_t s = detail::ptx::norm_shift(hi);
-    uint64_t m = detail::ptx::shl(static_cast<uint64_t>(sum), s) + 0x200ULL;
+    uint64_t m = detail::ptx::shift_left64(static_cast<uint64_t>(sum), s) + 0x200ULL;
     bool tie = (static_cast<uint32_t>(m) & 1023u) == 0u;
     bool inexact_tie = tie && !(fabsf(diff) < 8.0f);
     bool deep = static_cast<uint32_t>(hi + 1) < 2u;
@@ -64,18 +65,18 @@ __device__ void add_ballots(ufp64 a, ufp64 b, uint8_t& wc1, uint8_t& wc2) {
 __device__ void addc_ballots(ufp64 a, ufp64 b, uint8_t& wc1, uint8_t& wc2) {
     float diff = __fsub_rn(a.exp, b.exp);
     bool swap =
-        (a.exp < b.exp) || (a.exp == b.exp && static_cast<int32_t>(detail::ptx::hi(a.m)) <
-                                                  static_cast<int32_t>(detail::ptx::hi(b.m)));
+        (a.exp < b.exp) || (a.exp == b.exp && static_cast<int32_t>(detail::ptx::high_u32(a.m)) <
+                                                  static_cast<int32_t>(detail::ptx::high_u32(b.m)));
     int64_t small = swap ? a.m : b.m;
     uint32_t n = detail::ptx::shift_count(diff);
-    int64_t sum = (swap ? b.m : a.m) + detail::ptx::sar(small, n);
+    int64_t sum = (swap ? b.m : a.m) + detail::ptx::shift_right_arith64(small, n);
     float e = detail::ptx::max_exp(a.exp, b.exp);
-    auto hi = static_cast<int32_t>(detail::ptx::hi(sum));
+    auto hi = static_cast<int32_t>(detail::ptx::high_u32(sum));
     bool deep = static_cast<uint32_t>(hi + 1) < 2u;
     uint32_t amt;
     asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(deep ? static_cast<int32_t>(sum >> 1) : hi));
     uint32_t s = min(amt, 32u) + (deep ? 30u : 0xFFFFFFFFu);
-    uint64_t m = detail::ptx::shl(static_cast<uint64_t>(sum), s) + 0x200ULL;
+    uint64_t m = detail::ptx::shift_left64(static_cast<uint64_t>(sum), s) + 0x200ULL;
     bool tie = (static_cast<uint32_t>(m) & 1023u) == 0u;
     bool inexact_tie = tie && !(fabsf(diff) < 8.0f);
     bool range = !(fabsf(e) < 1022.0f) && e != -detail::unpacked::kInf;
@@ -84,7 +85,7 @@ __device__ void addc_ballots(ufp64 a, ufp64 b, uint8_t& wc1, uint8_t& wc2) {
 }
 
 __device__ void mul_ballots(detail::ptx::product p, ufp64 a, ufp64 b, uint8_t& wc1, uint8_t& wc2) {
-    uint32_t top_hi = detail::ptx::hi(p.top);
+    uint32_t top_hi = detail::ptx::high_u32(p.top);
     auto top_lo = static_cast<uint32_t>(p.top);
     bool big = (top_hi + 0x02000000u) >= 0x04000000u;
     uint32_t sh = big ? 3u : 4u;
@@ -106,14 +107,14 @@ __device__ void fma_ballots(ufp64 a, ufp64 b, ufp64 c, uint8_t& wc1, uint8_t& wc
     uint32_t n = detail::ptx::shift_count(diff);
     int64_t small = swap ? p : c.m;
     int64_t sum = swap ? c.m : p;
-    uint32_t frac =
-        (n > 63u)
-            ? static_cast<uint32_t>(
-                  detail::ptx::sar32(static_cast<int32_t>(detail::ptx::hi(small)), n - 64u)
-              )
-            : detail::ptx::hi(
-                  static_cast<int64_t>(detail::ptx::shl(static_cast<uint64_t>(small), 64u - n))
-              );
+    uint32_t frac = (n > 63u) ? static_cast<uint32_t>(detail::ptx::shift_right_arith32(
+                                    static_cast<int32_t>(detail::ptx::high_u32(small)), n - 64u
+                                ))
+                              : detail::ptx::high_u32(
+                                    static_cast<int64_t>(detail::ptx::shift_left64(
+                                        static_cast<uint64_t>(small), 64u - n
+                                    ))
+                                );
     asm("{\n\t"
         ".reg .u32 al, ah, sl, sh, f;\n\t"
         "mov.b64      {al, ah}, %2;\n\t"
@@ -125,9 +126,9 @@ __device__ void fma_ballots(ufp64 a, ufp64 b, ufp64 c, uint8_t& wc1, uint8_t& wc
         "mov.b64      %0, {sl, sh};\n\t"
         "}"
         : "+l"(sum), "+r"(frac)
-        : "l"(detail::ptx::sar(small, n)), "r"(x.mid), "r"(swap ? n : 0u));
+        : "l"(detail::ptx::shift_right_arith64(small, n)), "r"(x.mid), "r"(swap ? n : 0u));
     float e = detail::ptx::max_exp(p_exp, c.exp);
-    auto hi = static_cast<int32_t>(detail::ptx::hi(sum));
+    auto hi = static_cast<int32_t>(detail::ptx::high_u32(sum));
     auto lo = static_cast<uint32_t>(sum);
     uint32_t amt;
     asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(hi));
@@ -146,7 +147,7 @@ __device__ void rcp_seed_and_ballot(ufp64 b, uint32_t& r0_out, uint8_t& wc) {
     int32_t r0 = detail::unpacked::rcp_seed_q30(b.m);
     r0_out = static_cast<uint32_t>(r0);
     int64_t y = detail::unpacked::rcp_q60(b.m);
-    uint32_t k = (detail::ptx::hi(y) + 0x10000000u) < 0x20000000u ? 1u : 0u;
+    uint32_t k = (detail::ptx::high_u32(y) + 0x10000000u) < 0x20000000u ? 1u : 0u;
     float e = __fsub_rn((k != 0u) ? -1.0f : 0.0f, b.exp);
     wc = !(fabsf(e) < 1022.0f) ? 1 : 0;
 }
@@ -155,7 +156,7 @@ __device__ void div_seed_and_ballot(ufp64 a, ufp64 b, uint32_t& r0_out, uint8_t&
     int32_t r0 = detail::unpacked::rcp_seed_q30(b.m);
     r0_out = static_cast<uint32_t>(r0);
     int64_t top = detail::ptx::smul61_top64(a.m, detail::unpacked::rcp_q60(b.m));
-    uint32_t k = (detail::ptx::hi(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
+    uint32_t k = (detail::ptx::high_u32(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
     float e = __fsub_rn(a.exp, b.exp);
     e = (k != 0u) ? __fadd_rn(e, -1.0f) : e;
     wc = !(fabsf(e) < 1022.0f) ? 1 : 0;
@@ -179,7 +180,7 @@ __device__ void sqrt_seeds(ufp64 a, uint32_t& y0_q23, uint32_t& s0_q23, int64_t&
     float tf = __fmul_rn(detail::ptx::small_to_float(static_cast<int32_t>(r_q60 >> 20)), y0f);
     float eps = __fmaf_rn(s0f, y0f, -1.0f);
     float corr = __fmaf_rn(__fmul_rn(tf, 0x1p-42f), y0f, eps);
-    float second = __fmaf_rn(__fmul_rn(tf, -0x1p19f), corr, detail::ptx::kIntMagic);
+    float second = __fmaf_rn(__fmul_rn(tf, -0x1p19f), corr, detail::ptx::kFloatToIntMagic);
     second_out = static_cast<int64_t>(__float_as_int(second) - 0x4B400000);
 }
 
@@ -205,7 +206,7 @@ __device__ void rsqrt_seeds(ufp64 a, uint32_t& y0_q23, int64_t& d2_out) {
     asm("mad.wide.u32 %0, %1, %2, %0;" : "+l"(xy2_q59) : "r"(mag_hi), "r"(y2_hi));
     auto e_q59 = static_cast<int64_t>((1ULL << 59) - xy2_q59);
     float ef = detail::ptx::small_to_float(static_cast<int32_t>(e_q59 >> 17));
-    float d2 = __fmaf_rn(__fmul_rn(ef, 0.75f * 0x1p-24f), ef, detail::ptx::kIntMagic);
+    float d2 = __fmaf_rn(__fmul_rn(ef, 0.75f * 0x1p-24f), ef, detail::ptx::kFloatToIntMagic);
     d2_out = static_cast<int64_t>(__float_as_int(d2) - 0x4B400000);
 }
 
