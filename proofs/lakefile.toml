@@ -1,5 +1,5 @@
 name = "ufp64_proofs"
-defaultTargets = ["Ufp64Proofs"]
+defaultTargets = ["Ufp64Proofs", "ufp64-verify"]
 
 [[require]]
 name = "hardwarefloat"

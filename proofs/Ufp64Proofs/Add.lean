@@ -41,7 +41,7 @@ def ufp64AddRoundMant (sum : BitVec 64) (hi : BitVec 32) (s : Nat) (clearTie : B
   let r_hi := ptxFunnelShr m_hi (ptxShrS32 hi 31) 2
   makeI64 r_lo r_hi
 
-/-- Exact model of `ufp64_add` (`ufp64.cuh` lines 265–319), parameterized by warp-uniform
+/-- Exact model of `ufp64_add` (`detail/ufp64/add.cuh`), parameterized by warp-uniform
 `ufp64_any` outcomes `warpCold1` and `warpCold2`. -/
 def ufp64Add (P : Policy) (a b : Ufp64) (warpCold1 warpCold2 : Bool) : Ufp64 :=
   let diff := a.exp.sub b.exp
@@ -49,11 +49,16 @@ def ufp64Add (P : Policy) (a b : Ufp64) (warpCold1 warpCold2 : Bool) : Ufp64 :=
   let bigM := if swap then b.m else a.m
   let smallM := if swap then a.m else b.m
   let n := diff.shiftCount
-  let sum := bigM + ptxShrS64 smallM n
+  let aligned := ptxShrS64 smallM n
+  let sum := bigM + aligned
   let e := a.exp.maxNaN b.exp
   let hi := hi32 sum
   let s := ufp64NormShift hi
   let r0 : Ufp64 := ⟨ufp64AddRoundMant sum hi s true, e.add (.finite (2 - (s : Int)))⟩
+  let tie := (lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32
+  let inexact_tie := tie && !(diff.absLt 8)
+  let deep := decide ((hi + 1#32).toNat < 2)
+  let range := !(e.absLt 1022)
   if warpCold1 then
     let zeros := e == .negInf
     let r1 : Ufp64 :=
@@ -61,6 +66,10 @@ def ufp64Add (P : Policy) (a b : Ufp64) (warpCold1 warpCold2 : Bool) : Ufp64 :=
         ⟨if (a.m ^^^ b.m).msb then kUfp64One else a.m, e⟩
       else if sum == 0#64 then
         ⟨kUfp64One, .negInf⟩
+      else if inexact_tie && !deep && !range then
+        if ptxShlB64 aligned n != smallM then
+          ⟨ufp64AddRoundMant sum hi s false, r0.exp⟩
+        else r0
       else r0
     if warpCold2 then
       ufp64FromDouble ((Spec.add P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble b)).1)
@@ -1893,14 +1902,17 @@ private theorem add_finite_nondeep_helper (bigM smallM : BitVec 64) (eBig eSmall
     (he_ge : eSmall ≤ eBig) (he_lo : -1022 < eBig) (he_hi : eBig < 1022)
     (n : Nat) (hn_eq : n = (eBig - eSmall).toNat)
     (hnd : hi32 (bigM + ptxShrS64 smallM n) ≠ 0#32 ∧ hi32 (bigM + ptxShrS64 smallM n) ≠ -1#32)
-    (hntie :
+    (tieEven : Bool)
+    (htie_cond :
       let sum := bigM + ptxShrS64 smallM n
       let s := ufp64NormShift (hi32 sum)
-      ((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = false ∨ n < 8) :
+      let rem := smallM.toInt - smallM.toInt / (2 ^ n : Int) * (2 ^ n : Int)
+      (((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = true ∧ rem ≠ 0 → tieEven = false) ∧
+      (((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = true ∧ rem = 0 → tieEven = true)) :
     let sum := bigM + ptxShrS64 smallM n
     let hi := hi32 sum
     let s := ufp64NormShift hi
-    let r : Ufp64 := ⟨ufp64AddRoundMant sum hi s true, .finite (eBig + (2 - (s : Int)))⟩
+    let r : Ufp64 := ⟨ufp64AddRoundMant sum hi s tieEven, .finite (eBig + (2 - (s : Int)))⟩
     r.Valid ∧
     (bigM.toInt : Rat) * (2 : Rat) ^ (eBig - 60) + (smallM.toInt : Rat) * (2 : Rat) ^ (eSmall - 60) ≠ 0 ∧
     (IEEEFloat.roundBits Format.binary64 .nearestEven
@@ -1912,22 +1924,17 @@ private theorem add_finite_nondeep_helper (bigM smallM : BitVec 64) (eBig eSmall
   have hs_le30 : s ≤ 30 := hnorm.1
   have hs_lt64 : s < 64 := Nat.lt_of_le_of_lt hs_le30 (by decide)
   have hs_le56 : s ≤ 56 := Nat.le_trans hs_le30 (by decide)
+  have hspec := addRoundMant_spec sum hi s hs_lt64
+    (by rcases hnorm.2 with ⟨h1, _, h3, h4, _⟩ | ⟨h1, _, h3, h4, _⟩
+        · exact Or.inl ⟨Int.le_of_lt h1, h3, h4⟩
+        · exact Or.inr ⟨h1, h3, h4⟩)
   have hcore := add_finite_core bigM smallM eBig eSmall hbig_lo hbig_hi hbig_low
-    hsm_lo hsm_hi hsm_low he_ge he_lo he_hi n hn_eq s hs_lt64 hs_le56 true
+    hsm_lo hsm_hi hsm_low he_ge he_lo he_hi n hn_eq s hs_lt64 hs_le56 tieEven
     (by rcases hnorm.2 with ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3, h4, h5⟩
         · exact Or.inl ⟨Int.le_of_lt h1, h2, h3, h4, h5⟩
         · exact Or.inr ⟨h1, h2, h3, h4, h5⟩)
-    ⟨by intro ⟨ht, hrem⟩
-        exfalso
-        have hspec := addRoundMant_spec sum hi s hs_lt64
-          (by rcases hnorm.2 with ⟨h1, _, h3, h4, _⟩ | ⟨h1, _, h3, h4, _⟩
-              · exact Or.inl ⟨Int.le_of_lt h1, h3, h4⟩
-              · exact Or.inr ⟨h1, h3, h4⟩)
-        have htie_t := hspec.1.mpr ht
-        rcases hntie with hf | hlt8
-        · rw [htie_t] at hf; cases hf
-        · exact hrem (rem_zero_of_le8 hsm_low (Nat.le_of_lt hlt8)),
-     fun _ => rfl⟩
+    ⟨fun ⟨ht, hrem⟩ => htie_cond.1 ⟨hspec.1.mpr ht, hrem⟩,
+     fun ⟨ht, hrem⟩ => htie_cond.2 ⟨hspec.1.mpr ht, hrem⟩⟩
   exact ⟨hcore.1, roundBits_ne_zero_of_ufp64 hcore.1 rfl hcore.2, hcore.2⟩
 
 /-! ## Top-level theorems for `ufp64Add` -/
@@ -1952,6 +1959,30 @@ def ufp64AddCold1 (a b : Ufp64) : Bool :=
   let range := !(e.absLt 1022)
   inexact_tie || deep || range
 
+private theorem add_inline_tie_eq {α : Type} (wc1 wc2 z0 s0 c_tie d0 rg c_ne : Bool)
+    (fb rz rs r_t r_f : α) (hnb : ¬(wc1 = true ∧ wc2 = true))
+    (hz : z0 = false) (hs : s0 = false) (hd : d0 = false) (hrg : rg = true) :
+    (if wc1 = true then
+      if wc2 = true then fb
+      else if z0 = true then rz
+      else if s0 = true then rs
+      else if (c_tie && !d0 && !(!rg)) = true then
+        if c_ne = true then r_f else r_t
+      else r_t
+    else r_t) = (if !(wc1 && c_tie && c_ne) then r_t else r_f) := by
+  subst hz; subst hs; subst hd; subst hrg
+  cases wc1 <;> cases wc2 <;> cases c_tie <;> cases c_ne <;> simp_all
+
+private theorem deep_false_of_ne (hi : BitVec 32) (h0 : hi ≠ 0#32) (hm1 : hi ≠ -1#32) :
+    decide ((hi + 1#32).toNat < 2) = false := by
+  rw [decide_eq_false_iff_not]
+  intro hlt
+  have h := hi.isLt
+  rw [BitVec.toNat_add, show (1#32).toNat = 1 by decide] at hlt
+  by_cases hz : hi.toNat = 0
+  · exact h0 (BitVec.eq_of_toNat_eq hz)
+  · exact hm1 (BitVec.eq_of_toNat_eq (by rw [show (-1#32).toNat = 2 ^ 32 - 1 by decide]; omega))
+
 /-- Exact warp-uniform cold predicate 2 for `ufp64_add`. -/
 def ufp64AddCold2 (a b : Ufp64) : Bool :=
   let diff := a.exp.sub b.exp
@@ -1959,14 +1990,10 @@ def ufp64AddCold2 (a b : Ufp64) : Bool :=
   let sum := (if swap then b.m else a.m) + ptxShrS64 (if swap then a.m else b.m) diff.shiftCount
   let e := a.exp.maxNaN b.exp
   let hi := hi32 sum
-  let s := ufp64NormShift hi
-  let m := ptxShlB64 sum s + 0x200#64
-  let tie := (lo32 m &&& 1023#32) == 0#32
-  let inexact_tie := tie && !(diff.absLt 8)
   let deep := decide ((hi + 1#32).toNat < 2)
   let range := !(e.absLt 1022)
   let zeros := e == .negInf
-  inexact_tie || (deep && (sum != 0#64)) || (range && !zeros)
+  (deep && (sum != 0#64)) || (range && !zeros)
 
 /-- **`ufp64_add` preserves `Valid` AND is bit-exact against `IEEEFloat.Spec.add`!** -/
 theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
@@ -2030,7 +2057,6 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
     · simp only [hboth.1, hboth.2, ↓reduceIte]
       exact ⟨ufp64FromDouble_valid _, ufp64ToDouble_fromDouble _⟩
     · have hrange_ntie : (-1022 < max ea eb ∧ max ea eb < 1022) ∧
-          (((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = false ∨ n < 8) ∧
           (sum = 0#64 ∨ (hi ≠ 0#32 ∧ hi ≠ -1#32)) ∧
           (sum = 0#64 → warpCold1 = true ∧ warpCold2 = false) := by
         by_cases hwc1 : warpCold1 = true
@@ -2045,19 +2071,15 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
             rcases hnc2.2 with h | h
             · simp only [decide_eq_true_eq] at h; exact h
             · exfalso; exact absurd (show (Exp.finite (max ea eb) == .negInf) = false from rfl) (by simp [h])
-          have hntie : ((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = false ∨ n < 8 := by
-            rcases hnc2.1.1 with h | h
-            · exact Or.inl h
-            · simp only [decide_eq_true_eq] at h; exact Or.inr (by dsimp [n]; omega)
           have hsum_or : sum = 0#64 ∨ (hi ≠ 0#32 ∧ hi ≠ -1#32) := by
-            rcases hnc2.1.2 with h | h
+            rcases hnc2.1 with h | h
             · exact Or.inr (not_deep_iff (decide_eq_false_iff_not.mp h))
             · left; by_cases hne : sum = 0#64
               · exact hne
               · exfalso
                 have h1 : (sum != 0#64) = true := bne_iff_ne.mpr hne
                 exact absurd h1 (by change (sum != 0#64) = false at h; rw [h]; decide)
-          exact ⟨hrange, hntie, hsum_or, fun _ => ⟨hwc1, hwc2⟩⟩
+          exact ⟨hrange, hsum_or, fun _ => ⟨hwc1, hwc2⟩⟩
         · have hnc1 : ufp64AddCold1 a b = false := by
             cases h : ufp64AddCold1 a b; rfl; exact absurd (hw1 h) hwc1
           unfold ufp64AddCold1 at hnc1
@@ -2066,16 +2088,12 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
           have hrange : -1022 < max ea eb ∧ max ea eb < 1022 := by
             have h := hnc1.2; simp only [decide_eq_true_eq] at h; exact h
           have hnd : hi ≠ 0#32 ∧ hi ≠ -1#32 := not_deep_iff (decide_eq_false_iff_not.mp hnc1.1.2)
-          have hntie : ((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = false ∨ n < 8 := by
-            rcases hnc1.1.1 with h | h
-            · exact Or.inl h
-            · simp only [decide_eq_true_eq] at h; exact Or.inr (by dsimp [n]; omega)
-          refine ⟨hrange, hntie, Or.inr hnd, fun hsum0 => ?_⟩
+          refine ⟨hrange, Or.inr hnd, fun hsum0 => ?_⟩
           exfalso; have := congrArg hi32 hsum0; rw [show hi32 0#64 = 0#32 from by decide] at this
           exact hnd.1 this
       dsimp only [Exp.sub, Exp.lt, Exp.maxNaN, Exp.shiftCount]
       by_cases hsum0 : sum = 0#64
-      · obtain ⟨hwc1, hwc2⟩ := hrange_ntie.2.2.2 hsum0
+      · obtain ⟨hwc1, hwc2⟩ := hrange_ntie.2.2 hsum0
         have hnz_inf : (Exp.finite (max ea eb) == .negInf) = false := rfl
         have hsum0_beq : (sum == 0#64) = true := beq_iff_eq.mpr hsum0
         have hr_zero :
@@ -2085,6 +2103,13 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
               else if (Exp.finite (max ea eb) == .negInf) = true then
                 ⟨if (a.m ^^^ b.m).msb = true then kUfp64One else a.m, Exp.finite (max ea eb)⟩
               else if (sum == 0#64) = true then ⟨kUfp64One, .negInf⟩
+              else if ((((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) &&
+                  !((Exp.finite (ea - eb)).absLt 8)) &&
+                  !decide ((hi + 1#32).toNat < 2) &&
+                  !(!((Exp.finite (max ea eb)).absLt 1022))) = true then
+                if (ptxShlB64 (ptxShrS64 smallM n) n != smallM) = true then
+                  ⟨ufp64AddRoundMant sum hi s false, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
+                else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
               else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
             else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩) =
             ⟨kUfp64One, .negInf⟩ := by
@@ -2104,13 +2129,42 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
         unfold Spec.sumZeroSign
         rw [ha_nz]; rfl
       · have hnd : hi ≠ 0#32 ∧ hi ≠ -1#32 := by
-          rcases hrange_ntie.2.2.1 with h | h
+          rcases hrange_ntie.2.1 with h | h
           · exact absurd h hsum0
           · exact h
+        have hnd_deep : decide ((hi + 1#32).toNat < 2) = false :=
+          deep_false_of_ne hi hnd.1 hnd.2
+        have hrange_t : (Exp.finite (max ea eb)).absLt 1022 = true := by
+          simp only [Exp.absLt, decide_eq_true_eq]; exact hrange_ntie.1
+        let aligned := ptxShrS64 smallM n
+        let tieFix : Bool :=
+          warpCold1 &&
+          (((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) && !((Exp.finite (ea - eb)).absLt 8)) &&
+          (ptxShlB64 aligned n != smallM)
+        have hshl_iff := ptxShlB64_sar_ne_iff smallM n hsm_p.1 hsm_p.2.1
         have hhelp := add_finite_nondeep_helper bigM smallM eBig eSmall
           hbig_p.1 hbig_p.2.1 hbig_p.2.2 hsm_p.1 hsm_p.2.1 hsm_p.2.2
           he_ge (by rw [heBig_eq]; exact hrange_ntie.1.1) (by rw [heBig_eq]; exact hrange_ntie.1.2)
-          n hn_eq hnd hrange_ntie.2.1
+          n hn_eq hnd (!tieFix)
+          ⟨by intro ⟨htie_t, hrem⟩
+              have hne_t : (ptxShlB64 aligned n != smallM) = true := hshl_iff.mpr hrem
+              have hge8 : ((Exp.finite (ea - eb)).absLt 8) = false := by
+                simp only [Exp.absLt, decide_eq_false_iff_not]
+                intro hlt
+                exact hrem (rem_zero_of_le8 hsm_p.2.2 (by dsimp [n]; omega))
+              have htie_t' : ((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) = true := htie_t
+              have hwc1_t : warpCold1 = true := hw1 (by
+                unfold ufp64AddCold1
+                rw [hae, hbe]
+                dsimp only [Exp.sub, Exp.lt, Exp.maxNaN, Exp.shiftCount]
+                rw [Bool.or_eq_true]; left; rw [Bool.or_eq_true]; left
+                rw [htie_t', hge8]; rfl)
+              dsimp [tieFix]; simp [hwc1_t, htie_t', hge8, hne_t],
+           by intro ⟨_, hrem⟩
+              have hne_f : (ptxShlB64 aligned n != smallM) = false := by
+                cases h : (ptxShlB64 aligned n != smallM); rfl
+                exact absurd hrem (hshl_iff.mp h)
+              dsimp [tieFix]; simp [hne_f]⟩
         have hsum_ne : (sum == 0#64) = false := beq_false_of_ne hsum0
         have hnz_inf : (Exp.finite (max ea eb) == .negInf) = false := rfl
         have hr_eq :
@@ -2120,14 +2174,21 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
               else if (Exp.finite (max ea eb) == .negInf) = true then
                 ⟨if (a.m ^^^ b.m).msb = true then kUfp64One else a.m, Exp.finite (max ea eb)⟩
               else if (sum == 0#64) = true then ⟨kUfp64One, .negInf⟩
+              else if ((((lo32 (ptxShlB64 sum s + 0x200#64) &&& 1023#32) == 0#32) &&
+                  !((Exp.finite (ea - eb)).absLt 8)) &&
+                  !decide ((hi + 1#32).toNat < 2) &&
+                  !(!((Exp.finite (max ea eb)).absLt 1022))) = true then
+                if (ptxShlB64 aligned n != smallM) = true then
+                  ⟨ufp64AddRoundMant sum hi s false, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
+                else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
               else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩
             else ⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩) =
-            ⟨ufp64AddRoundMant sum hi s true, .finite (eBig + (2 - (s : Int)))⟩ := by
-          by_cases hwc1 : warpCold1 = true
-          · have hwc2 : warpCold2 = false := by
-              cases h : warpCold2; rfl; exact absurd ⟨hwc1, h⟩ hboth
-            simp only [hwc1, hwc2, hnz_inf, hsum_ne, Bool.false_eq_true, ↓reduceIte, Exp.add, heBig_eq]
-          · simp only [hwc1, Bool.false_eq_true, ↓reduceIte, Exp.add, heBig_eq]
+            ⟨ufp64AddRoundMant sum hi s (!tieFix), .finite (eBig + (2 - (s : Int)))⟩ := by
+          rw [add_inline_tie_eq _ _ _ _ _ _ _ _ _ _ _ _ _ hboth hnz_inf hsum_ne hnd_deep hrange_t]
+          change (if (!tieFix) = true then
+              (⟨ufp64AddRoundMant sum hi s true, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩ : Ufp64)
+            else (⟨ufp64AddRoundMant sum hi s false, (Exp.finite (max ea eb)).add (.finite (2 - (s : Int)))⟩ : Ufp64)) = _
+          cases (!tieFix) <;> simp [Exp.add, heBig_eq]
         change Ufp64.Valid _ ∧ bitsEq (ufp64ToDouble _) _
         rw [hr_eq]
         refine ⟨hhelp.1, Or.inr ?_⟩
@@ -2166,9 +2227,14 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
       have hnz : (Exp.finite ea == .negInf) = false := rfl
       by_cases hwc1 : warpCold1 = true
       · have hwc2 : warpCold2 = false := by cases h : warpCold2; rfl; exact absurd ⟨hwc1, h⟩ hboth
+        have hcore_f := add_finite_plus_zero_core a ea ha hae hrange.1 hrange.2 _ hal false
         simp only [hwc1, hwc2, Exp.sub, Exp.lt, Exp.maxNaN, hnz, hsum_ne,
           Bool.false_eq_true, ↓reduceIte, Exp.add]
-        exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
+        split
+        · split
+          · exact ⟨hcore_f.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore_f.2.2.2.2)⟩
+          · exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
+        · exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
       · simp only [hwc1, Exp.sub, Exp.lt, Exp.maxNaN, Bool.false_eq_true, ↓reduceIte, Exp.add]
         exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
   · -- `(negInf, finite eb)`
@@ -2203,9 +2269,14 @@ theorem ufp64Add_spec (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
       have hnz : (Exp.finite eb == .negInf) = false := rfl
       by_cases hwc1 : warpCold1 = true
       · have hwc2 : warpCold2 = false := by cases h : warpCold2; rfl; exact absurd ⟨hwc1, h⟩ hboth
+        have hcore_f := add_finite_plus_zero_core b eb hb hbe hrange.1 hrange.2 _ hal false
         simp only [hwc1, hwc2, Exp.sub, Exp.lt, Exp.maxNaN, hnz, hsum_ne,
           Bool.false_eq_true, ↓reduceIte, Exp.add]
-        exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
+        split
+        · split
+          · exact ⟨hcore_f.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore_f.2.2.2.2)⟩
+          · exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
+        · exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
       · simp only [hwc1, Exp.sub, Exp.lt, Exp.maxNaN, Bool.false_eq_true, ↓reduceIte, Exp.add]
         exact ⟨hcore.2.2.2.1, Or.inr (by rw [hadd_eq]; exact hcore.2.2.2.2)⟩
   · -- `(negInf, negInf)`

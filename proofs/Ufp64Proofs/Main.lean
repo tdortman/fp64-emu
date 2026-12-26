@@ -25,6 +25,10 @@ open Ufp64Proofs.Fma
 open Ufp64Proofs.DivSqrt
 open Ufp64Proofs.Sqrt
 open Ufp64Proofs.Chain
+open Ufp64Proofs.PureFma
+open Ufp64Proofs.Cmp
+open Ufp64Proofs.Round
+open Ufp64Proofs.Cvt
 
 namespace Ufp64Verify
 
@@ -84,6 +88,14 @@ def f32BitsToExp (bits : BitVec 32) : Except String Exp := do
 
 def bitsEqB (x y : F64Bits) : Bool :=
   (Bits.isNaN (f := Format.binary64) x && Bits.isNaN (f := Format.binary64) y) || (x == y)
+
+def bitsEq32B (x y : F32Bits) : Bool :=
+  (Bits.isNaN (f := Format.binary32) x && Bits.isNaN (f := Format.binary32) y) || (x == y)
+
+def hex32 (x : BitVec 32) : String :=
+  let d := Nat.toDigits 16 x.toNat
+  let pad := List.replicate (8 - d.length) '0'
+  "0x" ++ String.ofList (pad ++ d)
 
 def ufp64EqB (u v : Ufp64) : Bool :=
   match u.exp, v.exp with
@@ -197,13 +209,36 @@ def processLine (lineNo : Nat) (line : String) (st : Stats) : Except String Stat
     let a ← parseHexBV64 parts[1]!
     let b ← parseHexBV64 parts[2]!
     let c ← parseHexBV64 parts[3]!
-    let wc1 ← parseBoolStr parts[4]!
-    let wc2 ← parseBoolStr parts[5]!
+    let _ ← parseBoolStr parts[4]!
+    let _ ← parseBoolStr parts[5]!
     let gm ← parseHexBV64 parts[6]!
     let ge ← f32BitsToExp (← parseHexBV32 parts[7]!)
     let gd ← parseHexBV64 parts[8]!
-    let res := ufp64Fma cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c) wc1 wc2
+    let res := ufp64FmaFastExactTie cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c)
     checkOutput s!"L{lineNo} FMA({hex64 a},{hex64 b},{hex64 c})" res gm ge gd
+    return { st with total := st.total + 1 }
+  | "PURE_FMA" =>
+    -- PURE_FMA a b c wc1 gpu_m gpu_exp gpu_dbl
+    let a ← parseHexBV64 parts[1]!
+    let b ← parseHexBV64 parts[2]!
+    let c ← parseHexBV64 parts[3]!
+    let wc1 ← parseBoolStr parts[4]!
+    let gm ← parseHexBV64 parts[5]!
+    let ge ← f32BitsToExp (← parseHexBV32 parts[6]!)
+    let gd ← parseHexBV64 parts[7]!
+    let res := ufp64PureFma cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c) wc1
+    checkOutput s!"L{lineNo} PURE_FMA({hex64 a},{hex64 b},{hex64 c})" res gm ge gd
+    return { st with total := st.total + 1 }
+  | "FMA_EXACT_INT" =>
+    -- FMA_EXACT_INT a b c gpu_m gpu_exp gpu_dbl
+    let a ← parseHexBV64 parts[1]!
+    let b ← parseHexBV64 parts[2]!
+    let c ← parseHexBV64 parts[3]!
+    let gm ← parseHexBV64 parts[4]!
+    let ge ← f32BitsToExp (← parseHexBV32 parts[5]!)
+    let gd ← parseHexBV64 parts[6]!
+    let res := ufp64FmaExactInt cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c)
+    checkOutput s!"L{lineNo} FMA_EXACT_INT({hex64 a},{hex64 b},{hex64 c})" res gm ge gd
     return { st with total := st.total + 1 }
   | "RCP" =>
     -- RCP b r0_hex wc gpu_m gpu_exp gpu_dbl
@@ -314,6 +349,108 @@ def processLine (lineNo : Nat) (line : String) (st : Stats) : Except String Stat
     if !bitsEqB (ufp64ToDouble res) ieee then
       throw s!"L{lineNo} CHAIN: Lean ufp64 vs IEEEFloat.Spec mismatch"
     return { st with total := st.total + 1, chainsChecked := st.chainsChecked + 1 }
+  | "CMP_RAW" =>
+    -- CMP_RAW am ae bm be flags fmin_m fmin_exp fmin_dbl fmax_m fmax_exp fmax_dbl
+    let am ← parseHexBV64 parts[1]!
+    let ae ← f32BitsToExp (← parseHexBV32 parts[2]!)
+    let bm ← parseHexBV64 parts[3]!
+    let be ← f32BitsToExp (← parseHexBV32 parts[4]!)
+    let gflags ← parseNatStr parts[5]!
+    let fmnM ← parseHexBV64 parts[6]!
+    let fmnE ← f32BitsToExp (← parseHexBV32 parts[7]!)
+    let fmnD ← parseHexBV64 parts[8]!
+    let fmxM ← parseHexBV64 parts[9]!
+    let fmxE ← f32BitsToExp (← parseHexBV32 parts[10]!)
+    let fmxD ← parseHexBV64 parts[11]!
+    let a : Ufp64 := ⟨am, ae⟩
+    let b : Ufp64 := ⟨bm, be⟩
+    let lflags : Nat :=
+      (if ufp64IsNaN a then 1 else 0) +
+      (if ufp64IsZero a then 2 else 0) +
+      (if ufp64IsInf a then 4 else 0) +
+      (if ufp64IsFinite a then 8 else 0) +
+      (if ufp64Signbit a then 16 else 0) +
+      (if ufp64Eq a b then 32 else 0) +
+      (if ufp64Lt a b then 64 else 0) +
+      (if ufp64Le a b then 128 else 0)
+    if lflags != gflags then
+      throw s!"L{lineNo} CMP_RAW({hex64 am},{repr ae},{hex64 bm},{repr be}): flags mismatch lean={lflags} gpu={gflags}"
+    checkOutput s!"L{lineNo} CMP_RAW fmin({hex64 am},{repr ae},{hex64 bm},{repr be})" (ufp64Fmin a b) fmnM fmnE fmnD
+    checkOutput s!"L{lineNo} CMP_RAW fmax({hex64 am},{repr ae},{hex64 bm},{repr be})" (ufp64Fmax a b) fmxM fmxE fmxD
+    return { st with total := st.total + 1 }
+  | "ROUND_RAW" =>
+    -- ROUND_RAW am ae n tr_m tr_exp tr_dbl fl_m fl_exp fl_dbl ce_m ce_exp ce_dbl ld_m ld_exp ld_dbl
+    let am ← parseHexBV64 parts[1]!
+    let ae ← f32BitsToExp (← parseHexBV32 parts[2]!)
+    let nInt ← parseIntStr parts[3]!
+    let trM ← parseHexBV64 parts[4]!
+    let trE ← f32BitsToExp (← parseHexBV32 parts[5]!)
+    let trD ← parseHexBV64 parts[6]!
+    let flM ← parseHexBV64 parts[7]!
+    let flE ← f32BitsToExp (← parseHexBV32 parts[8]!)
+    let flD ← parseHexBV64 parts[9]!
+    let ceM ← parseHexBV64 parts[10]!
+    let ceE ← f32BitsToExp (← parseHexBV32 parts[11]!)
+    let ceD ← parseHexBV64 parts[12]!
+    let ldM ← parseHexBV64 parts[13]!
+    let ldE ← f32BitsToExp (← parseHexBV32 parts[14]!)
+    let ldD ← parseHexBV64 parts[15]!
+    let a : Ufp64 := ⟨am, ae⟩
+    let nBV := BitVec.ofInt 32 nInt
+    checkOutput s!"L{lineNo} ROUND_RAW trunc({hex64 am},{repr ae})" (ufp64Trunc a) trM trE trD
+    checkOutput s!"L{lineNo} ROUND_RAW floor({hex64 am},{repr ae})" (ufp64Floor a) flM flE flD
+    checkOutput s!"L{lineNo} ROUND_RAW ceil({hex64 am},{repr ae})" (ufp64Ceil a) ceM ceE ceD
+    checkOutput s!"L{lineNo} ROUND_RAW ldexp({hex64 am},{repr ae},{nInt})" (ufp64Ldexp a nBV) ldM ldE ldD
+    return { st with total := st.total + 1 }
+  | "CVT_FROM_I32" | "CVT_FROM_U32" | "CVT_FROM_F32" =>
+    let k ← parseHexBV32 parts[1]!
+    let gm ← parseHexBV64 parts[2]!
+    let ge ← f32BitsToExp (← parseHexBV32 parts[3]!)
+    let gd ← parseHexBV64 parts[4]!
+    let res :=
+      match op with
+      | "CVT_FROM_I32" => ufp64FromInt k
+      | "CVT_FROM_U32" => ufp64FromUint k
+      | _              => ufp64FromFloat k
+    checkOutput s!"L{lineNo} {op}({hex32 k})" res gm ge gd
+    return { st with total := st.total + 1 }
+  | "CVT_FROM_I64" | "CVT_FROM_U64" =>
+    let k ← parseHexBV64 parts[1]!
+    let gm ← parseHexBV64 parts[2]!
+    let ge ← f32BitsToExp (← parseHexBV32 parts[3]!)
+    let gd ← parseHexBV64 parts[4]!
+    let res :=
+      match op with
+      | "CVT_FROM_I64" => ufp64FromInt64 k
+      | _              => ufp64FromUint64 k false
+    checkOutput s!"L{lineNo} {op}({hex64 k})" res gm ge gd
+    return { st with total := st.total + 1 }
+  | "CVT_TO_RAW" =>
+    -- CVT_TO_RAW am ae i32 u32 i64 u64 f32
+    let am ← parseHexBV64 parts[1]!
+    let ae ← f32BitsToExp (← parseHexBV32 parts[2]!)
+    let gi32 ← parseHexBV32 parts[3]!
+    let gu32 ← parseHexBV32 parts[4]!
+    let gi64 ← parseHexBV64 parts[5]!
+    let gu64 ← parseHexBV64 parts[6]!
+    let gf32 ← parseHexBV32 parts[7]!
+    let a : Ufp64 := ⟨am, ae⟩
+    let li32 := ufp64ToIntTrunc a
+    let lu32 := ufp64ToUintTrunc a
+    let li64 := ufp64ToInt64Trunc a
+    let lu64 := ufp64ToUint64Trunc a
+    let lf32 := ufp64ToFloat a
+    if li32 != gi32 then
+      throw s!"L{lineNo} CVT_TO_RAW({hex64 am},{repr ae}) i32: lean={hex32 li32} gpu={hex32 gi32}"
+    if lu32 != gu32 then
+      throw s!"L{lineNo} CVT_TO_RAW({hex64 am},{repr ae}) u32: lean={hex32 lu32} gpu={hex32 gu32}"
+    if li64 != gi64 then
+      throw s!"L{lineNo} CVT_TO_RAW({hex64 am},{repr ae}) i64: lean={hex64 li64} gpu={hex64 gi64}"
+    if lu64 != gu64 then
+      throw s!"L{lineNo} CVT_TO_RAW({hex64 am},{repr ae}) u64: lean={hex64 lu64} gpu={hex64 gu64}"
+    if !bitsEq32B lf32 gf32 then
+      throw s!"L{lineNo} CVT_TO_RAW({hex64 am},{repr ae}) f32: lean={hex32 lf32} gpu={hex32 gf32}"
+    return { st with total := st.total + 1 }
   | _ => throw s!"L{lineNo}: unknown op '{op}'"
 
 end Ufp64Verify
@@ -337,5 +474,8 @@ def main (args : List String) : IO UInt32 := do
     | .error err =>
       IO.eprintln s!"FAIL: {err}"
       return 1
+  if st.total == 0 then
+    IO.eprintln "FAIL: no vectors in input"
+    return 1
   IO.println s!"PASS: {st.total} vectors verified ({st.seedsChecked} MUFU seeds checked, {st.chainsChecked} unpacked chains checked)"
   return 0

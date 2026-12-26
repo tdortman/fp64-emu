@@ -1586,4 +1586,885 @@ theorem ufp64Fma_correct (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
              (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) :=
   (ufp64Fma_spec P hP a b c ha hb hc warpCold1 warpCold2 hw1 hw2).2
 
+/-! ## `amt >= 21`, `mul_hi96_presplit`, and inline exact-tie FMA proofs -/
+
+/-- Exact equivalence between `((hi + 2048) < 4096)` and `bfind.shiftamt.s32(hi) >= 21`,
+proving the `amt >= 21u` deep-cancellation check in `detail/ufp64/fma.cuh`. -/
+theorem deep_fma_iff_amt_ge21 (hi : BitVec 32) :
+    (hi + 2048#32).toNat < 4096 ↔ (ptxBfindShiftAmtS32 hi).toNat ≥ 21 := by
+  by_cases h0 : hi = 0#32
+  · subst h0; decide
+  · by_cases hm1 : hi = -1#32
+    · subst hm1; decide
+    · have hspec := ptxBfindShiftAmtS32_spec hi h0 hm1
+      have hk_lo : 1 ≤ (ptxBfindShiftAmtS32 hi).toNat := hspec.1
+      have hk_hi : (ptxBfindShiftAmtS32 hi).toNat ≤ 31 := hspec.2.1
+      have hlt := hi.isLt
+      have hc := BitVec.toInt_eq_toNat_cond hi
+      have hadd : (hi + 2048#32).toNat < 4096 ↔ -(2048 : Int) ≤ hi.toInt ∧ hi.toInt < 2048 := by
+        rw [BitVec.toNat_add, show (2048#32).toNat = 2048 by decide]
+        split at hc <;> omega
+      rw [hadd]
+      have hnz : hi.toInt ≠ 0 := by
+        intro hz; apply h0; apply BitVec.eq_of_toInt_eq; simpa using hz
+      by_cases hpos : hi.toInt > 0
+      · have hb := hspec.2.2.1 hpos
+        constructor
+        · intro ⟨_, hhi⟩
+          by_cases hge : (ptxBfindShiftAmtS32 hi).toNat ≥ 21
+          · exact hge
+          · exfalso
+            have hpow : (2048 : Int) ≤ (2 ^ (31 - (ptxBfindShiftAmtS32 hi).toNat) : Int) := by
+              have := two_pow_le (i := 11) (j := 31 - (ptxBfindShiftAmtS32 hi).toNat) (by omega)
+              simpa using this
+            omega
+        · intro hge
+          have hpow : (2 ^ (32 - (ptxBfindShiftAmtS32 hi).toNat) : Int) ≤ 2048 := by
+            have := two_pow_le (i := 32 - (ptxBfindShiftAmtS32 hi).toNat) (j := 11) (by omega)
+            simpa using this
+          omega
+      · have hneg : hi.toInt < 0 := by omega
+        have hb := hspec.2.2.2 hneg
+        constructor
+        · intro ⟨hlo, _⟩
+          by_cases hge : (ptxBfindShiftAmtS32 hi).toNat ≥ 21
+          · exact hge
+          · exfalso
+            have hpow : (2048 : Int) ≤ (2 ^ (31 - (ptxBfindShiftAmtS32 hi).toNat) : Int) := by
+              have := two_pow_le (i := 11) (j := 31 - (ptxBfindShiftAmtS32 hi).toNat) (by omega)
+              simpa using this
+            omega
+        · intro hge
+          have hpow : (2 ^ (32 - (ptxBfindShiftAmtS32 hi).toNat) : Int) ≤ 2048 := by
+            have := two_pow_le (i := 32 - (ptxBfindShiftAmtS32 hi).toNat) (j := 11) (by omega)
+            simpa using this
+          omega
+
+/-- Exact model of `ptx::mul_hi96_presplit` (used by `fma_presplit` / bit-exact DGEMM). -/
+def ufp64MulHi96Presplit (a0 a1 b0 b1 : BitVec 32) : Product96 :=
+  let mid := sext32to64 (mulHiS32 a0 b0) + mulWideS32 a1 b0 + mulWideS32 a0 b1
+  let top := sext32to64 (hi32 mid) + mulWideS32 a1 b1
+  ⟨top, lo32 mid⟩
+
+/-- `mul_hi96_presplit` with balanced split limbs is bit-identical to `ufp64MulHi96`. -/
+theorem ufp64MulHi96Presplit_eq (a b : BitVec 64) :
+    ufp64MulHi96Presplit (lo32 a) (hi32 (a + 0x80000000#64))
+      (lo32 b) (hi32 (b + 0x80000000#64)) = ufp64MulHi96 a b := rfl
+
+/-- Cold-path reconstruction `(int64_t(a1) << 32) + int64_t(a0)` recovers `a` bit-for-bit. -/
+theorem ufp64PresplitReconstruct (a : BitVec 64)
+    (hlo : -(2 ^ 61 : Int) ≤ a.toInt) (hhi : a.toInt ≤ (2 ^ 61 : Int)) :
+    let a0 := lo32 a
+    let a1 := hi32 (a + 0x80000000#64)
+    (sext32to64 a1 <<< 32) + sext32to64 a0 = a := by
+  intro a0 a1
+  have hsp := balanced_split a hlo hhi
+  dsimp only at hsp
+  rcases hsp with ⟨heq, ha1_lo, ha1_hi⟩
+  have ⟨ha0_lo, ha0_hi⟩ := bv32_toInt_bounds a0
+  have hshl : (sext32to64 a1 <<< 32).toInt = a1.toInt * 2 ^ 32 := by
+    have h2 : ∀ v : BitVec 32, sext32to64 v <<< 32 = makeI64 0#32 v := by
+      intro v; apply BitVec.eq_of_toNat_eq
+      have h1 : (sext32to64 v).toInt = v.toInt := sext32to64_toInt v
+      have h3 : (sext32to64 v).toNat % 2 ^ 32 = v.toNat := by
+        have hvc := BitVec.toInt_eq_toNat_cond v
+        have hsc := BitVec.toInt_eq_toNat_cond (sext32to64 v)
+        have hvlt := v.isLt; have hslt := (sext32to64 v).isLt
+        split at hvc <;> split at hsc <;> omega
+      rw [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+      have hm := makeI64_toInt 0#32 v
+      have hmc := BitVec.toInt_eq_toNat_cond (makeI64 0#32 v)
+      have hvc := BitVec.toInt_eq_toNat_cond v
+      have hmlt := (makeI64 0#32 v).isLt; have hvlt := v.isLt
+      have hm_nat : (makeI64 0#32 v).toNat = v.toNat * 2 ^ 32 := by
+        split at hmc <;> split at hvc <;> simp at hm <;> omega
+      rw [hm_nat]
+      have h64 : (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 := by decide
+      rw [h64, Nat.mul_mod_mul_right, h3]
+    rw [h2 a1, makeI64_toInt]; simp
+  have hsext : (sext32to64 a0).toInt = a0.toInt := sext32to64_toInt a0
+  apply BitVec.eq_of_toInt_eq
+  rw [bv64_add_toInt (by rw [hshl, hsext]; dsimp [a0, a1] at *; omega)
+        (by rw [hshl, hsext]; dsimp [a0, a1] at *; omega), hshl, hsext]
+  exact heq.symm
+
+/-- Inline exact-tie guard from `detail/ufp64/fma.cuh`. -/
+def ufp64FmaExactTieCond (a b : Ufp64) (x : Product96) (sf : BitVec 64 × BitVec 32)
+    (e : Exp) (n : Nat) (swap : Bool) : Bool :=
+  let hi := hi32 sf.1
+  let amt := ptxBfindShiftAmtS32 hi
+  let s : Nat := (amt - 2#32).toNat
+  let r_exp := e.add (.finite (1 - (s : Int)))
+  decide (amt.toNat < 21) && r_exp.absLt 1022 &&
+    (lo32 a.m == 0#32 || lo32 b.m == 0#32) && decide (n ≤ 32) &&
+    (!swap || x.mid == 0#32)
+
+/-- Inline exact-tie resolution from `detail/ufp64/fma.cuh`. -/
+def ufp64FmaExactTieResolve (sf : BitVec 64 × BitVec 32) (e : Exp) : Ufp64 :=
+  let r0 := ufp64FmaPack sf e
+  let hi := hi32 sf.1
+  let lo := lo32 sf.1
+  let amt := ptxBfindShiftAmtS32 hi
+  let guard := ptxFunnelShl sf.2 lo (amt.toNat + 10)
+  let exactTie := ((guard &&& 0x001FFFFF#32) == 0x00100000#32) &&
+                  ((sf.2 <<< (amt.toNat + 10)) == 0#32)
+  if exactTie then ⟨r0.m &&& ~~~0x100#64, r0.exp⟩ else r0
+
+def ufp64FmaFastExactTieColdOf (sf : BitVec 64 × BitVec 32) (e : Exp) : Bool :=
+  let r0 := ufp64FmaPack sf e
+  let hi := hi32 sf.1
+  let lo := lo32 sf.1
+  let amt := ptxBfindShiftAmtS32 hi
+  let guard := ptxFunnelShl sf.2 lo (amt.toNat + 10)
+  let ambiguous := (((guard + 1#32) ^^^ 0x00100000#32) &&& 0x001FFFFE#32) == 0#32
+  ambiguous || decide (amt.toNat ≥ 21) || !(r0.exp.absLt 1022)
+
+def ufp64FmaFastExactTieAux (P : Policy) (a b c : Ufp64) (x : Product96)
+    (sf : BitVec 64 × BitVec 32) (e : Exp) (n : Nat) (swap : Bool) : Ufp64 :=
+  if ufp64FmaFastExactTieColdOf sf e then
+    if ufp64FmaExactTieCond a b x sf e n swap then
+      ufp64FmaExactTieResolve sf e
+    else
+      ufp64FromDouble ((Spec.fma P Format.binary64 .nearestEven
+        (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1)
+  else ufp64FmaPack sf e
+
+private theorem ufp64FmaFastExactTieAux_cold_tie {P : Policy} {a b c : Ufp64} {x : Product96}
+    {sf : BitVec 64 × BitVec 32} {e : Exp} {n : Nat} {swap : Bool}
+    (hc : ufp64FmaFastExactTieColdOf sf e = true)
+    (ht : ufp64FmaExactTieCond a b x sf e n swap = true) :
+    ufp64FmaFastExactTieAux P a b c x sf e n swap = ufp64FmaExactTieResolve sf e := by
+  unfold ufp64FmaFastExactTieAux; simp [hc, ht]
+
+private theorem ufp64FmaFastExactTieAux_cold_fb {P : Policy} {a b c : Ufp64} {x : Product96}
+    {sf : BitVec 64 × BitVec 32} {e : Exp} {n : Nat} {swap : Bool}
+    (hc : ufp64FmaFastExactTieColdOf sf e = true)
+    (ht : ufp64FmaExactTieCond a b x sf e n swap = false) :
+    ufp64FmaFastExactTieAux P a b c x sf e n swap =
+    ufp64FromDouble ((Spec.fma P Format.binary64 .nearestEven
+      (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) := by
+  unfold ufp64FmaFastExactTieAux; simp [hc, ht]
+
+private theorem ufp64FmaFastExactTieAux_fast {P : Policy} {a b c : Ufp64} {x : Product96}
+    {sf : BitVec 64 × BitVec 32} {e : Exp} {n : Nat} {swap : Bool}
+    (hc : ufp64FmaFastExactTieColdOf sf e = false) :
+    ufp64FmaFastExactTieAux P a b c x sf e n swap = ufp64FmaPack sf e := by
+  unfold ufp64FmaFastExactTieAux; simp [hc]
+
+/-- Exact model of `detail/ufp64/fma.cuh` with `amt >= 21` and inline exact-tie resolution. -/
+def ufp64FmaFastExactTie (P : Policy) (a b c : Ufp64) : Ufp64 :=
+  let x := ufp64MulHi96 a.m b.m
+  let p := x.top
+  let p_exp := (a.exp.add b.exp).add (.finite 4)
+  let diff := p_exp.sub c.exp
+  let swap := diff.lt (.finite 0)
+  let n := diff.shiftCount
+  let small := if swap then p else c.m
+  let big := if swap then c.m else p
+  let sf := ufp64Fma96Sum big small x.mid n swap
+  let e := p_exp.maxNaN c.exp
+  ufp64FmaFastExactTieAux P a b c x sf e n swap
+
+private theorem mul_exact_low_zero_of_lo32_zero (a b : BitVec 64)
+    (h : lo32 a = 0#32 ∨ lo32 b = 0#32) :
+    (ufp64MulExact a b).low = 0#32 := by
+  dsimp only [ufp64MulExact, mulWideS32]
+  rcases h with ha0 | hb0
+  · rw [ha0]; simp [show (0#32).toInt = 0 by decide]; decide
+  · rw [hb0]; simp [show (0#32).toInt = 0 by decide]; decide
+
+private theorem clear_bit8_fma_toInt (rm : BitVec 64)
+    (hlo : -(2 ^ 61 : Int) ≤ rm.toInt) (hhi : rm.toInt ≤ (2 ^ 61 : Int))
+    (h256 : 256 ∣ rm.toInt.natAbs) :
+    (rm &&& ~~~0x100#64).toInt =
+      if (rm.toInt / 256) % 2 = 0 then rm.toInt else rm.toInt - 256 := by
+  have hlow : (rm &&& 0xFF#64) = 0#64 := (ufp64_low8_zero_iff rm).mpr h256
+  have hclr : ∀ x : BitVec 64, (x &&& 0xFF#64) = 0#64 →
+      (x &&& ~~~0x100#64).toNat = (x.toNat / 512) * 512 := by
+    intro x hx
+    have hbv : (x &&& ~~~0x100#64) = (x >>> 9) <<< 9 := by bv_decide
+    rw [hbv, BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+    have hlt : x.toNat < 2 ^ 64 := x.isLt
+    have h512 : x.toNat / 512 * 512 < 2 ^ 64 := by omega
+    simpa using Nat.mod_eq_of_lt h512
+  have hcn := hclr rm hlow
+  have hrm := BitVec.toInt_eq_toNat_cond rm
+  have hcm := BitVec.toInt_eq_toNat_cond (rm &&& ~~~0x100#64)
+  rw [hcn] at hcm
+  split at hrm <;> split at hcm <;> split <;> omega
+
+private theorem shl32_eq_zero_iff_mod (f : BitVec 32) {k : Nat} (hk1 : 1 ≤ k) (hk31 : k ≤ 31) :
+    (f <<< k = 0#32) ↔ f.toNat % 2 ^ (32 - k) = 0 := by
+  have hiff : (f <<< k = 0#32) ↔ (f <<< k).toNat = (0#32).toNat :=
+    ⟨fun h => congrArg BitVec.toNat h, BitVec.eq_of_toNat_eq⟩
+  rw [hiff, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, BitVec.toNat_ofNat]
+  have h32 : 2 ^ 32 = 2 ^ (32 - k) * 2 ^ k := by rw [← Nat.pow_add]; congr 1; omega
+  have hmod : (f.toNat * 2 ^ k) % (2 ^ (32 - k) * 2 ^ k) = (f.toNat % 2 ^ (32 - k)) * 2 ^ k :=
+    Nat.mul_mod_mul_right (2 ^ k) f.toNat (2 ^ (32 - k))
+  rw [h32, hmod]
+  have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
+  simp [Nat.mul_eq_zero]
+
+/-- Pure integer-to-rational exact-tie rounding step, isolated from bitvector expressions
+so `roundBits_ufp64` never unfolds `ptxFunnelShl` or `ptxBfindShiftAmtS32`. -/
+private theorem fma_exact_tie_from_X (rm : BitVec 64) (X Q e_r : Int) (q : Rat)
+    (hrm_lo : 2 ^ 60 ≤ rm.toInt.natAbs) (hrm_hi : rm.toInt.natAbs ≤ 2 ^ 61)
+    (hrm_low : (rm &&& 0xFF#64) = 0#64) (hrm_Q : rm.toInt = Q * 256)
+    (her_lo : -1022 ≤ e_r) (her_hi : e_r ≤ 1022)
+    (hX_b : ((2 ^ 93 : Int) ≤ X ∧ X < (2 ^ 94 : Int) ∧ 0 < Q) ∨
+            (-(2 ^ 94 : Int) ≤ X ∧ X < -(2 ^ 93 : Int) ∧ Q < 0))
+    (hdist : (-(2 ^ 40 : Int) < (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 ∧
+              (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 < 2 ^ 40) ∨
+             (((X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 = -(2 ^ 40 : Int) ∨
+               (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 = 2 ^ 40) ∧ Q.natAbs % 2 = 0))
+    (hq_X : q = (X : Rat) / ((2 ^ 41 : Nat) : Rat) * (2 : Rat) ^ (e_r - 52)) :
+    q ≠ 0 ∧ (IEEEFloat.roundBits Format.binary64 .nearestEven q).1 = ufp64ToDouble ⟨rm, .finite e_r⟩ := by
+  have hpow_er_pos : (0 : Rat) < (2 : Rat) ^ (e_r - 52) := RoundInterval.zpow_pos' (by decide) _
+  have h241_pos : (0 : Rat) < ((2 ^ 41 : Nat) : Rat) := Rat.natCast_pos.mpr (Nat.two_pow_pos 41)
+  have hq_sign : (0 < rm.toInt ∧ 0 < q) ∨ (rm.toInt < 0 ∧ q < 0) := by
+    rcases hX_b with ⟨hX_lo, _, hQp⟩ | ⟨_, hX_hi, hQn⟩
+    · left
+      refine ⟨by omega, ?_⟩
+      rw [hq_X, Rat.div_def]
+      have hXp : (0 : Rat) < (X : Rat) := by exact_mod_cast (by omega : (0 : Int) < X)
+      exact Rat.mul_pos (Rat.mul_pos hXp (Rat.inv_pos.mpr h241_pos)) hpow_er_pos
+    · right
+      refine ⟨by omega, ?_⟩
+      rw [hq_X, Rat.div_def]
+      have hXp : (0 : Rat) < ((-X : Int) : Rat) := by exact_mod_cast (by omega : (0 : Int) < -X)
+      have hpos := Rat.mul_pos (Rat.mul_pos hXp (Rat.inv_pos.mpr h241_pos)) hpow_er_pos
+      have hneg_eq : (X : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ * (2 : Rat) ^ (e_r - 52) =
+          -((-X : Int) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ * (2 : Rat) ^ (e_r - 52) := by
+        rw [Rat.intCast_neg, Rat.neg_neg]
+      grind
+  have hq_nz : q ≠ 0 := by
+    rcases hq_sign with ⟨_, hp⟩ | ⟨_, hn⟩
+    · exact Rat.ne_of_gt hp
+    · exact Rat.ne_of_lt hn
+  refine ⟨hq_nz, ?_⟩
+  apply roundBits_ufp64 hrm_lo hrm_hi hrm_low her_lo her_hi hq_sign
+  dsimp only
+  let S : Nat := rm.toInt.natAbs / 256
+  let x : Rat := (if q < 0 then -q else q) / (2 : Rat) ^ (e_r - 52)
+  have hS_eq : S = Q.natAbs := by
+    dsimp only [S]; rw [hrm_Q, Int.natAbs_mul]
+    exact Nat.mul_div_cancel _ (by decide : 0 < 256)
+  have hx_eq : x = ((X.natAbs : Int) : Rat) / ((2 ^ 41 : Nat) : Rat) := by
+    have hdiv_er : q / (2 : Rat) ^ (e_r - 52) = (X : Rat) / ((2 ^ 41 : Nat) : Rat) := by
+      rw [hq_X, Rat.div_def, Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt hpow_er_pos), Rat.mul_one]
+    rcases hX_b with ⟨hX_lo, _, hQp⟩ | ⟨_, hX_hi, hQn⟩
+    · have hqp : 0 < q := by rcases hq_sign with ⟨_, hp⟩ | ⟨hn, _⟩; exact hp; omega
+      have hqn : ¬(q < 0) := Rat.not_lt.mpr (Rat.le_of_lt hqp)
+      dsimp only [x]; rw [ite_eq_right hqn, hdiv_er]
+      have : (X.natAbs : Int) = X := by omega
+      rw [this]
+    · have hqn : q < 0 := by rcases hq_sign with ⟨hp, _⟩ | ⟨_, hn⟩; omega; exact hn
+      dsimp only [x]; rw [ite_eq_left hqn]
+      have hneg : -q / (2 : Rat) ^ (e_r - 52) = -(q / (2 : Rat) ^ (e_r - 52)) := by
+        rw [Rat.div_def, Rat.div_def, Rat.neg_mul]
+      rw [hneg, hdiv_er, Rat.div_def, ← Rat.neg_mul, ← Rat.div_def]
+      have : (X.natAbs : Int) = -X := by omega
+      rw [this, Rat.intCast_neg]
+  have h241_inv_pos : (0 : Rat) < ((2 ^ 41 : Nat) : Rat)⁻¹ := Rat.inv_pos.mpr h241_pos
+  have hmul_le_r : ∀ (u v w : Rat), u ≤ v → 0 ≤ w → u * w ≤ v * w := fun u v w h hw => by
+    by_cases he : u = v
+    · rw [he]; exact Rat.le_refl
+    · by_cases hw0 : w = 0
+      · rw [hw0, Rat.mul_zero, Rat.mul_zero]; exact Rat.le_refl
+      · have hpos := Rat.mul_pos (by grind : 0 < v - u) (by grind : 0 < w)
+        grind
+  have hmul_lt_r : ∀ (u v w : Rat), u < v → 0 < w → u * w < v * w := fun u v w h hw => by
+    have hpos := Rat.mul_pos (by grind : 0 < v - u) hw
+    grind
+  have hlo_252 : ((2 ^ 52 : Nat) : Rat) ≤ x := by
+    rw [hx_eq, Rat.div_def]
+    have h1 : (((2 ^ 52 : Nat) * (2 ^ 41 : Nat) : Nat) : Rat) ≤ ((X.natAbs : Nat) : Rat) := by
+      have : 2 ^ 52 * 2 ^ 41 ≤ X.natAbs := by rcases hX_b with ⟨_, _, _⟩ | ⟨_, _, _⟩ <;> omega
+      exact_mod_cast this
+    rw [Rat.natCast_mul] at h1
+    have h1' : ((2 ^ 52 : Nat) : Rat) * ((2 ^ 41 : Nat) : Rat) ≤ ((X.natAbs : Int) : Rat) := by
+      rwa [Rat.intCast_natCast]
+    have h3 := hmul_le_r _ _ _ h1' (Rat.le_of_lt h241_inv_pos)
+    rwa [Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt h241_pos), Rat.mul_one] at h3
+  have hhi_253 : x ≤ ((2 ^ 53 : Nat) : Rat) := by
+    rw [hx_eq, Rat.div_def]
+    have h1 : ((X.natAbs : Nat) : Rat) ≤ (((2 ^ 53 : Nat) * (2 ^ 41 : Nat) : Nat) : Rat) := by
+      have : X.natAbs ≤ 2 ^ 53 * 2 ^ 41 := by rcases hX_b with ⟨_, _, _⟩ | ⟨_, _, _⟩ <;> omega
+      exact_mod_cast this
+    rw [Rat.natCast_mul] at h1
+    have h1' : ((X.natAbs : Int) : Rat) ≤ ((2 ^ 53 : Nat) : Rat) * ((2 ^ 41 : Nat) : Rat) := by
+      rwa [Rat.intCast_natCast]
+    have h3 := hmul_le_r _ _ _ h1' (Rat.le_of_lt h241_inv_pos)
+    rwa [Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt h241_pos), Rat.mul_one] at h3
+  have h1_40 : ((2 ^ 40 : Int) : Rat) = ((2 ^ 40 : Nat) : Rat) := by
+    rw [Rat.intCast_pow, show ((2 : Int) : Rat) = ((2 : Nat) : Rat) from rfl, Rat.natCast_pow]
+  have h1_41 : ((2 ^ 41 : Int) : Rat) = ((2 ^ 41 : Nat) : Rat) := by
+    rw [Rat.intCast_pow, show ((2 : Int) : Rat) = ((2 : Nat) : Rat) from rfl, Rat.natCast_pow]
+  have hhalf_eq : (1 / 2 : Rat) = ((2 ^ 40 : Int) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ := by
+    have h41_2 : ((2 ^ 41 : Nat) : Rat) = 2 * ((2 ^ 40 : Int) : Rat) := by
+      have hn : (2 ^ 41 : Nat) = 2 * 2 ^ 40 := by rw [Nat.mul_comm, ← Nat.pow_succ]
+      rw [hn, Rat.natCast_mul, show ((2 : Nat) : Rat) = 2 from rfl, h1_40]
+    have h2ne : (2 : Rat) ≠ 0 := by decide
+    rw [Rat.div_def, Rat.one_mul]
+    have hmul : (2 : Rat)⁻¹ * ((2 ^ 41 : Nat) : Rat) = ((2 ^ 40 : Int) : Rat) := by
+      rw [h41_2, ← Rat.mul_assoc, Rat.inv_mul_cancel _ h2ne, Rat.one_mul]
+    rw [← hmul, Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt h241_pos), Rat.mul_one]
+  have hsub_x : (S : Rat) - 1 / 2 =
+      (((S : Int) * 2 ^ 41 - 2 ^ 40 : Int) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ := by
+    rw [hhalf_eq, Rat.intCast_sub, Rat.intCast_mul, Rat.intCast_natCast, h1_41]
+    have hmul : (S : Rat) = (S : Rat) * ((2 ^ 41 : Nat) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ := by
+      rw [Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt h241_pos), Rat.mul_one]
+    grind
+  have hadd_x : (S : Rat) + 1 / 2 =
+      (((S : Int) * 2 ^ 41 + 2 ^ 40 : Int) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ := by
+    rw [hhalf_eq, Rat.intCast_add, Rat.intCast_mul, Rat.intCast_natCast, h1_41]
+    have hmul : (S : Rat) = (S : Rat) * ((2 ^ 41 : Nat) : Rat) * ((2 ^ 41 : Nat) : Rat)⁻¹ := by
+      rw [Rat.mul_assoc, Rat.mul_inv_cancel _ (Rat.ne_of_gt h241_pos), Rat.mul_one]
+    grind
+  rw [← hS_eq] at hdist
+  have hne_pair : ((S : Rat) - 1 / 2 < x ∧ x < (S : Rat) + 1 / 2) ∨
+      ((x = (S : Rat) - 1 / 2 ∨ x = (S : Rat) + 1 / 2) ∧ S % 2 = 0) := by
+    rcases hdist with ⟨h1, h2⟩ | ⟨h12, hev⟩
+    · left
+      rw [hx_eq, hsub_x, hadd_x, Rat.div_def]
+      have h1i : (S : Int) * 2 ^ 41 - 2 ^ 40 < (X.natAbs : Int) := by omega
+      have h2i : (X.natAbs : Int) < (S : Int) * 2 ^ 41 + 2 ^ 40 := by omega
+      have h1r : (((S : Int) * 2 ^ 41 - 2 ^ 40 : Int) : Rat) < ((X.natAbs : Int) : Rat) :=
+        Rat.intCast_lt_intCast.mpr h1i
+      have h2r : ((X.natAbs : Int) : Rat) < (((S : Int) * 2 ^ 41 + 2 ^ 40 : Int) : Rat) :=
+        Rat.intCast_lt_intCast.mpr h2i
+      exact ⟨hmul_lt_r _ _ _ h1r h241_inv_pos, hmul_lt_r _ _ _ h2r h241_inv_pos⟩
+    · right
+      refine ⟨?_, hev⟩
+      rcases h12 with hm | hp
+      · left; rw [hx_eq, hsub_x, Rat.div_def]; congr 1
+        have hi : (X.natAbs : Int) = (S : Int) * 2 ^ 41 - 2 ^ 40 := by omega
+        exact congrArg (fun z : Int => (z : Rat)) hi
+      · right; rw [hx_eq, hadd_x, Rat.div_def]; congr 1
+        have hi : (X.natAbs : Int) = (S : Int) * 2 ^ 41 + 2 ^ 40 := by omega
+        exact congrArg (fun z : Int => (z : Rat)) hi
+  by_cases hSlt : S < 2 ^ 53
+  · rw [ite_eq_left hSlt]
+    refine ⟨hne_pair, fun _ => ?_⟩
+    change ((2 ^ 52 : Nat) : Rat) - 1 / 4 ≤ x
+    have h4 : (0 : Rat) < 1 / 4 := by grind
+    grind
+  · rw [ite_eq_right hSlt]
+    have hSeq : S = 2 ^ 53 := by dsimp only [S]; omega
+    have hne_pair' := hne_pair
+    rw [hSeq] at hne_pair'
+    change ((2 ^ 53 : Nat) : Rat) - 1 / 2 ≤ x ∧ x ≤ ((2 ^ 53 : Nat) : Rat) + 1
+    rcases hne_pair' with ⟨hlo, _⟩ | ⟨h12, _⟩
+    · exact ⟨Rat.le_of_lt hlo, by grind⟩
+    · rcases h12 with hm | hp
+      · exact ⟨by rw [hm]; exact Rat.le_refl, by grind⟩
+      · exact ⟨by rw [hp]; grind, by grind⟩
+
+/-- Exact zero-shortfall rounding theorem for the inline exact-tie branch in `fma.cuh`. -/
+private theorem fma_exact_tie_core (sf : BitVec 64 × BitVec 32) (e : Int) (q : Rat)
+    (hsum_lo : -(2 ^ 62 : Int) < sf.1.toInt) (hsum_hi : sf.1.toInt < (2 ^ 62 : Int))
+    (hamt_lt : (ptxBfindShiftAmtS32 (hi32 sf.1)).toNat < 21)
+    (hrange : ((ufp64FmaPack sf (.finite e)).exp.absLt 1022) = true)
+    (hq_exact : ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (e - 92) = q) :
+    let r := ufp64FmaExactTieResolve sf (.finite e)
+    r.Valid ∧ q ≠ 0 ∧
+    (IEEEFloat.roundBits Format.binary64 .nearestEven q).1 = ufp64ToDouble r := by
+  have hnd : ¬((hi32 sf.1 + 2048#32).toNat < 4096) := by
+    rw [deep_fma_iff_amt_ge21]; omega
+  have hnb := fma_norm_bounds sf.1 sf.2 hsum_lo hsum_hi hnd
+  dsimp only at hnb
+  rcases hnb with ⟨hk_lo, hk_hi, hs_eq, hs_le18, hM_eq, hg_mod, hW_cases⟩
+  let hi := hi32 sf.1
+  let lo := lo32 sf.1
+  let amt := ptxBfindShiftAmtS32 hi
+  let s : Nat := (amt - 2#32).toNat
+  let W : Int := sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int)
+  let X : Int := W * (2 ^ s : Int)
+  let M : BitVec 64 := makeI64 (ptxFunnelShl sf.2 lo s) (ptxFunnelShl lo hi s)
+  let g : BitVec 32 := ptxFunnelShl sf.2 lo (amt.toNat + 10)
+  let e_r : Int := e + (1 - (s : Int))
+  have her_b : -1022 < e_r ∧ e_r < 1022 := by
+    unfold ufp64FmaPack at hrange
+    simpa [Exp.add, Exp.absLt, e_r, s, amt, hi] using hrange
+  have hM_bounds : (2 ^ 61 : Int) ≤ M.toInt ∧ M.toInt < (2 ^ 62 : Int) ∨
+      -(2 ^ 62 : Int) ≤ M.toInt ∧ M.toInt < -(2 ^ 61 : Int) := by
+    rcases hW_cases with ⟨_, _, h1, h2⟩ | ⟨_, _, h1, h2⟩
+    · exact Or.inl ⟨h1, h2⟩
+    · exact Or.inr ⟨h1, h2⟩
+  have hrm0 := fmaRoundMant_spec (ptxFunnelShl sf.2 lo s) (ptxFunnelShl lo hi s) hM_bounds
+  rcases hrm0 with ⟨hrm0_eq, hrm0_lo, hrm0_hi, hrm0_low⟩
+  let rm0 : BitVec 64 := ufp64FmaRoundMant (ptxFunnelShl sf.2 lo s) (ptxFunnelShl lo hi s)
+  let Q0 : Int := (M.toInt + 256) / 512
+  have hM_div : M.toInt = X / 2 ^ 32 := hM_eq
+  have hQ0_X : Q0 = (X + 2 ^ 40) / 2 ^ 41 := by
+    change (M.toInt + 256) / 512 = (X + 2 ^ 40) / 2 ^ 41
+    rw [hM_div]; omega
+  -- Exact remainder `rem41 = X % 2^41` characterization!
+  have h20s_eq : 32 - (amt.toNat + 10) = 20 - s := by
+    change 32 - ((ptxBfindShiftAmtS32 (hi32 sf.1)).toNat + 10) =
+           20 - (ptxBfindShiftAmtS32 (hi32 sf.1) - 2#32).toNat
+    omega
+  have hX_mod_20 : X % 2 ^ 20 = ((sf.2.toNat % 2 ^ (20 - s) : Nat) : Int) * (2 ^ s : Int) := by
+    have hfl : sf.2.toNat < 2 ^ 32 := sf.2.isLt
+    have hW_mod : W % 2 ^ 32 = (sf.2.toNat : Int) := by dsimp only [W]; omega
+    have h20 : (2 ^ 20 : Int) = (2 ^ (20 - s) : Int) * (2 ^ s : Int) := by
+      rw [← Int.pow_add]; congr 1; dsimp only [s, amt, hi]; omega
+    have hmul : (W * (2 ^ s : Int)) % ((2 ^ (20 - s) : Int) * (2 ^ s : Int)) =
+        (W % (2 ^ (20 - s) : Int)) * (2 ^ s : Int) := by
+      have h2s_pos : (0 : Int) < (2 ^ s : Int) := Int.pow_pos (by decide : (0 : Int) < 2)
+      have h := Int.mul_emod_mul_of_pos W (2 ^ (20 - s) : Int) h2s_pos
+      simpa [Int.mul_comm] using h
+    have hW_sub : W % (2 ^ (20 - s) : Int) = ((sf.2.toNat % 2 ^ (20 - s) : Nat) : Int) := by
+      have hdiv : (2 ^ 32 : Int) = (2 ^ (20 - s) : Int) * (2 ^ (12 + s) : Int) := by
+        rw [← Int.pow_add]; congr 1; dsimp only [s, amt, hi]; omega
+      have h1 : W % (2 ^ (20 - s) : Int) = (W % 2 ^ 32) % (2 ^ (20 - s) : Int) := by
+        have h2 : W = (W / 2 ^ 32) * 2 ^ 32 + W % 2 ^ 32 := by omega
+        have h3 : (W / 2 ^ 32) * 2 ^ 32 = (2 ^ (20 - s) : Int) * ((W / 2 ^ 32) * (2 ^ (12 + s) : Int)) := by
+          rw [hdiv]; grind
+        have h4 : W = (2 ^ (20 - s) : Int) * ((W / 2 ^ 32) * (2 ^ (12 + s) : Int)) + W % 2 ^ 32 := by
+          rw [← h3]; exact h2
+        calc W % (2 ^ (20 - s) : Int)
+            = ((2 ^ (20 - s) : Int) * ((W / 2 ^ 32) * (2 ^ (12 + s) : Int)) + W % 2 ^ 32) % (2 ^ (20 - s) : Int) :=
+              congrArg (· % (2 ^ (20 - s) : Int)) h4
+          _ = (W % 2 ^ 32) % (2 ^ (20 - s) : Int) := Int.mul_add_emod_self_left _ _ _
+      rw [h1, hW_mod]
+      have hnat_pow : (2 ^ (20 - s) : Int) = ((2 ^ (20 - s) : Nat) : Int) := by exact_mod_cast rfl
+      rw [hnat_pow, ← Int.natCast_emod]
+    change (W * (2 ^ s : Int)) % 2 ^ 20 = _
+    rw [h20, hmul, hW_sub]
+  have hX_rem41 : X % 2 ^ 41 =
+      ((g.toNat % 2 ^ 21 : Nat) : Int) * 2 ^ 20 + X % 2 ^ 20 := by
+    have h1 : (g.toNat : Int) % 2 ^ 21 = (X % 2 ^ 41) / 2 ^ 20 := hg_mod
+    have h2 : (X % 2 ^ 41) % 2 ^ 20 = X % 2 ^ 20 := by
+      have h41 : (2 ^ 41 : Int) = 2 ^ 20 * 2 ^ 21 := by decide
+      omega
+    have h3 : X % 2 ^ 41 = ((X % 2 ^ 41) / 2 ^ 20) * 2 ^ 20 + (X % 2 ^ 41) % 2 ^ 20 := by omega
+    rw [h3, ← h1, h2]
+    have h21 : (2 ^ 21 : Int) = ((2 ^ 21 : Nat) : Int) := by decide
+    rw [h21, ← Int.natCast_emod]
+  have hexactTie_iff :
+      (((g &&& 0x001FFFFF#32) == 0x00100000#32) && ((sf.2 <<< (amt.toNat + 10)) == 0#32)) = true ↔
+      X % 2 ^ 41 = 2 ^ 40 := by
+    have hg_and : (g &&& 0x001FFFFF#32).toNat = g.toNat % 2 ^ 21 := by
+      rw [BitVec.toNat_and, show (0x001FFFFF#32).toNat = 2 ^ 21 - 1 by decide,
+          Nat.and_two_pow_sub_one_eq_mod]
+    have hshl := shl32_eq_zero_iff_mod sf.2 (k := amt.toNat + 10)
+      (by dsimp only [amt, hi]; omega) (by dsimp only [amt, hi]; omega)
+    rw [h20s_eq] at hshl
+    simp only [Bool.and_eq_true, beq_iff_eq]
+    have hg_iff : (g &&& 0x001FFFFF#32 = 0x00100000#32) ↔ g.toNat % 2 ^ 21 = 2 ^ 20 := by
+      constructor
+      · intro h; have := congrArg BitVec.toNat h; rw [hg_and] at this; exact this
+      · intro h; apply BitVec.eq_of_toNat_eq; rw [hg_and, h]; decide
+    rw [hg_iff, hshl]
+    have hlt20 : 0 ≤ X % 2 ^ 20 ∧ X % 2 ^ 20 < 2 ^ 20 := by omega
+    have hpow_pos : (0 : Int) < (2 ^ s : Int) := Int.pow_pos (by decide : (0 : Int) < 2)
+    constructor
+    · rintro ⟨hg20, hf0⟩
+      rw [hX_rem41, hg20, hX_mod_20, hf0]; simp
+    · intro hx40
+      have hlo0 : X % 2 ^ 20 = 0 := by rw [hX_rem41] at hx40; omega
+      have hg20 : g.toNat % 2 ^ 21 = 2 ^ 20 := by rw [hX_rem41, hlo0] at hx40; omega
+      have hf0 : sf.2.toNat % 2 ^ (20 - s) = 0 := by
+        rw [hX_mod_20] at hlo0
+        have : ((sf.2.toNat % 2 ^ (20 - s) : Nat) : Int) = 0 := by
+          rcases Int.mul_eq_zero.mp hlo0 with h | h
+          · exact h
+          · omega
+        exact_mod_cast this
+      exact ⟨hg20, hf0⟩
+  -- Express `q` directly in terms of `X` and `e_r`!
+  have hq_X : q = (X : Rat) / ((2 ^ 41 : Nat) : Rat) * (2 : Rat) ^ (e_r - 52) := by
+    rw [← hq_exact]
+    have hpow_s : ((2 ^ s : Int) : Rat) = (2 : Rat) ^ (s : Int) := by
+      rw [Rat.intCast_pow, show ((2 : Int) : Rat) = ((2 : Nat) : Rat) from rfl,
+          ← Rat.natCast_pow, show (2 : Rat) = ((2 : Nat) : Rat) from rfl,
+          RoundInterval.zpow_natCast']
+    have h241_r : ((2 ^ 41 : Nat) : Rat) = (2 : Rat) ^ (41 : Int) := by
+      rw [show (41 : Int) = ((41 : Nat) : Int) from rfl,
+          show (2 : Rat) = ((2 : Nat) : Rat) from rfl, RoundInterval.zpow_natCast']
+    have h241_inv : ((2 ^ 41 : Nat) : Rat)⁻¹ = (2 : Rat) ^ (-41 : Int) := by
+      apply Rat.inv_eq_of_mul_eq_one
+      rw [h241_r, ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]; simp
+    change ((W : Int) : Rat) * (2 : Rat) ^ (e - 92) =
+           ((W * (2 ^ s : Int) : Int) : Rat) / ((2 ^ 41 : Nat) : Rat) * (2 : Rat) ^ (e + (1 - (s : Int)) - 52)
+    rw [Rat.intCast_mul, hpow_s, Rat.div_def, h241_inv, Rat.mul_assoc, Rat.mul_assoc,
+        ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2),
+        ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]
+    congr 2; omega
+  let exactTie : Bool :=
+    ((g &&& 0x001FFFFF#32) == 0x00100000#32) && ((sf.2 <<< (amt.toNat + 10)) == 0#32)
+  let rm : BitVec 64 := if exactTie then rm0 &&& ~~~0x100#64 else rm0
+  have hr_eq : ufp64FmaExactTieResolve sf (.finite e) = ⟨rm, .finite e_r⟩ := by
+    unfold ufp64FmaExactTieResolve ufp64FmaPack
+    dsimp only [Exp.add, exactTie, rm, rm0, e_r, g, s, amt, hi, lo]
+    split <;> rfl
+  have hrm0_eq' : rm0.toInt = Q0 * 256 := hrm0_eq
+  have hrm0_lo' : 2 ^ 60 ≤ rm0.toInt.natAbs := hrm0_lo
+  have hrm0_hi' : rm0.toInt.natAbs ≤ 2 ^ 61 := hrm0_hi
+  have hrm_toInt : rm.toInt =
+      if X % 2 ^ 41 = 2 ^ 40 then
+        if Q0 % 2 = 0 then Q0 * 256 else (Q0 - 1) * 256
+      else Q0 * 256 := by
+    have hclr := clear_bit8_fma_toInt rm0 (by omega) (by omega) (dvd_256_of_mul hrm0_eq')
+    have hdiv_rm0 : rm0.toInt / 256 = Q0 := by rw [hrm0_eq']; omega
+    rw [hdiv_rm0, hrm0_eq'] at hclr
+    dsimp only [rm]
+    by_cases ht : exactTie = true
+    · have hx40 : X % 2 ^ 41 = 2 ^ 40 := hexactTie_iff.mp ht
+      simp only [ht, hx40, ite_true, hclr]
+      split <;> omega
+    · have hx40 : X % 2 ^ 41 ≠ 2 ^ 40 := fun h => ht (hexactTie_iff.mpr h)
+      simp only [ht, hx40, Bool.false_eq_true, ite_false]
+      exact hrm0_eq'
+  let Q : Int := rm.toInt / 256
+  have hrm_Q : rm.toInt = Q * 256 := by
+    change rm.toInt = (rm.toInt / 256) * 256
+    rw [hrm_toInt]; split <;> (try split) <;> omega
+  have hrm_low : (rm &&& 0xFF#64) = 0#64 :=
+    (ufp64_low8_zero_iff rm).mpr (dvd_256_of_mul hrm_Q)
+  have hX_Q_dist :
+      (((2 ^ 93 : Int) ≤ X ∧ X < (2 ^ 94 : Int) ∧ 2 ^ 52 ≤ Q ∧ Q ≤ 2 ^ 53) ∨
+       (-(2 ^ 94 : Int) ≤ X ∧ X < -(2 ^ 93 : Int) ∧ -(2 ^ 53 : Int) ≤ Q ∧ Q ≤ -(2 ^ 52 : Int))) ∧
+      ((-(2 ^ 40 : Int) < (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 ∧
+        (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 < 2 ^ 40) ∨
+       (((X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 = -(2 ^ 40 : Int) ∨
+         (X.natAbs : Int) - (Q.natAbs : Int) * 2 ^ 41 = 2 ^ 40) ∧ Q.natAbs % 2 = 0)) := by
+    have hQ_def : Q = if X % 2 ^ 41 = 2 ^ 40 then (if Q0 % 2 = 0 then Q0 else Q0 - 1) else Q0 := by
+      change rm.toInt / 256 = _; rw [hrm_toInt]; split <;> (try split) <;> omega
+    rcases hW_cases with ⟨hX_lo, hX_hi, _, _⟩ | ⟨hX_lo, hX_hi, _, _⟩
+    · have hX_lo' : (2 ^ 93 : Int) ≤ X := hX_lo
+      have hX_hi' : X < (2 ^ 94 : Int) := hX_hi
+      rw [hQ_def, hQ0_X]
+      by_cases ht : X % 2 ^ 41 = 2 ^ 40
+      · simp only [ht, ite_true]
+        by_cases hev : ((X + 2 ^ 40) / 2 ^ 41) % 2 = 0
+        · simp only [hev, ite_true]
+          exact ⟨Or.inl ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inr ⟨by omega, by omega⟩⟩
+        · simp only [hev, ite_false]
+          exact ⟨Or.inl ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inr ⟨by omega, by omega⟩⟩
+      · simp only [ht, ite_false]
+        exact ⟨Or.inl ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inl ⟨by omega, by omega⟩⟩
+    · have hX_lo' : -(2 ^ 94 : Int) ≤ X := hX_lo
+      have hX_hi' : X < -(2 ^ 93 : Int) := hX_hi
+      rw [hQ_def, hQ0_X]
+      by_cases ht : X % 2 ^ 41 = 2 ^ 40
+      · simp only [ht, ite_true]
+        by_cases hev : ((X + 2 ^ 40) / 2 ^ 41) % 2 = 0
+        · simp only [hev, ite_true]
+          exact ⟨Or.inr ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inr ⟨by omega, by omega⟩⟩
+        · simp only [hev, ite_false]
+          exact ⟨Or.inr ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inr ⟨by omega, by omega⟩⟩
+      · simp only [ht, ite_false]
+        exact ⟨Or.inr ⟨hX_lo', hX_hi', by omega, by omega⟩, Or.inl ⟨by omega, by omega⟩⟩
+  have hrm_lo : 2 ^ 60 ≤ rm.toInt.natAbs := by
+    rw [hrm_Q]; rcases hX_Q_dist.1 with ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;> omega
+  have hrm_hi : rm.toInt.natAbs ≤ 2 ^ 61 := by
+    rw [hrm_Q]; rcases hX_Q_dist.1 with ⟨_, _, _, _⟩ | ⟨_, _, _, _⟩ <;> omega
+  have hr_valid : (⟨rm, .finite e_r⟩ : Ufp64).Valid := by
+    unfold Ufp64.Valid; dsimp only
+    exact ⟨hrm_lo, hrm_hi, hrm_low, by omega, by omega, fun h => by omega, fun h => by omega⟩
+  have hX_b : ((2 ^ 93 : Int) ≤ X ∧ X < (2 ^ 94 : Int) ∧ 0 < Q) ∨
+              (-(2 ^ 94 : Int) ≤ X ∧ X < -(2 ^ 93 : Int) ∧ Q < 0) := by
+    rcases hX_Q_dist.1 with ⟨h1, h2, h3, _⟩ | ⟨h1, h2, _, h4⟩
+    · exact Or.inl ⟨h1, h2, by omega⟩
+    · exact Or.inr ⟨h1, h2, by omega⟩
+  have hres := fma_exact_tie_from_X rm X Q e_r q hrm_lo hrm_hi hrm_low hrm_Q
+    (by omega) (by omega) hX_b hX_Q_dist.2 hq_X
+  rw [hr_eq]
+  exact ⟨hr_valid, hres.1, hres.2⟩
+
+private theorem mulHi96_top_natAbs_le (a b : BitVec 64)
+    (ha_lo : 2 ^ 60 ≤ a.toInt.natAbs) (ha_hi : a.toInt.natAbs ≤ 2 ^ 61)
+    (hb_lo : 2 ^ 60 ≤ b.toInt.natAbs) (hb_hi : b.toInt.natAbs ≤ 2 ^ 61) :
+    (ufp64MulHi96 a b).top.toInt.natAbs ≤ 2 ^ 58 := by
+  have hm := ufp64MulHi96_spec a b ha_lo ha_hi hb_lo hb_hi
+  by_cases hpos : a.toInt * b.toInt > 0
+  · have := hm.2.2.1 hpos; omega
+  · have hnz : a.toInt * b.toInt ≠ 0 := Int.mul_ne_zero (by omega) (by omega)
+    have := hm.2.2.2 (by omega); omega
+
+private theorem fma96Sum_bound_helper (big small : BitVec 64) (n : Nat)
+    (h1 : big.toInt.natAbs + small.toInt.natAbs ≤ 2 ^ 61 + 2 ^ 58) :
+    -(2 ^ 62 - 2 : Int) ≤ big.toInt + small.toInt / (2 ^ n : Int) ∧
+    big.toInt + small.toInt / (2 ^ n : Int) ≤ (2 ^ 62 - 3 : Int) := by
+  have hpos : (0 : Int) < (2 ^ n : Int) := Int.pow_pos (by decide : (0 : Int) < 2)
+  have hdiv_hi : small.toInt / (2 ^ n : Int) ≤ small.toInt.natAbs := by
+    by_cases hs : 0 ≤ small.toInt
+    · have : small.toInt / (2 ^ n : Int) ≤ small.toInt := Int.ediv_le_self _ (by omega)
+      omega
+    · have h0 := Int.ediv_le_ediv hpos (show small.toInt ≤ 0 by omega)
+      rw [Int.zero_ediv] at h0; omega
+  have hdiv_lo : -(small.toInt.natAbs : Int) ≤ small.toInt / (2 ^ n : Int) := by
+    by_cases hs : 0 ≤ small.toInt
+    · have : 0 ≤ small.toInt / (2 ^ n : Int) := Int.ediv_nonneg hs (by omega)
+      omega
+    · have hge : (1 : Int) ≤ (2 ^ n : Int) := by omega
+      have hmul : -(small.toInt.natAbs : Int) * (2 ^ n : Int) ≤ small.toInt := by
+        have hstep : (small.toInt.natAbs : Int) * 1 ≤ (small.toInt.natAbs : Int) * (2 ^ n : Int) :=
+          Int.mul_le_mul_of_nonneg_left hge (by omega)
+        have hneg_m : -((small.toInt.natAbs : Int) * (2 ^ n : Int)) = -(small.toInt.natAbs : Int) * (2 ^ n : Int) :=
+          (Int.neg_mul _ _).symm
+        omega
+      have hq := Int.ediv_le_ediv hpos hmul
+      rw [Int.mul_ediv_cancel _ (Int.ne_of_gt hpos)] at hq
+      exact hq
+  omega
+
+private theorem fma96Sum_args_ok (c_m p : BitVec 64) (swap : Bool)
+    (hc : c_m.toInt.natAbs ≤ 2 ^ 61) (hp : p.toInt.natAbs ≤ 2 ^ 58) :
+    (if swap then c_m else p).toInt.natAbs ≤ 2 ^ 61 ∧
+    (if swap then p else c_m).toInt.natAbs ≤ 2 ^ 61 ∧
+    (if swap then c_m else p).toInt.natAbs + (if swap then p else c_m).toInt.natAbs ≤ 2 ^ 61 + 2 ^ 58 := by
+  cases swap <;> simp only [Bool.false_eq_true, ite_true, ite_false] <;> omega
+
+private theorem fma_exact_tie_q_eq (a_m b_m c_m p : BitVec 64) (x_mid : BitVec 32)
+    (sf : BitVec 64 × BitVec 32) (ea eb ec : Int) (n : Nat) (swap : Bool)
+    (hprod_exact : p.toInt * 2 ^ 64 + (x_mid.toNat : Int) * 2 ^ 32 = a_m.toInt * b_m.toInt)
+    (hswap_eq : swap = decide (ea + eb + 4 - ec < 0))
+    (hn_le32 : n ≤ 32) (hn_eq : n = (ea + eb + 4 - ec).natAbs)
+    (hmid_ok : swap = false ∨ x_mid = 0#32)
+    (hal : sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) =
+      (if swap then c_m else p).toInt * 2 ^ 32 +
+      ((if swap then p else c_m).toInt * 2 ^ 32) / (2 ^ n : Int) +
+      ((x_mid.toNat / 2 ^ (if swap then n else 0) : Nat) : Int)) :
+    ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) *
+      (2 : Rat) ^ (max (ea + eb + 4) ec - 92) =
+    ((a_m.toInt : Rat) * (2 : Rat) ^ (ea - 60)) *
+      ((b_m.toInt : Rat) * (2 : Rat) ^ (eb - 60)) +
+      (c_m.toInt : Rat) * (2 : Rat) ^ (ec - 60) := by
+  let big := if swap then c_m else p
+  let small := if swap then p else c_m
+  have hdiv_s : (small.toInt * 2 ^ 32) / (2 ^ n : Int) * (2 ^ n : Int) = small.toInt * 2 ^ 32 := by
+    have h32 : (2 ^ 32 : Int) = (2 ^ (32 - n) : Int) * (2 ^ n : Int) := by
+      rw [← Int.pow_add]; congr 1; omega
+    rw [h32, ← Int.mul_assoc, Int.mul_ediv_cancel _ (Int.ne_of_gt (Int.pow_pos (by decide : (0 : Int) < 2)))]
+  have hf_eq : ((x_mid.toNat / 2 ^ (if swap then n else 0) : Nat) : Int) * (2 ^ n : Int) =
+      if swap then (x_mid.toNat : Int) else (x_mid.toNat : Int) * (2 ^ n : Int) := by
+    cases swap
+    · simp
+    · simp only [Bool.true_eq_false, false_or] at hmid_ok
+      rw [hmid_ok]; simp
+  have hsum_eq : (sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int)) * (2 ^ n : Int) =
+      big.toInt * 2 ^ 32 * (2 ^ n : Int) + small.toInt * 2 ^ 32 +
+      (if swap then (x_mid.toNat : Int) else (x_mid.toNat : Int) * (2 ^ n : Int)) := by
+    rw [hal, Int.add_mul, Int.add_mul, hdiv_s, hf_eq]
+  let emax : Int := max (ea + eb + 4) ec
+  have h2n_cast : ((2 ^ n : Int) : Rat) = (2 : Rat) ^ (n : Int) := by
+    rw [Rat.intCast_pow, show ((2 : Int) : Rat) = ((2 : Nat) : Rat) from rfl,
+        ← Rat.natCast_pow, show (2 : Rat) = ((2 : Nat) : Rat) from rfl,
+        RoundInterval.zpow_natCast']
+  have h232_cast : ((2 ^ 32 : Int) : Rat) = (2 : Rat) ^ (32 : Int) := by
+    rw [show (32 : Int) = ((32 : Nat) : Int) from rfl,
+        show (2 : Rat) = ((2 : Nat) : Rat) from rfl, RoundInterval.zpow_natCast']
+    rfl
+  have hprod_rat : ((a_m.toInt : Rat) * (2 : Rat) ^ (ea - 60)) *
+      ((b_m.toInt : Rat) * (2 : Rat) ^ (eb - 60)) =
+      ((p.toInt * 2 ^ 32 + (x_mid.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (ea + eb + 4 - 92) := by
+    have hmul_ab : ((a_m.toInt : Rat) * (2 : Rat) ^ (ea - 60)) *
+        ((b_m.toInt : Rat) * (2 : Rat) ^ (eb - 60)) =
+        ((a_m.toInt * b_m.toInt : Int) : Rat) * (2 : Rat) ^ (ea + eb - 120) := by
+      rw [Rat.intCast_mul]
+      have h1 : (2 : Rat) ^ (ea - 60) * (2 : Rat) ^ (eb - 60) = (2 : Rat) ^ (ea + eb - 120) := by
+        rw [← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]; congr 1; omega
+      grind
+    rw [hmul_ab, ← hprod_exact]
+    have hfac : p.toInt * 2 ^ 64 + (x_mid.toNat : Int) * 2 ^ 32 =
+        (p.toInt * 2 ^ 32 + (x_mid.toNat : Int)) * 2 ^ 32 := by omega
+    rw [hfac, Rat.intCast_mul, h232_cast, Rat.mul_assoc,
+        ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]
+    congr 2; omega
+  have hc_rat : (c_m.toInt : Rat) * (2 : Rat) ^ (ec - 60) =
+      ((c_m.toInt * 2 ^ 32 : Int) : Rat) * (2 : Rat) ^ (ec - 92) := by
+    rw [Rat.intCast_mul, h232_cast, Rat.mul_assoc,
+        ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]
+    congr 2; omega
+  have hsum_r : ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (n : Int) =
+      ((big.toInt * 2 ^ 32 * (2 ^ n : Int) + small.toInt * 2 ^ 32 +
+        (if swap then (x_mid.toNat : Int) else (x_mid.toNat : Int) * (2 ^ n : Int)) : Int) : Rat) := by
+    rw [← h2n_cast, ← Rat.intCast_mul, hsum_eq]
+  have hmul_cancel : ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (emax - 92) =
+      ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (n : Int) *
+      (2 : Rat) ^ (emax - 92 - (n : Int)) := by
+    rw [Rat.mul_assoc, ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]; congr 2; omega
+  change ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (emax - 92) = _
+  rw [hmul_cancel, hsum_r, hprod_rat, hc_rat]
+  by_cases hlt : ea + eb + 4 < ec
+  · have hsw : swap = true := by rw [hswap_eq]; exact decide_eq_true (by omega)
+    have hemax : emax = ec := by dsimp [emax]; omega
+    have hn_val : (n : Int) = ec - (ea + eb + 4) := by omega
+    simp only [big, small, hsw, ite_true]
+    rw [Rat.intCast_add, Rat.intCast_add, Rat.intCast_mul, h2n_cast,
+        Rat.add_mul, Rat.add_mul, Rat.mul_assoc,
+        ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2)]
+    have h1 : (n : Int) + (emax - 92 - (n : Int)) = ec - 92 := by omega
+    have h2 : emax - 92 - (n : Int) = ea + eb + 4 - 92 := by omega
+    rw [h1, h2, Rat.intCast_add, Rat.add_mul]; grind
+  · have hsw : swap = false := by rw [hswap_eq]; exact decide_eq_false (by omega)
+    have hemax : emax = ea + eb + 4 := by dsimp [emax]; omega
+    have hn_val : (n : Int) = (ea + eb + 4) - ec := by omega
+    have h1 : (n : Int) + (emax - 92 - (n : Int)) = ea + eb + 4 - 92 := by omega
+    have h2 : emax - 92 - (n : Int) = ec - 92 := by omega
+    simp only [big, small, hsw, Bool.false_eq_true, ite_false]
+    have h_a : ((p.toInt * 2 ^ 32 * (2 ^ n : Int) : Int) : Rat) * (2 : Rat) ^ (emax - 92 - (n : Int)) =
+        ((p.toInt * 2 ^ 32 : Int) : Rat) * (2 : Rat) ^ (ea + eb + 4 - 92) := by
+      rw [Rat.intCast_mul, h2n_cast, Rat.mul_assoc,
+          ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2), h1]
+    have h_b : (((x_mid.toNat : Int) * (2 ^ n : Int) : Int) : Rat) * (2 : Rat) ^ (emax - 92 - (n : Int)) =
+        ((x_mid.toNat : Int) : Rat) * (2 : Rat) ^ (ea + eb + 4 - 92) := by
+      rw [Rat.intCast_mul, h2n_cast, Rat.mul_assoc,
+          ← RoundInterval.zpow_add' (by decide : (0 : Rat) < 2), h1]
+    rw [Rat.intCast_add, Rat.intCast_add, Rat.add_mul, Rat.add_mul, h_a, h_b, h2,
+        Rat.intCast_add, Rat.add_mul]
+    grind
+
+private theorem ufp64Fma_false_false (P : Policy) (a b c : Ufp64) :
+    let x := ufp64MulHi96 a.m b.m
+    let p := x.top
+    let p_exp := (a.exp.add b.exp).add (.finite 4)
+    let diff := p_exp.sub c.exp
+    let swap := diff.lt (.finite 0)
+    let n := diff.shiftCount
+    let small := if swap then p else c.m
+    let big := if swap then c.m else p
+    let sf := ufp64Fma96Sum big small x.mid n swap
+    let e := p_exp.maxNaN c.exp
+    ufp64Fma P a b c false false = ufp64FmaPack sf e := by
+  unfold ufp64Fma; dsimp only; simp only [Bool.false_eq_true, ↓reduceIte]
+
+private theorem cold1Of_false_of_fastExactTieColdOf_false (sf : BitVec 64 × BitVec 32) (e : Exp)
+    (h : ufp64FmaFastExactTieColdOf sf e = false) :
+    ufp64FmaCold1Of sf e = false := by
+  unfold ufp64FmaFastExactTieColdOf at h
+  unfold ufp64FmaCold1Of
+  simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not, Bool.not_eq_false'] at h ⊢
+  have hdeep : ¬((hi32 sf.1 + 2048#32).toNat < 4096) := by
+    rw [deep_fma_iff_amt_ge21]; exact h.1.2
+  exact ⟨⟨h.1.1, hdeep⟩, h.2⟩
+
+private theorem exp_all_finite_of_shift_and_max (ea eb ec : Exp) (d : Int)
+    (hmax : ((((ea.add eb).add (.finite 4)).maxNaN ec).add (.finite d)).absLt 1022 = true)
+    (hsh : (((ea.add eb).add (.finite 4)).sub ec).shiftCount ≤ 32) :
+    (∃ x, ea = .finite x) ∧ (∃ y, eb = .finite y) ∧ (∃ z, ec = .finite z) := by
+  cases ea <;> cases eb <;> cases ec <;>
+    simp_all [Exp.add, Exp.sub, Exp.maxNaN, Exp.shiftCount, Exp.absLt]
+
+/-- **Exact-tie inline FMA (`detail/ufp64/fma.cuh`) preserves `Valid` and is bit-identical to
+`IEEEFloat.Spec.fma P Format.binary64 .nearestEven`.** -/
+theorem ufp64FmaFastExactTie_spec (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    (ufp64FmaFastExactTie P a b c).Valid ∧
+    bitsEq (ufp64ToDouble (ufp64FmaFastExactTie P a b c))
+           ((Spec.fma P Format.binary64 .nearestEven
+             (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) := by
+  unfold ufp64FmaFastExactTie
+  dsimp only
+  let x := ufp64MulHi96 a.m b.m
+  let p := x.top
+  let p_exp := (a.exp.add b.exp).add (.finite 4)
+  let diff := p_exp.sub c.exp
+  let swap := diff.lt (.finite 0)
+  let n := diff.shiftCount
+  let small := if swap then p else c.m
+  let big := if swap then c.m else p
+  let sf := ufp64Fma96Sum big small x.mid n swap
+  let e := p_exp.maxNaN c.exp
+  let hi := hi32 sf.1
+  let amt := ptxBfindShiftAmtS32 hi
+  by_cases hcold : ufp64FmaFastExactTieColdOf sf e = true
+  · by_cases het : ufp64FmaExactTieCond a b x sf e n swap = true
+    · rw [ufp64FmaFastExactTieAux_cold_tie hcold het]
+      -- Unpack `ufp64FmaExactTieCond`!
+      unfold ufp64FmaExactTieCond at het
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq,
+        Bool.not_eq_true'] at het
+      rcases het with ⟨⟨⟨⟨hamt_lt, hrange⟩, hlo0⟩, hn_le32⟩, hmid_ok⟩
+      have hexp_fin := exp_all_finite_of_shift_and_max a.exp b.exp c.exp
+        (1 - ((ptxBfindShiftAmtS32 (hi32 sf.1) - 2#32).toNat : Int)) hrange hn_le32
+      rcases hexp_fin with ⟨⟨ea, hae⟩, ⟨eb, hbe⟩, ⟨ec, hce⟩⟩
+      have ha_abs : 2 ^ 60 ≤ a.m.toInt.natAbs ∧ a.m.toInt.natAbs ≤ 2 ^ 61 := by
+        have h := ha; unfold Ufp64.Valid at h; rw [hae] at h; exact ⟨h.1, h.2.1⟩
+      have hb_abs : 2 ^ 60 ≤ b.m.toInt.natAbs ∧ b.m.toInt.natAbs ≤ 2 ^ 61 := by
+        have h := hb; unfold Ufp64.Valid at h; rw [hbe] at h; exact ⟨h.1, h.2.1⟩
+      have hc_abs : 2 ^ 60 ≤ c.m.toInt.natAbs ∧ c.m.toInt.natAbs ≤ 2 ^ 61 := by
+        have h := hc; unfold Ufp64.Valid at h; rw [hce] at h; exact ⟨h.1, h.2.1⟩
+      have hspec_fin := spec_fma_finite hP
+        (ufp64ToDouble_finite_isFinite ha hae).1
+        (ufp64ToDouble_finite_isFinite hb hbe).1
+        (ufp64ToDouble_finite_isFinite hc hce).1
+      have hshort := fma_shortfall_all_finite a.m b.m c.m ea eb ec
+        ha_abs.1 ha_abs.2 hb_abs.1 hb_abs.2 hc_abs.2
+      -- Prove ZERO shortfall: `E = W`!
+      have hlow0 : (ufp64MulExact a.m b.m).low = 0#32 := mul_exact_low_zero_of_lo32_zero a.m b.m hlo0
+      have hprod_exact : p.toInt * 2 ^ 64 + (x.mid.toNat : Int) * 2 ^ 32 = a.m.toInt * b.m.toInt := by
+        have hex := ufp64MulExact_spec a.m b.m (by omega) (by omega)
+        dsimp only at hex
+        have hpx : (ufp64MulExact a.m b.m).top = p := rfl
+        have hmx : (ufp64MulExact a.m b.m).mid = x.mid := rfl
+        rw [hpx, hmx, hlow0, show (0#32).toNat = 0 by decide] at hex
+        omega
+      have hpe_eq : p_exp = .finite (ea + eb + 4) := by simp [p_exp, hae, hbe, Exp.add]
+      have he_eq : e = .finite (max (ea + eb + 4) ec) := by simp [e, hpe_eq, hce, Exp.maxNaN]
+      have hdiff_eq : diff = .finite (ea + eb + 4 - ec) := by simp [diff, hpe_eq, hce, Exp.sub]
+      have hswap_eq : swap = decide (ea + eb + 4 - ec < 0) := by simp [swap, hdiff_eq, Exp.lt]
+      have hn_eq : n = (ea + eb + 4 - ec).natAbs := by simp [n, hdiff_eq, Exp.shiftCount]
+      -- Exact 96-bit sum identity with zero remainder!
+      have hp_abs : p.toInt.natAbs ≤ 2 ^ 58 :=
+        mulHi96_top_natAbs_le a.m b.m ha_abs.1 ha_abs.2 hb_abs.1 hb_abs.2
+      have hargs := fma96Sum_args_ok c.m p swap hc_abs.2 hp_abs
+      have hal := (fma96Sum_spec big small x.mid n swap hargs.1 hargs.2.1
+        (fma96Sum_bound_helper big small n hargs.2.2)).2.2
+      let emax : Int := max (ea + eb + 4) ec
+      let q : Rat := ((a.m.toInt : Rat) * (2 : Rat) ^ (ea - 60)) *
+                     ((b.m.toInt : Rat) * (2 : Rat) ^ (eb - 60)) +
+                     (c.m.toInt : Rat) * (2 : Rat) ^ (ec - 60)
+      have hq_exact : ((sf.1.toInt * 2 ^ 32 + (sf.2.toNat : Int) : Int) : Rat) * (2 : Rat) ^ (emax - 92) = q :=
+        fma_exact_tie_q_eq a.m b.m c.m p x.mid sf ea eb ec n swap
+          hprod_exact hswap_eq hn_le32 hn_eq hmid_ok hal
+      have hsf_eq : sf = ufp64Fma96Sum
+          (if decide (ea + eb + 4 - ec < 0) then c.m else x.top)
+          (if decide (ea + eb + 4 - ec < 0) then x.top else c.m)
+          x.mid (ea + eb + 4 - ec).natAbs (decide (ea + eb + 4 - ec < 0)) := by
+        dsimp only [sf, big, small, p]
+        rw [hswap_eq, hn_eq]
+      have hcore := fma_exact_tie_core sf emax q
+        (by rw [hsf_eq]; exact hshort.1)
+        (by rw [hsf_eq]; exact hshort.2.1)
+        hamt_lt
+        (by rw [he_eq] at hrange; exact hrange)
+        hq_exact
+      rw [he_eq]
+      refine ⟨hcore.1, Or.inr ?_⟩
+      rw [hspec_fin]; dsimp only
+      rw [ufp64ToDouble_rat ha hae, ufp64ToDouble_rat hb hbe, ufp64ToDouble_rat hc hce,
+          ite_eq_right hcore.2.1]
+      exact hcore.2.2.symm
+    · rw [ufp64FmaFastExactTieAux_cold_fb hcold (Bool.eq_false_iff.mpr het)]
+      exact ⟨ufp64FromDouble_valid _, ufp64ToDouble_fromDouble _⟩
+  · -- Fast path (`cold = false`): identical to `ufp64FmaCold1 = false`!
+    have hcold_f : ufp64FmaFastExactTieColdOf sf e = false := Bool.eq_false_iff.mpr hcold
+    rw [ufp64FmaFastExactTieAux_fast hcold_f]
+    have hcold1_f : ufp64FmaCold1 a b c = false :=
+      cold1Of_false_of_fastExactTieColdOf_false sf e hcold_f
+    have hfma_eq : ufp64Fma P a b c false false = ufp64FmaPack sf e :=
+      ufp64Fma_false_false P a b c
+    rw [← hfma_eq]
+    exact ufp64Fma_spec P hP a b c ha hb hc false false (by simp [hcold1_f]) (by
+      intro h2; exfalso
+      have h1 : ufp64FmaCold1 a b c = true := by
+        unfold ufp64FmaCold2 at h2; simp [hcold1_f] at h2
+      rw [hcold1_f] at h1; cases h1)
+
+theorem ufp64FmaFastExactTie_valid (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    (ufp64FmaFastExactTie P a b c).Valid :=
+  (ufp64FmaFastExactTie_spec P hP a b c ha hb hc).1
+
+theorem ufp64FmaFastExactTie_correct (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    bitsEq (ufp64ToDouble (ufp64FmaFastExactTie P a b c))
+           ((Spec.fma P Format.binary64 .nearestEven
+             (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) :=
+  (ufp64FmaFastExactTie_spec P hP a b c ha hb hc).2
+
 end Ufp64Proofs.Fma

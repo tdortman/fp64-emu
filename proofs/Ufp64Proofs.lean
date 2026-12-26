@@ -6,3 +6,8 @@ import Ufp64Proofs.Fma
 import Ufp64Proofs.DivSqrt
 import Ufp64Proofs.Sqrt
 import Ufp64Proofs.Chain
+import Ufp64Proofs.PureFma
+import Ufp64Proofs.Cmp
+import Ufp64Proofs.Round
+import Ufp64Proofs.Cvt
+import Ufp64Proofs.Directed
