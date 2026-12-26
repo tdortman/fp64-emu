@@ -1,0 +1,33 @@
+Device: NVIDIA GeForce RTX 5090 | SMs: 170 | Nominal Clock: 2.422 GHz | Grid: 2720 x 256 (696320 threads)
+
+Estimated boost clock (assuming 128 FFMA/SM/clk): 2.650 GHz
+
+Instruction / Pipe       |       Time |        Throughput | Rate / SM / clk
+--------------------------------------------------------------------------------
+FFMA (FP32 FMA)          |   0.396 ms |   57654.1 Ginst/s |  128.0 inst/SM/clk (@2.65GHz)
+HFMA2 (FP16x2 inst)      |   0.719 ms |   31729.1 Ginst/s |   70.4 inst/SM/clk (@2.65GHz)
+IMAD (INT32 32x32->32)   |   0.721 ms |   31661.0 Ginst/s |   70.3 inst/SM/clk (@2.65GHz)
+IMAD.HI (32x32->hi32)    |   1.474 ms |   15475.9 Ginst/s |   34.4 inst/SM/clk (@2.65GHz)
+IMAD.WIDE (non-hoist)    |   1.444 ms |   15806.6 Ginst/s |   35.1 inst/SM/clk (@2.65GHz)
+IADD.64 (INT64 add)      |   0.734 ms |   31099.8 Ginst/s |   69.0 inst/SM/clk (@2.65GHz)
+mul64hi (64x64->hi64)    |   2.505 ms |    2277.6 Ginst/s |    5.1 inst/SM/clk (@2.65GHz)
+IADD (INT32 add)         |   0.208 ms |  109857.7 Ginst/s |  243.9 inst/SM/clk (@2.65GHz)
+IADD3 (INT32 3-in add)   |   0.732 ms |   31170.6 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
+LOP3 (INT32 logic)       |   0.732 ms |   31166.7 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
+FLO (CLZ b32)            |   2.899 ms |    7871.2 Ginst/s |   17.5 inst/SM/clk (@2.65GHz)
+SHF.R (funnel shift)     |   0.721 ms |   31653.3 Ginst/s |   70.3 inst/SM/clk (@2.65GHz)
+DP4A (4x INT8 dot)       |   0.722 ms |   31597.3 Ginst/s |   70.2 inst/SM/clk (@2.65GHz)
+DFMA (native FP64)       |   1.721 ms |     828.5 Ginst/s |    1.8 inst/SM/clk (@2.65GHz)
+DDIV (native FP64 div)   |   3.216 ms |     110.9 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
+DSQRT (native FP64)      |   3.690 ms |      96.6 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
+MUFU.RCP64H (SFU)        |   0.721 ms |    7911.8 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
+MUFU.RSQ64H (SFU)        |   0.721 ms |    7916.6 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
+MMA.S8 (m16n8k32)        |   0.724 ms |    1008.0 TOP/s   |   0.27 warp-MMA/SM/clk
+MMA.FP8 (m16n8k32)       |   1.441 ms |     506.7 TFLOP/s |   0.14 warp-MMA/SM/clk
+
+--- Concurrent Pipeline Overlap Probes ---
+IMAD(2x) + DFMA(1x)   : measured  1.453 ms | solo IMAD=1.441, solo DFMA=1.721 | sum=3.163, max=1.721
+FFMA(2x) + DFMA(1x)   : measured  1.799 ms | solo FFMA=0.792, solo DFMA=1.721 | sum=2.513, max=1.721
+IMAD(0.5x) + MMA(0.5x): measured  0.455 ms | solo IMAD=0.360, solo MMA =0.362 | sum=0.723, max=0.362
+IMAD(0.5x) + FFMA(.5x): measured  0.590 ms | solo IMAD=0.360, solo FFMA=0.198 | sum=0.558, max=0.360
+IMAD(0.5x) + RCP64H   : measured  0.369 ms | solo IMAD=0.360, solo RCP =0.360 | sum=0.721, max=0.360

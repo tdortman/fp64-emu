@@ -1,0 +1,100 @@
+[START] 2026-12-25T21:32:52Z 195 MHz, 405 MHz, 14.94 W, 30.36, 0 % | apps=
+[PRE-bench-ops] 2026-12-25T21:32:52Z 195 MHz, 405 MHz, 14.94 W, 30.36, 0 % | apps=
+[POST-bench-ops] 2026-12-25T21:36:09Z 2692 MHz, 14001 MHz, 557.80 W, 74.29, 54 % | apps=
+[PRE-bench-dgemm] 2026-12-25T21:36:09Z 2692 MHz, 14001 MHz, 557.80 W, 74.29, 54 % | apps=
+[POST-bench-dgemm] 2026-12-25T21:43:53Z 2415 MHz, 13801 MHz, 574.93 W, 77.36, 100 % | apps=
+[PRE-bench-stiff-ode] 2026-12-25T21:43:53Z 2415 MHz, 13801 MHz, 574.93 W, 77.36, 100 % | apps=
+[PRE-bench-stiff-ode] 2026-12-25T22:05:25Z 195 MHz, 405 MHz, 14.81 W, 30.59, 0 % | apps=
+[POST-bench-stiff-ode] 2026-12-25T22:22:41Z 2850 MHz, 13801 MHz, 445.20 W, 69.01, 100 % | apps=
+[PRE-bench-chaotic-ode] 2026-12-25T22:22:41Z 2850 MHz, 14001 MHz, 404.42 W, 62.36, 1 % | apps=
+[PRE-bench-chaotic-ode] 2026-12-25T22:28:38Z 195 MHz, 405 MHz, 15.68 W, 35.49, 0 % | apps=
+[POST-bench-chaotic-ode] 2026-12-25T22:34:17Z 2835 MHz, 14001 MHz, 514.16 W, 65.74, 100 % | apps=
+[PRE-bench-minimd] 2026-12-25T22:34:18Z 2835 MHz, 14001 MHz, 514.16 W, 65.74, 100 % | apps=
+[POST-bench-minimd] 2026-12-25T22:38:15Z 2805 MHz, 13801 MHz, 485.47 W, 71.90, 100 % | apps=
+[PRE-bench-npb-ep] 2026-12-25T22:38:15Z 2805 MHz, 14001 MHz, 435.88 W, 62.59, 0 % | apps=
+[POST-bench-npb-ep] 2026-12-25T22:43:35Z 2752 MHz, 13801 MHz, 560.43 W, 78.55, 100 % | apps=
+[PRE-bench-orient2d] 2026-12-25T22:43:35Z 2752 MHz, 13801 MHz, 560.43 W, 78.55, 100 % | apps=
+[POST-bench-orient2d] 2026-12-25T22:46:22Z 2865 MHz, 13801 MHz, 510.48 W, 70.32, 100 % | apps=
+[PRE-bench-workloads] 2026-12-25T22:46:22Z 2865 MHz, 13801 MHz, 510.48 W, 70.32, 100 % | apps=
+[POST-bench-workloads] 2026-12-25T22:48:34Z 2017 MHz, 13801 MHz, 479.40 W, 60.05, 67 % | apps=
+[DONE] 2026-12-25T22:48:34Z 2017 MHz, 13801 MHz, 479.40 W, 60.05, 67 % | apps=
+=== 2026-12-25T23:50:17Z PRE bench-orient2d ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+195 MHz, 405 MHz, 16.78 W, 45.70, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-25T23:53:03Z POST bench-orient2d ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2865 MHz, 14001 MHz, 515.51 W, 69.25, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-25T23:53:03Z PRE bench-minimd ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2865 MHz, 14001 MHz, 515.51 W, 69.25, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-25T23:56:52Z POST bench-minimd ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2805 MHz, 13801 MHz, 486.54 W, 71.64, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-25T23:56:52Z PRE bench-chaotic-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2805 MHz, 14001 MHz, 451.97 W, 65.83, 1 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:02:31Z POST bench-chaotic-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2827 MHz, 13801 MHz, 519.89 W, 77.00, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:02:31Z PRE bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2872 MHz, 14001 MHz, 452.40 W, 63.91, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:19:43Z POST bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2850 MHz, 14001 MHz, 445.90 W, 66.15, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:19:43Z PRE bench-workloads ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2850 MHz, 14001 MHz, 445.90 W, 66.15, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:22:19Z POST bench-workloads ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+1972 MHz, 14001 MHz, 492.73 W, 57.37, 6 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:22:19Z PRE bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+1972 MHz, 14001 MHz, 492.73 W, 57.37, 6 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:30:07Z POST bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2362 MHz, 13801 MHz, 575.01 W, 77.36, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:50:39Z PRE bench-minimd ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2917 MHz, 13801 MHz, 130.02 W, 41.41, 95 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:54:34Z POST bench-minimd ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2820 MHz, 14001 MHz, 481.32 W, 71.02, 79 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T00:54:34Z PRE bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2820 MHz, 14001 MHz, 481.32 W, 71.02, 79 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T01:02:11Z POST bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2475 MHz, 14001 MHz, 562.85 W, 76.95, 66 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T01:02:11Z PRE bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2475 MHz, 14001 MHz, 562.85 W, 76.95, 66 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T01:19:11Z POST bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2850 MHz, 13801 MHz, 443.97 W, 71.00, 100 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T01:27:23Z PRE bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+195 MHz, 405 MHz, 15.52 W, 39.46, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T01:44:39Z POST bench-stiff-ode ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2850 MHz, 13801 MHz, 443.49 W, 69.27, 100 %
+pid, process_name, used_gpu_memory [MiB]
