@@ -1,8 +1,7 @@
 #ifndef FP64_EMU_DUAL_PIPE_CUH
 #define FP64_EMU_DUAL_PIPE_CUH
 
-// Optional host-side dual-pipe scheduler requiring CCCL Runtime headers.
-// The core arithmetic and math headers in include/fp64_emu/ require only the CUDA Toolkit.
+// Host-side dual-pipe work-stealing scheduler built on CCCL Runtime.
 
 #include "detail/config.cuh"
 
@@ -77,38 +76,71 @@ for_each_warp_bounded(int* counter, int claim_limit, int tile_size, Fn&& fn) noe
 }
 #endif
 
-// Estimates emulated blocks/SM that fit alongside nat_bps native blocks/SM.
-FP64_EMU_NODISCARD inline int
-co_resident_emu_blocks(int nat_max_bps, int emu_max_bps, int nat_bps) noexcept {
-    if (nat_max_bps <= 0 || emu_max_bps <= 0) return 1;
-    int clamped_nat = (nat_bps < nat_max_bps) ? nat_bps : (nat_max_bps - 1);
-    if (clamped_nat <= 0) return emu_max_bps;
-    int rem = (emu_max_bps * (nat_max_bps - clamped_nat)) / nat_max_bps;
+// Estimates emulated blocks/SM that fit alongside native_blocks_per_sm native blocks/SM.
+FP64_EMU_NODISCARD inline int co_resident_emu_blocks(
+    int native_max_blocks_per_sm,
+    int emulated_max_blocks_per_sm,
+    int native_blocks_per_sm
+) noexcept {
+    if (native_max_blocks_per_sm <= 0 || emulated_max_blocks_per_sm <= 0) return 1;
+    int clamped_nat = (native_blocks_per_sm < native_max_blocks_per_sm)
+                          ? native_blocks_per_sm
+                          : (native_max_blocks_per_sm - 1);
+    if (clamped_nat <= 0) return emulated_max_blocks_per_sm;
+    int rem = (emulated_max_blocks_per_sm * (native_max_blocks_per_sm - clamped_nat)) /
+              native_max_blocks_per_sm;
     return rem > 0 ? rem : 1;
 }
 
-// Runs a persistent native-FP64 worker grid on aux_stream_ concurrently with an emulated-FP64
-// worker grid on main_s, sharing a work-stealing counter in d_next_.
+namespace detail {
+
+// Restores the caller's CUDA current device around C runtime calls that lack explicit device args.
+class scoped_device_guard {
+   private:
+    int prev_device_ = 0;
+    bool switched_ = false;
+
+   public:
+    explicit scoped_device_guard(int target_device) {
+        if (cudaGetDevice(&prev_device_) == cudaSuccess && prev_device_ != target_device) {
+            if (cudaSetDevice(target_device) == cudaSuccess) {
+                switched_ = true;
+            }
+        }
+    }
+    ~scoped_device_guard() {
+        if (switched_) {
+            (void)cudaSetDevice(prev_device_);
+        }
+    }
+    scoped_device_guard(const scoped_device_guard&) = delete;
+    scoped_device_guard& operator=(const scoped_device_guard&) = delete;
+};
+
+}  // namespace detail
+
+// Runs a persistent native-FP64 worker grid concurrently with an emulated-FP64 worker grid,
+// sharing a work-stealing counter in work_counters_.
 //
-// Member order ensures d_next_ enqueues stream-ordered deallocation on aux_stream_ before
+// Member order ensures work_counters_ enqueues stream-ordered deallocation on aux_stream_ before
 // aux_stream_ is destroyed.
 class runner {
    private:
-    cuda::device_ref dev_;
-    int num_sms_;
+    cuda::device_ref device_;
+    int sm_count_;
     cuda::stream aux_stream_;
     cuda::event ev_start_;
     cuda::event ev_done_;
-    cuda::device_buffer<int> d_next_;
+    cuda::device_buffer<int> work_counters_;
 
    public:
     explicit runner(cuda::device_ref device, std::size_t num_counters = 0)
-        : dev_(device),
-          num_sms_(cuda::device_attributes::multiprocessor_count(device)),
+        : device_(device),
+          sm_count_(cuda::device_attributes::multiprocessor_count(device)),
           aux_stream_(device),
           ev_start_(device),
           ev_done_(device),
-          d_next_(
+          work_counters_(
               cuda::make_buffer<int>(
                   aux_stream_,
                   cuda::device_default_memory_pool(device),
@@ -124,69 +156,72 @@ class runner {
     ~runner() = default;
 
     FP64_EMU_NODISCARD cuda::device_ref device() const noexcept {
-        return dev_;
+        return device_;
     }
 
     FP64_EMU_NODISCARD int multiprocessor_count() const noexcept {
-        return num_sms_;
+        return sm_count_;
     }
 
     // Returns true when total_blocks is large enough to saturate SMs across both pipes rather
     // than running latency-bound in a single native wave.
     FP64_EMU_NODISCARD bool
     should_use_dual_pipe(int total_blocks, int min_blocks_per_sm = 4) const noexcept {
-        return total_blocks > num_sms_ * min_blocks_per_sm;
+        return total_blocks > sm_count_ * min_blocks_per_sm;
     }
 
-    void ensure_counters(cuda::stream_ref main_s, std::size_t n) {
-        if (d_next_.size() >= n) return;
-        ev_start_.record(main_s);
+    void ensure_counters(cuda::stream_ref main_stream, std::size_t n) {
+        if (work_counters_.size() >= n) return;
+        ev_start_.record(main_stream);
         aux_stream_.wait(ev_start_);
-        d_next_ = cuda::make_buffer<int>(
-            aux_stream_, cuda::device_default_memory_pool(dev_), n, cuda::no_init
+        work_counters_ = cuda::make_buffer<int>(
+            aux_stream_, cuda::device_default_memory_pool(device_), n, cuda::no_init
         );
         ev_done_.record(aux_stream_);
-        main_s.wait(ev_done_);
+        main_stream.wait(ev_done_);
     }
 
     template <typename KernelFn>
     FP64_EMU_NODISCARD int
     max_blocks_per_sm(KernelFn kernel, int block_size, std::size_t dyn_smem = 0) const {
-        int bps = 0;
+        detail::scoped_device_guard dev_guard(device_.get());
+        int blocks_per_sm = 0;
         // No CCCL Runtime C++ equivalent for occupancy queries.
-        cudaError_t err =
-            cudaOccupancyMaxActiveBlocksPerMultiprocessor(&bps, kernel, block_size, dyn_smem);
+        cudaError_t err = cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+            &blocks_per_sm, kernel, block_size, dyn_smem
+        );
         if (err != cudaSuccess) {
             throw std::runtime_error(
                 std::string("cudaOccupancyMaxActiveBlocksPerMultiprocessor failed: ") +
                 cudaGetErrorString(err)
             );
         }
-        return bps;
+        return blocks_per_sm;
     }
 
     // Exact SM co-residency budget when native and emulated kernels hit different bottlenecks
     // (e.g., native SMEM-limited vs emulated register-limited): computes the maximum emulated
-    // blocks/SM that fit alongside `nat_bps` native blocks in registers, shared memory, and
-    // threads/SM.
+    // blocks/SM that fit alongside `native_blocks_per_sm` native blocks in registers, shared
+    // memory, and threads/SM.
     template <typename NatKernel, typename EmuKernel>
     FP64_EMU_NODISCARD int co_resident_blocks(
-        NatKernel k_nat,
-        int nat_block,
-        int nat_bps,
-        EmuKernel k_emu,
-        int emu_block,
-        std::size_t nat_dyn_smem = 0,
-        std::size_t emu_dyn_smem = 0
+        NatKernel native_kernel,
+        int native_block_size,
+        int native_blocks_per_sm,
+        EmuKernel emulated_kernel,
+        int emulated_block_size,
+        std::size_t native_dynamic_smem = 0,
+        std::size_t emulated_dynamic_smem = 0
     ) const {
+        detail::scoped_device_guard dev_guard(device_.get());
         cudaFuncAttributes nat_attr{};
         cudaFuncAttributes emu_attr{};
-        if (cudaFuncGetAttributes(&nat_attr, k_nat) != cudaSuccess ||
-            cudaFuncGetAttributes(&emu_attr, k_emu) != cudaSuccess) {
+        if (cudaFuncGetAttributes(&nat_attr, native_kernel) != cudaSuccess ||
+            cudaFuncGetAttributes(&emu_attr, emulated_kernel) != cudaSuccess) {
             return co_resident_emu_blocks(
-                max_blocks_per_sm(k_nat, nat_block, nat_dyn_smem),
-                max_blocks_per_sm(k_emu, emu_block, emu_dyn_smem),
-                nat_bps
+                max_blocks_per_sm(native_kernel, native_block_size, native_dynamic_smem),
+                max_blocks_per_sm(emulated_kernel, emulated_block_size, emulated_dynamic_smem),
+                native_blocks_per_sm
             );
         }
         // Warp register allocation granularity on Blackwell (sm_120) is 8 regs/thread.
@@ -197,22 +232,22 @@ class runner {
             return ((b + 1023u) / 1024u) * 1024u;
         };
 
-        const int sm_regs = cuda::device_attributes::max_registers_per_multiprocessor(dev_);
-        const int sm_threads = cuda::device_attributes::max_threads_per_multiprocessor(dev_);
-        const int sm_blocks = cuda::device_attributes::max_blocks_per_multiprocessor(dev_);
+        const int sm_regs = cuda::device_attributes::max_registers_per_multiprocessor(device_);
+        const int sm_threads = cuda::device_attributes::max_threads_per_multiprocessor(device_);
+        const int sm_blocks = cuda::device_attributes::max_blocks_per_multiprocessor(device_);
         const auto sm_smem = static_cast<std::size_t>(
-            cuda::device_attributes::max_shared_memory_per_multiprocessor(dev_)
+            cuda::device_attributes::max_shared_memory_per_multiprocessor(device_)
         );
 
         // Model per-SMSP register file partitioning (4 partitions/SM on sm_120) so high-register
         // 1-warp CTAs do not over-subscribe individual SMSPs and serialize the second stream.
         constexpr int kSmspCount = 4;
         const int smsp_regs = sm_regs / kSmspCount;
-        const int nat_warps_blk = (nat_block + 31) / 32;
-        const int emu_warps_blk = (emu_block + 31) / 32;
+        const int nat_warps_blk = (native_block_size + 31) / 32;
+        const int emu_warps_blk = (emulated_block_size + 31) / 32;
         const int nat_regs_warp = align8(nat_attr.numRegs) * 32;
         const int emu_regs_warp = align8(emu_attr.numRegs) * 32;
-        const int nat_total_warps = nat_bps * nat_warps_blk;
+        const int nat_total_warps = native_blocks_per_sm * nat_warps_blk;
 
         int by_regs = sm_blocks;
         if (emu_regs_warp > 0) {
@@ -237,18 +272,20 @@ class runner {
             }
         }
 
-        const std::size_t nat_smem_blk = align1024(nat_attr.sharedSizeBytes + nat_dyn_smem);
-        const std::size_t emu_smem_blk = align1024(emu_attr.sharedSizeBytes + emu_dyn_smem);
+        const std::size_t nat_smem_blk = align1024(nat_attr.sharedSizeBytes + native_dynamic_smem);
+        const std::size_t emu_smem_blk =
+            align1024(emu_attr.sharedSizeBytes + emulated_dynamic_smem);
 
-        const int rem_threads = sm_threads - nat_bps * nat_block;
-        const int rem_blocks = sm_blocks - nat_bps;
-        const std::size_t used_smem = static_cast<std::size_t>(nat_bps) * nat_smem_blk;
+        const int rem_threads = sm_threads - native_blocks_per_sm * native_block_size;
+        const int rem_blocks = sm_blocks - native_blocks_per_sm;
+        const std::size_t used_smem = static_cast<std::size_t>(native_blocks_per_sm) * nat_smem_blk;
         if (by_regs <= 0 || rem_threads <= 0 || rem_blocks <= 0 || used_smem >= sm_smem) return 1;
         const std::size_t rem_smem = sm_smem - used_smem;
 
         int by_smem = (emu_smem_blk > 0u) ? static_cast<int>(rem_smem / emu_smem_blk) : sm_blocks;
-        int by_threads = rem_threads / emu_block;
-        int emu_max = max_blocks_per_sm(k_emu, emu_block, emu_dyn_smem);
+        int by_threads = rem_threads / emulated_block_size;
+        int emu_max =
+            max_blocks_per_sm(emulated_kernel, emulated_block_size, emulated_dynamic_smem);
         return std::max(
             1,
             std::min(
@@ -257,65 +294,84 @@ class runner {
         );
     }
 
-    void reset_counters(cuda::stream_ref main_s, std::size_t count = 1) {
-        cuda::fill_bytes(main_s, cuda::std::span<int>{d_next_.data(), count}, 0);
+    void reset_counters(cuda::stream_ref main_stream, std::size_t count = 1) {
+        cuda::fill_bytes(main_stream, cuda::std::span<int>{work_counters_.data(), count}, 0);
     }
 
     FP64_EMU_NODISCARD int* counter_ptr(std::size_t idx = 0) noexcept {
-        return d_next_.data() + idx;
+        return work_counters_.data() + idx;
+    }
+
+    void prepare_counters(cuda::stream_ref main_stream, std::size_t count) {
+        ensure_counters(main_stream, count);
+        reset_counters(main_stream, count);
     }
 
     template <typename LaunchNat, typename LaunchEmu>
-    void launch_dynamic(cuda::stream_ref main_s, LaunchNat&& launch_nat, LaunchEmu&& launch_emu) {
-        ensure_counters(main_s, 1);
-        reset_counters(main_s, 1);
-        int* ctr = counter_ptr(0);
-        ev_start_.record(main_s);
+    void launch_dynamic_at(
+        cuda::stream_ref main_stream,
+        std::size_t counter_idx,
+        LaunchNat&& launch_nat,
+        LaunchEmu&& launch_emu
+    ) {
+        int* ctr = counter_ptr(counter_idx);
+        ev_start_.record(main_stream);
         aux_stream_.wait(ev_start_);
-        // Launch the smaller native grid on main_s (no cross-stream wait) so it occupies its
-        // reserved SM slots first, while the emulated grid fills the remaining SM capacity.
-        launch_nat(main_s, ctr);
+        launch_nat(main_stream, ctr);
         launch_emu(aux_stream_, ctr);
         ev_done_.record(aux_stream_);
-        main_s.wait(ev_done_);
+        main_stream.wait(ev_done_);
+    }
+
+    template <typename LaunchNat, typename LaunchEmu>
+    void
+    launch_dynamic(cuda::stream_ref main_stream, LaunchNat&& launch_nat, LaunchEmu&& launch_emu) {
+        prepare_counters(main_stream, 1);
+        launch_dynamic_at(
+            main_stream,
+            0,
+            static_cast<LaunchNat&&>(launch_nat),
+            static_cast<LaunchEmu&&>(launch_emu)
+        );
     }
 
     template <typename LaunchNat, typename LaunchEmu>
     void launch_pair(
-        cuda::stream_ref main_s,
+        cuda::stream_ref main_stream,
         int nat_blocks_per_sm,
         int emu_blocks_per_sm,
         LaunchNat&& launch_nat,
         LaunchEmu&& launch_emu
     ) {
-        ev_start_.record(main_s);
+        ev_start_.record(main_stream);
         aux_stream_.wait(ev_start_);
-        // Launch the smaller native grid on main_s (no cross-stream wait) so it occupies its
+        // Launch the smaller native grid on main_stream (no cross-stream wait) so it occupies its
         // reserved SM slots first, while the emulated grid fills the remaining SM capacity.
-        launch_nat(main_s, num_sms_ * nat_blocks_per_sm);
-        launch_emu(aux_stream_, num_sms_ * emu_blocks_per_sm);
+        launch_nat(main_stream, sm_count_ * nat_blocks_per_sm);
+        launch_emu(aux_stream_, sm_count_ * emu_blocks_per_sm);
         ev_done_.record(aux_stream_);
-        main_s.wait(ev_done_);
+        main_stream.wait(ev_done_);
     }
 
     // Single-stream launch helper for intra-CTA warp-specialized dual-pipe kernels:
-    // resets counter 0 on main_s and runs one kernel with zero cross-stream event syncs.
+    // resets counter 0 on main_stream and runs one kernel with zero cross-stream event syncs.
     template <typename LaunchFn>
-    void launch_fused(cuda::stream_ref main_s, LaunchFn&& launch_fn) {
-        ensure_counters(main_s, 1);
-        reset_counters(main_s, 1);
-        launch_fn(main_s, counter_ptr(0));
+    void launch_fused(cuda::stream_ref main_stream, LaunchFn&& launch_fn) {
+        ensure_counters(main_stream, 1);
+        reset_counters(main_stream, 1);
+        launch_fn(main_stream, counter_ptr(0));
     }
 
     // Launches disjoint native-FP64 and emulated-FP64 grids concurrently with zero atomics.
     template <typename LaunchNat, typename LaunchEmu>
-    void launch_split(cuda::stream_ref main_s, LaunchNat&& launch_nat, LaunchEmu&& launch_emu) {
-        ev_start_.record(main_s);
+    void
+    launch_split(cuda::stream_ref main_stream, LaunchNat&& launch_nat, LaunchEmu&& launch_emu) {
+        ev_start_.record(main_stream);
         aux_stream_.wait(ev_start_);
-        launch_nat(main_s);
+        launch_nat(main_stream);
         launch_emu(aux_stream_);
         ev_done_.record(aux_stream_);
-        main_s.wait(ev_done_);
+        main_stream.wait(ev_done_);
     }
 };
 

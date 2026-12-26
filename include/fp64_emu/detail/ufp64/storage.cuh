@@ -17,11 +17,11 @@ template <typename T, std::size_t N>
 struct soa_array {
     T v[N];
 
-    FP64_EMU_NODISCARD FP64_EMU_HD T load(std::size_t i) const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T load(std::size_t i) const noexcept {
         return v[i];
     }
 
-    FP64_EMU_HD void store(std::size_t i, T x) noexcept {
+    FP64_EMU_HOST_DEVICE void store(std::size_t i, T x) noexcept {
         v[i] = x;
     }
 };
@@ -32,13 +32,13 @@ struct soa_array<U, N> {
     uint32_t hi[N];
     float exp[N];
 
-    FP64_EMU_NODISCARD FP64_EMU_HD U load(std::size_t i) const noexcept {
-        return U::from_raw(detail::ptx::make_i64(lo[i], hi[i]), exp[i]);
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U load(std::size_t i) const noexcept {
+        return U::from_raw(detail::ptx::pack_i64_lo_hi(lo[i], hi[i]), exp[i]);
     }
 
-    FP64_EMU_HD void store(std::size_t i, U x) noexcept {
-        lo[i] = detail::ptx::lo(x.m);
-        hi[i] = detail::ptx::hi(x.m);
+    FP64_EMU_HOST_DEVICE void store(std::size_t i, U x) noexcept {
+        lo[i] = detail::ptx::low_u32(x.m);
+        hi[i] = detail::ptx::high_u32(x.m);
         exp[i] = x.exp;
     }
 };

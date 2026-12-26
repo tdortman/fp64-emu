@@ -9,9 +9,9 @@
 namespace fp64_emu::detail::ptx {
 
 // Adding 1.5 * 2^23 leaves an integer |e| < 2^22 in the low bits of the FP32 encoding.
-inline constexpr float kIntMagic = 12582912.0f;
+inline constexpr float kFloatToIntMagic = 12582912.0f;
 
-FP64_EMU_NODISCARD FP64_EMU_HD int clz64(uint64_t x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int clz64(uint64_t x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __clzll(static_cast<long long>(x));
 #else
@@ -19,7 +19,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD int clz64(uint64_t x) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD int clz32(uint32_t x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int clz32(uint32_t x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __clz(static_cast<int>(x));
 #else
@@ -27,7 +27,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD int clz32(uint32_t x) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD uint32_t f32_to_bits(float x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t f32_to_bits(float x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __float_as_uint(x);
 #else
@@ -35,7 +35,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD uint32_t f32_to_bits(float x) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float bits_to_f32(uint32_t u) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float bits_to_f32(uint32_t u) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __uint_as_float(u);
 #else
@@ -43,25 +43,27 @@ FP64_EMU_NODISCARD FP64_EMU_HD float bits_to_f32(uint32_t u) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD uint32_t lo(int64_t m) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t low_u32(int64_t m) noexcept {
     return static_cast<uint32_t>(static_cast<uint64_t>(m));
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD uint32_t hi(int64_t m) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t high_u32(int64_t m) noexcept {
     return static_cast<uint32_t>(static_cast<uint64_t>(m) >> 32);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD int64_t pack64(uint32_t hi_w, uint32_t lo_w) noexcept {
-    return static_cast<int64_t>((static_cast<uint64_t>(hi_w) << 32) | lo_w);
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int64_t
+pack_i64_hi_lo(uint32_t hi_word, uint32_t lo_word) noexcept {
+    return static_cast<int64_t>((static_cast<uint64_t>(hi_word) << 32) | lo_word);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD int64_t make_i64(uint32_t lo_w, uint32_t hi_w) noexcept {
-    return static_cast<int64_t>((static_cast<uint64_t>(hi_w) << 32) | lo_w);
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int64_t
+pack_i64_lo_hi(uint32_t lo_word, uint32_t hi_word) noexcept {
+    return static_cast<int64_t>((static_cast<uint64_t>(hi_word) << 32) | lo_word);
 }
 
 // Integer |k| < 2^22 to FP32 without the I2F pipe.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE float small_to_float(int32_t k) noexcept {
-    return __fsub_rn(__int_as_float(k + 0x4B400000), kIntMagic);
+    return __fsub_rn(__int_as_float(k + 0x4B400000), kFloatToIntMagic);
 }
 
 // Larger exponent, or NaN if either is NaN.
@@ -87,19 +89,19 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t shift_count(float diff) noexcept {
 }
 
 // PTX shifts, which clamp counts past the width where C++ leaves them undefined.
-FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t sar(int64_t m, uint32_t n) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t shift_right_arith64(int64_t m, uint32_t n) noexcept {
     int64_t r;
     asm("shr.s64 %0, %1, %2;" : "=l"(r) : "l"(m), "r"(n));
     return r;
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t sar32(int32_t m, uint32_t n) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t shift_right_arith32(int32_t m, uint32_t n) noexcept {
     int32_t r;
     asm("shr.s32 %0, %1, %2;" : "=r"(r) : "r"(m), "r"(n));
     return r;
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE uint64_t shl(uint64_t m, uint32_t n) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE uint64_t shift_left64(uint64_t m, uint32_t n) noexcept {
     uint64_t r;
     asm("shl.b64 %0, %1, %2;" : "=l"(r) : "l"(m), "r"(n));
     return r;
@@ -107,16 +109,16 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE uint64_t shl(uint64_t m, uint32_t n) noexcept
 
 // High word of {hi, lo} << n, and low word of {hi, lo} >> n.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t
-funnel_shl(uint32_t lo_w, uint32_t hi_w, uint32_t n) noexcept {
+funnel_shl(uint32_t lo_word, uint32_t hi_word, uint32_t n) noexcept {
     uint32_t r;
-    asm("shf.l.clamp.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(lo_w), "r"(hi_w), "r"(n));
+    asm("shf.l.clamp.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(lo_word), "r"(hi_word), "r"(n));
     return r;
 }
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t
-funnel_shr(uint32_t lo_w, uint32_t hi_w, uint32_t n) noexcept {
+funnel_shr(uint32_t lo_word, uint32_t hi_word, uint32_t n) noexcept {
     uint32_t r;
-    asm("shf.r.clamp.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(lo_w), "r"(hi_w), "r"(n));
+    asm("shf.r.clamp.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(lo_word), "r"(hi_word), "r"(n));
     return r;
 }
 
@@ -128,32 +130,34 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool any(bool cold) noexcept {
 
 // Pure 32-bit high-word range checks valid on the closed mantissa interval [-2^61, -2^60] U [+2^60,
 // +2^61]. True for p >= +2^61 or p < -2^61; false at p == -2^61 (which is valid in-range).
-FP64_EMU_NODISCARD FP64_EMU_DEVICE bool mag_gt_61(int64_t p) noexcept {
-    auto hi_w = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
-    return (hi_w + 0x20000000u) >= 0x40000000u;
+FP64_EMU_NODISCARD FP64_EMU_DEVICE bool mantissa_ge_2p61(int64_t p) noexcept {
+    auto hi_word = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
+    return (hi_word + 0x20000000u) >= 0x40000000u;
 }
 
 // True for p in [-2^60, +2^60). Normalising p == -2^60 yields -2^61 (in-range).
-FP64_EMU_NODISCARD FP64_EMU_DEVICE bool mag_lt_60(int64_t p) noexcept {
-    auto hi_w = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
-    return (hi_w + 0x10000000u) < 0x20000000u;
+FP64_EMU_NODISCARD FP64_EMU_DEVICE bool mantissa_lt_2p60(int64_t p) noexcept {
+    auto hi_word = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 32);
+    return (hi_word + 0x10000000u) < 0x20000000u;
 }
 
 // Left shift that brings the leading bit of a signed value to bit 62, from its high word alone.
 // Valid unless hi is 0 or -1.
-FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t norm_shift(int32_t hi_w) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t norm_shift(int32_t hi_word) noexcept {
     uint32_t amt;
-    asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(hi_w));
+    asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(hi_word));
     return amt - 1u;
 }
 
 // Redundant sign bits of m, i.e. the left shift bringing its leading bit to bit 62 (63 for m = 0
 // and m = -1). A single FLO on the 32-bit word holding the leading bit.
-FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t shiftamt(int64_t m) noexcept {
-    auto hi_w = static_cast<int32_t>(m >> 32);
-    bool deep = static_cast<uint32_t>(hi_w + 1) < 2u;
+FP64_EMU_NODISCARD FP64_EMU_DEVICE uint32_t leading_sign_shift_amount(int64_t m) noexcept {
+    auto hi_word = static_cast<int32_t>(m >> 32);
+    bool deep = static_cast<uint32_t>(hi_word + 1) < 2u;
     uint32_t amt;
-    asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(deep ? static_cast<int32_t>(m >> 1) : hi_w));
+    asm("bfind.shiftamt.s32 %0, %1;"
+        : "=r"(amt)
+        : "r"(deep ? static_cast<int32_t>(m >> 1) : hi_word));
     return ::min(amt, 32u) + (deep ? 31u : 0u);
 }
 
@@ -165,11 +169,17 @@ struct product {
     uint32_t low;
 };
 
+// High balanced signed radix-2^32 limb: a = balanced_hi(a) * 2^32 + int32_t(a).
+// Avoids 64-bit copy + UMOV.64 0x80000000 + IADD.64 in mul/fma/sqr/div.
+FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t balanced_hi(int64_t a) noexcept {
+    return static_cast<int32_t>(high_u32(a)) + static_cast<int32_t>(low_u32(a) >> 31);
+}
+
 FP64_EMU_NODISCARD FP64_EMU_DEVICE product mul_exact(int64_t a, int64_t b) noexcept {
     auto a0 = static_cast<int32_t>(a);
-    auto a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+    int32_t a1 = balanced_hi(a);
     auto b0 = static_cast<int32_t>(b);
-    auto b1 = static_cast<int32_t>((b + 0x80000000LL) >> 32);
+    int32_t b1 = balanced_hi(b);
     int64_t low;
     int64_t mid;
     int64_t top;
@@ -201,9 +211,9 @@ mul_hi96_presplit(int32_t a0, int32_t a1, int32_t b0, int32_t b1) noexcept {
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE product96 mul_hi96(int64_t a, int64_t b) noexcept {
     auto a0 = static_cast<int32_t>(a);
-    auto a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+    int32_t a1 = balanced_hi(a);
     auto b0 = static_cast<int32_t>(b);
-    auto b1 = static_cast<int32_t>((b + 0x80000000LL) >> 32);
+    int32_t b1 = balanced_hi(b);
     return mul_hi96_presplit(a0, a1, b0, b1);
 }
 
@@ -213,9 +223,9 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE product96 mul_hi96(int64_t a, int64_t b) noex
 // (~0.06 ULP of IEEE FP64) with zero intermediate MOV/HFMA2 zeroing or LEA recombinations.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t smul61_top64(int64_t a, int64_t b) noexcept {
     auto a0 = static_cast<int32_t>(a);
-    auto a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+    int32_t a1 = balanced_hi(a);
     auto b0 = static_cast<int32_t>(b);
-    auto b1 = static_cast<int32_t>((b + 0x80000000LL) >> 32);
+    int32_t b1 = balanced_hi(b);
     int64_t mid;
     int64_t top;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));

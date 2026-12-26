@@ -13,12 +13,12 @@ namespace fp64_emu::detail::unpacked {
 // Round the exact product p = a.m * b.m to binary64.
 template <typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U round_product(ptx::product p, U a, U b) noexcept {
-    uint32_t top_hi = ptx::hi(p.top);
+    uint32_t top_hi = ptx::high_u32(p.top);
     auto top_lo = static_cast<uint32_t>(p.top);
     bool big = (top_hi + 0x02000000u) >= 0x04000000u;
     uint32_t sh = big ? 3u : 4u;
     uint32_t lo = ptx::funnel_shl(p.mid, top_lo, sh);
-    int64_t m = ptx::make_i64(lo, ptx::funnel_shl(top_lo, top_hi, sh));
+    int64_t m = ptx::pack_i64_lo_hi(lo, ptx::funnel_shl(top_lo, top_hi, sh));
     float e = __fadd_rn(a.exp, b.exp);
     e = big ? __fadd_rn(e, 1.0f) : e;
 
@@ -43,7 +43,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U mul(U a, U b) noexcept {
 template <typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqr(U a) noexcept {
     auto a0 = static_cast<int32_t>(a.m);
-    auto a1 = static_cast<int32_t>((a.m + 0x80000000LL) >> 32);
+    int32_t a1 = ptx::balanced_hi(a.m);
     int64_t low;
     int64_t mid;
     int64_t top;
@@ -81,15 +81,15 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast mul_fast(ufp64_fast a, ufp64_fast 
 // Squaring a*a via 2 IMAD.WIDE.S32 (branch-free, specials via the FP32 exponent).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast sqr_fast(ufp64_fast a) noexcept {
     auto a0 = static_cast<int32_t>(a.m);
-    auto a1 = static_cast<int32_t>((a.m + 0x80000000LL) >> 32);
+    int32_t a1 = ptx::balanced_hi(a.m);
     int64_t cross;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(cross) : "r"(a1), "r"(a0));
     auto top = static_cast<int64_t>(static_cast<int32_t>(cross >> 31));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(a1));
     bool big = (static_cast<uint32_t>(static_cast<uint64_t>(top) >> 32) >= (1u << 25));
-    int64_t m_fin = top << (big ? 3 : 4);
+    int64_t final_mantissa = top << (big ? 3 : 4);
     float e = __fadd_rn(a.exp, a.exp);
-    return ufp64_fast::from_raw(m_fin, big ? __fadd_rn(e, 1.0f) : e);
+    return ufp64_fast::from_raw(final_mantissa, big ? __fadd_rn(e, 1.0f) : e);
 }
 
 }  // namespace fp64_emu::detail::unpacked

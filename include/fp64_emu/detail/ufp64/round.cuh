@@ -27,7 +27,7 @@ enum class round_dir {
 };
 
 template <ufp64_like T>
-FP64_EMU_HD void normalize_60(T x, bool& neg, uint64_t& mag, int32_t& e) noexcept {
+FP64_EMU_HOST_DEVICE void normalize_60(T x, bool& neg, uint64_t& mag, int32_t& e) noexcept {
     neg = x.m < 0LL;
     mag = neg ? (0ULL - static_cast<uint64_t>(x.m)) : static_cast<uint64_t>(x.m);
     e = static_cast<int32_t>(x.exp);
@@ -50,7 +50,7 @@ FP64_EMU_HD void normalize_60(T x, bool& neg, uint64_t& mag, int32_t& e) noexcep
 }
 
 template <round_dir Dir, ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T round_int(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T round_int(T x) noexcept {
     if (isnan(x) || isinf(x) || iszero(x)) return x;
     bool neg = false;
     uint64_t mag = 0ULL;
@@ -101,7 +101,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T round_int(T x) noexcept {
     );
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD uint64_t double_to_u64(double d) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint64_t double_to_u64(double d) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return static_cast<uint64_t>(__double_as_longlong(d));
 #else
@@ -109,7 +109,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD uint64_t double_to_u64(double d) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD double u64_to_double(uint64_t b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double u64_to_double(uint64_t b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __longlong_as_double(static_cast<long long>(b));
 #else
@@ -119,7 +119,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD double u64_to_double(uint64_t b) noexcept {
 
 // Shared exact binary long-division remainder engine for fmod, remainder, and remquo.
 template <bool Nearest, ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T rem_core(T x, T y, int* quo_out) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T rem_core(T x, T y, int* quo_out) noexcept {
     if (quo_out != nullptr) *quo_out = 0;
     if (isnan(x) || isnan(y) || isinf(x) || iszero(y)) {
         return T::from_raw(kOne, kNaN);
@@ -212,7 +212,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T rem_core(T x, T y, int* quo_out) noexcept {
 namespace fp64_emu {
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T ldexp(T x, int n) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T ldexp(T x, int n) noexcept {
     if (n == 0 || isnan(x) || iszero(x) || isinf(x)) return x;
     int n_clamped = (n > 4096) ? 4096 : ((n < -4096) ? -4096 : n);
 #if FP64_EMU_IS_DEVICE_CODE
@@ -273,42 +273,42 @@ FP64_EMU_NODISCARD FP64_EMU_HD T ldexp(T x, int n) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T scalbn(T x, int n) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T scalbn(T x, int n) noexcept {
     return ldexp(x, n);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T trunc(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T trunc(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::trunc>(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T floor(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T floor(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::floor>(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T ceil(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T ceil(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::ceil>(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T round(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T round(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::round_away>(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T rint(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T rint(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::rint_even>(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T nearbyint(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T nearbyint(T x) noexcept {
     return rint(x);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD long long llround(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long long llround(T x) noexcept {
     T r = round(x);
     if (isnan(r) || isinf(r)) return LLONG_MIN;
     if (iszero(r)) return 0LL;
@@ -322,12 +322,12 @@ FP64_EMU_NODISCARD FP64_EMU_HD long long llround(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD long lround(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long lround(T x) noexcept {
     return static_cast<long>(llround(x));
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T frexp(T x, int* exp) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T frexp(T x, int* exp) noexcept {
     if (isnan(x) || isinf(x) || iszero(x)) {
         if (exp != nullptr) *exp = 0;
         return x;
@@ -341,7 +341,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T frexp(T x, int* exp) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T modf(T x, T* iptr) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T modf(T x, T* iptr) noexcept {
     if (isnan(x)) {
         if (iptr != nullptr) *iptr = x;
         return x;
@@ -399,7 +399,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T modf(T x, T* iptr) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD int ilogb(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int ilogb(T x) noexcept {
     if (iszero(x)) return FP_ILOGB0;
     if (isnan(x)) return FP_ILOGBNAN;
     if (isinf(x)) return INT_MAX;
@@ -411,7 +411,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD int ilogb(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T logb(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T logb(T x) noexcept {
     if (isnan(x)) return x;
     if (isinf(x)) return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
     if (iszero(x)) return T::from_raw(-detail::unpacked::kOne, detail::unpacked::kInf);
@@ -423,7 +423,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T logb(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T nextafter(T x, T y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T nextafter(T x, T y) noexcept {
     if (isnan(x)) return x;
     if (isnan(y)) return y;
     if (x == y) return y;
@@ -438,17 +438,17 @@ FP64_EMU_NODISCARD FP64_EMU_HD T nextafter(T x, T y) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T fmod(T x, T y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T fmod(T x, T y) noexcept {
     return detail::unpacked::rem_core<false>(x, y, nullptr);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T remainder(T x, T y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T remainder(T x, T y) noexcept {
     return detail::unpacked::rem_core<true>(x, y, nullptr);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T remquo(T x, T y, int* quo) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T remquo(T x, T y, int* quo) noexcept {
     return detail::unpacked::rem_core<true>(x, y, quo);
 }
 

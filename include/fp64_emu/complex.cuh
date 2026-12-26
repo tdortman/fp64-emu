@@ -20,47 +20,47 @@ struct complex {
     U re;
     U im;
 
-    FP64_EMU_HD constexpr complex() noexcept : re{}, im{} {}
-    FP64_EMU_HD constexpr complex(  // NOLINT(google-explicit-constructor)
+    FP64_EMU_HOST_DEVICE constexpr complex() noexcept : re{}, im{} {}
+    FP64_EMU_HOST_DEVICE constexpr complex(  // NOLINT(google-explicit-constructor)
         U r, U i = U::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf)
     ) noexcept
         : re(r), im(i) {}
-    FP64_EMU_HD explicit complex(double r, double i = 0.0) noexcept : re{r}, im{i} {}
+    FP64_EMU_HOST_DEVICE explicit complex(double r, double i = 0.0) noexcept : re{r}, im{i} {}
 
-    FP64_EMU_NODISCARD FP64_EMU_HD constexpr U real() const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr U real() const noexcept {
         return re;
     }
 
-    FP64_EMU_NODISCARD FP64_EMU_HD constexpr U imag() const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr U imag() const noexcept {
         return im;
     }
 
-    FP64_EMU_HD void real(U r) noexcept {
+    FP64_EMU_HOST_DEVICE void real(U r) noexcept {
         re = r;
     }
 
-    FP64_EMU_HD void imag(U i) noexcept {
+    FP64_EMU_HOST_DEVICE void imag(U i) noexcept {
         im = i;
     }
 
-    FP64_EMU_HD complex& operator+=(const complex& o) noexcept {
+    FP64_EMU_HOST_DEVICE complex& operator+=(const complex& o) noexcept {
         re = add(re, o.re);
         im = add(im, o.im);
         return *this;
     }
 
-    FP64_EMU_HD complex& operator-=(const complex& o) noexcept {
+    FP64_EMU_HOST_DEVICE complex& operator-=(const complex& o) noexcept {
         re = sub(re, o.re);
         im = sub(im, o.im);
         return *this;
     }
 
-    FP64_EMU_HD complex& operator*=(const complex& o) noexcept {
+    FP64_EMU_HOST_DEVICE complex& operator*=(const complex& o) noexcept {
         *this = *this * o;
         return *this;
     }
 
-    FP64_EMU_HD complex& operator/=(const complex& o) noexcept {
+    FP64_EMU_HOST_DEVICE complex& operator/=(const complex& o) noexcept {
         *this = *this / o;
         return *this;
     }
@@ -71,29 +71,29 @@ using complex_ufp64_pure = complex<ufp64_pure>;
 using complex_ufp64_fast = complex<ufp64_fast>;
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> operator+(const complex<U>& a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator+(const complex<U>& a) noexcept {
     return a;
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> operator-(const complex<U>& a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator-(const complex<U>& a) noexcept {
     return {-a.re, -a.im};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U>
 operator+(const complex<U>& a, const complex<U>& b) noexcept {
     return {add(a.re, b.re), add(a.im, b.im)};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U>
 operator-(const complex<U>& a, const complex<U>& b) noexcept {
     return {sub(a.re, b.re), sub(a.im, b.im)};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U>
 operator*(const complex<U>& a, const complex<U>& b) noexcept {
     U r = fma(a.re, b.re, -mul(a.im, b.im));
     U i = fma(a.re, b.im, mul(a.im, b.re));
@@ -101,18 +101,18 @@ operator*(const complex<U>& a, const complex<U>& b) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> operator*(const complex<U>& a, U s) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator*(const complex<U>& a, U s) noexcept {
     return {mul(a.re, s), mul(a.im, s)};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> operator*(U s, const complex<U>& a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator*(U s, const complex<U>& a) noexcept {
     return {mul(s, a.re), mul(s, a.im)};
 }
 
 // Overflow-safe Smith's algorithm for complex division (a + bi) / (c + di).
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U>
 operator/(const complex<U>& a, const complex<U>& b) noexcept {
     U ac = abs(b.re);
     U ad = abs(b.im);
@@ -127,47 +127,48 @@ operator/(const complex<U>& a, const complex<U>& b) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> operator/(const complex<U>& a, U s) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator/(const complex<U>& a, U s) noexcept {
     return {div(a.re, s), div(a.im, s)};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator==(const complex<U>& a, const complex<U>& b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool
+operator==(const complex<U>& a, const complex<U>& b) noexcept {
     return (a.re == b.re) && (a.im == b.im);
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD U real(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U real(const complex<U>& z) noexcept {
     return z.re;
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD U imag(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U imag(const complex<U>& z) noexcept {
     return z.im;
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> conj(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> conj(const complex<U>& z) noexcept {
     return {z.re, -z.im};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD U norm(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U norm(const complex<U>& z) noexcept {
     return fma(z.re, z.re, sqr(z.im));
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD U abs(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U abs(const complex<U>& z) noexcept {
     return hypot(z.re, z.im);
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD U arg(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U arg(const complex<U>& z) noexcept {
     return atan2(z.im, z.re);
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> polar(U r, U theta) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> polar(U r, U theta) noexcept {
     U s{};
     U c{};
     sincos(theta, s, c);
@@ -175,7 +176,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD complex<U> polar(U r, U theta) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> sqrt(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> sqrt(const complex<U>& z) noexcept {
     const U pzero = U::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
     if (iszero(z.re) && iszero(z.im)) return {pzero, z.im};
     U r = hypot(z.re, z.im);
@@ -192,7 +193,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD complex<U> sqrt(const complex<U>& z) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> exp(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> exp(const complex<U>& z) noexcept {
     U er = exp(z.re);
     U s{};
     U c{};
@@ -201,12 +202,12 @@ FP64_EMU_NODISCARD FP64_EMU_HD complex<U> exp(const complex<U>& z) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> log(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> log(const complex<U>& z) noexcept {
     return {log(hypot(z.re, z.im)), atan2(z.im, z.re)};
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> sin(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> sin(const complex<U>& z) noexcept {
     U s{};
     U c{};
     sincos(z.re, s, c);
@@ -214,7 +215,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD complex<U> sin(const complex<U>& z) noexcept {
 }
 
 template <ufp64_like U>
-FP64_EMU_NODISCARD FP64_EMU_HD complex<U> cos(const complex<U>& z) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> cos(const complex<U>& z) noexcept {
     U s{};
     U c{};
     sincos(z.re, s, c);

@@ -56,39 +56,39 @@ class numeric_limits_base {
     static constexpr bool tinyness_before = false;
     static constexpr RoundStyle round_style = RoundVal;
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type min() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type min() noexcept {
         return type::from_raw(kOne, -1022.0f);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type max() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type max() noexcept {
         return type::from_raw(0x1FFFFFFFFFFFFF00LL, 1023.0f);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type lowest() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type lowest() noexcept {
         return type::from_raw(-0x1FFFFFFFFFFFFF00LL, 1023.0f);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type epsilon() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type epsilon() noexcept {
         return type::from_raw(kOne, -52.0f);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type round_error() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type round_error() noexcept {
         return type::from_raw(kOne, is_exact_mode ? -1.0f : 0.0f);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type infinity() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type infinity() noexcept {
         return type::from_raw(kOne, kInf);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type quiet_NaN() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type quiet_NaN() noexcept {
         return type::from_raw(kOne, kNaN);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type signaling_NaN() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type signaling_NaN() noexcept {
         return type::from_raw(kOne, kNaN);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr type denorm_min() noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr type denorm_min() noexcept {
         return type::from_raw(kOne, -1074.0f);
     }
 };

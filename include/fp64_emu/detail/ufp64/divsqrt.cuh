@@ -15,7 +15,7 @@ namespace fp64_emu::detail::unpacked {
 // using 2 IMAD.WIDE.S32 instructions: returns (a * r_q30) / 2^30.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t smul62_by_q30(int64_t a, int32_t r_q30) noexcept {
     auto a0 = static_cast<int32_t>(a);
-    auto a1 = static_cast<int32_t>((a + 0x80000000LL) >> 32);
+    int32_t a1 = ptx::balanced_hi(a);
     int64_t mid;
     int64_t prod_hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a0), "r"(r_q30));
@@ -29,11 +29,12 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t smul62_by_q30(int64_t a, int32_t r_q3
 FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t rcp_seed_q30(int64_t m) noexcept {
     auto m_hi = static_cast<int32_t>(m >> 32);
     auto mag_hi = static_cast<uint32_t>(::abs(m_hi));
-    uint32_t fbits =
-        (((mag_hi + 16u) >> 5) + 0x3F000000u) | (static_cast<uint32_t>(m_hi) & 0x80000000u);
+    uint32_t fbits = ((mag_hi + 16u) >> 5) + 0x3F000000u;
     float r0f;
     asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r0f) : "f"(__uint_as_float(fbits)));
-    return __float2int_rn(r0f * 1073741824.0f);
+    uint32_t r0_q30 = (__float_as_uint(__fadd_rn(r0f, 1.0f)) - 0x3F800000u) << 7;
+    int32_t s = m_hi >> 31;
+    return (static_cast<int32_t>(r0_q30) ^ s) - s;
 }
 
 // Round a quotient estimate m ~ a.m / b.m * 2^(60 + k) that is off by less than half an ULP: the
@@ -60,7 +61,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t rcp_q60(int64_t b) noexcept {
     auto e_top = static_cast<int32_t>(e_q60 >> 14);
     int64_t d_q60 = e_q60 + __mulhi(e_top, e_top);
     auto d0 = static_cast<int32_t>(d_q60);
-    auto d1 = static_cast<int32_t>((d_q60 + 0x80000000LL) >> 32);
+    int32_t d1 = ptx::balanced_hi(d_q60);
     int64_t lo;
     int64_t y;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(lo) : "r"(r0_q30), "r"(d0));
@@ -72,7 +73,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE int64_t rcp_q60(int64_t b) noexcept {
 template <typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U rcp(U b) noexcept {
     int64_t y = rcp_q60(b.m);
-    uint32_t k = (ptx::hi(y) + 0x10000000u) < 0x20000000u ? 1u : 0u;
+    uint32_t k = (ptx::high_u32(y) + 0x10000000u) < 0x20000000u ? 1u : 0u;
     float e = __fsub_rn((k != 0u) ? -1.0f : 0.0f, b.exp);
     return round_quotient<U, Fallback>(y << k, k, e, U::from_raw(kOne, 0.0f), b);
 }
@@ -80,7 +81,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U rcp(U b) noexcept {
 template <typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U div(U a, U b) noexcept {
     int64_t top = ptx::smul61_top64(a.m, rcp_q60(b.m));
-    uint32_t k = (ptx::hi(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
+    uint32_t k = (ptx::high_u32(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
     float e = __fsub_rn(a.exp, b.exp);
     e = (k != 0u) ? __fadd_rn(e, -1.0f) : e;
     return round_quotient<U, Fallback>(top << (4u + k), k, e, a, b);
@@ -90,8 +91,10 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U div(U a, U b) noexcept {
 // +-Inf exponents give half = +-Inf and odd = 0.
 template <typename U>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE float sqrt_split(U a, uint32_t& odd, float& half) noexcept {
-    half = __fsub_rn(__fmaf_rn(__fadd_rn(a.exp, -0.5f), 0.5f, ptx::kIntMagic), ptx::kIntMagic);
-    odd = __float_as_uint(__fadd_rn(a.exp, ptx::kIntMagic)) & 1u;
+    half = __fsub_rn(
+        __fmaf_rn(__fadd_rn(a.exp, -0.5f), 0.5f, ptx::kFloatToIntMagic), ptx::kFloatToIntMagic
+    );
+    odd = __float_as_uint(__fadd_rn(a.exp, ptx::kFloatToIntMagic)) & 1u;
     auto mag_hi = static_cast<uint32_t>(static_cast<uint64_t>(a.m) >> 32);
     return __uint_as_float(((mag_hi + 16u) >> 5) + (0x3F000000u | (odd << 23)));
 }
@@ -124,7 +127,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U rsqrt_estimate(U a) noexcept {
 
     // d = e/2 + 3e^2/8 in Q61; the FP32 second-order term is good to the last bit.
     float ef = ptx::small_to_float(static_cast<int32_t>(e_q59 >> 17));
-    float d2 = __fmaf_rn(__fmul_rn(ef, 0.75f * 0x1p-24f), ef, ptx::kIntMagic);
+    float d2 = __fmaf_rn(__fmul_rn(ef, 0.75f * 0x1p-24f), ef, ptx::kFloatToIntMagic);
     int64_t d_q61 = e_q59 + e_q59 + (__float_as_int(d2) - 0x4B400000);
 
     // y0 * (1 + d) in Q61.
@@ -134,15 +137,15 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U rsqrt_estimate(U a) noexcept {
     asm("mad.wide.u32 %0, %1, %2, %0;"
         : "+l"(p)
         : "r"(y0_q31), "r"((1u << 30) + (static_cast<uint32_t>(d_q61 >> 32) << 1)));
-    auto m_fin = static_cast<int64_t>(p);
-    float e_fin = __fsub_rn(-1.0f, half);
+    auto final_mantissa = static_cast<int64_t>(p);
+    float final_exp = __fsub_rn(-1.0f, half);
 
     // +-0 gives +-Inf; anything else negative gives NaN.
     if (static_cast<int32_t>(mag_hi) < 0) {
-        m_fin = a.m;
-        if (a.exp > -kInf) e_fin = kNaN;
+        final_mantissa = a.m;
+        if (a.exp > -kInf) final_exp = kNaN;
     }
-    return U::from_raw(m_fin, e_fin);
+    return U::from_raw(final_mantissa, final_exp);
 }
 
 // Within 1 ULP, not always correctly rounded.
@@ -176,7 +179,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqrt_estimate(U a, uint32_t& odd) noexcept 
     float tf = __fmul_rn(ptx::small_to_float(static_cast<int32_t>(r_q60 >> 20)), y0f);
     float eps = __fmaf_rn(s0f, y0f, -1.0f);
     float corr = __fmaf_rn(__fmul_rn(tf, 0x1p-42f), y0f, eps);
-    float second = __fmaf_rn(__fmul_rn(tf, -0x1p19f), corr, ptx::kIntMagic);
+    float second = __fmaf_rn(__fmul_rn(tf, -0x1p19f), corr, ptx::kFloatToIntMagic);
 
     // s0 + r * y0 / 2 in Q60.
     uint32_t lo = __umulhi(static_cast<uint32_t>(r_q60), y0_q30 + y0_q30);
@@ -209,7 +212,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqrt(U a) noexcept {
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast rcp_fast(ufp64_fast b) noexcept {
     int64_t y = rcp_q60(b.m);
-    bool small = ptx::mag_lt_60(y);
+    bool small = ptx::mantissa_lt_2p60(y);
     return ufp64_fast::from_raw(y << (small ? 1 : 0), __fsub_rn(small ? -1.0f : 0.0f, b.exp));
 }
 

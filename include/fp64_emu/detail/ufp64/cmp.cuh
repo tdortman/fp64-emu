@@ -13,155 +13,159 @@
 namespace fp64_emu::detail::unpacked {
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isnan(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isnan(U a) noexcept {
     return a.exp != a.exp;
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool iszero(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool iszero(U a) noexcept {
     return a.exp == -kInf;
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isinf(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isinf(U a) noexcept {
     return a.exp == kInf;
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isfinite(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isfinite(U a) noexcept {
     return a.exp < kInf;
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool signbit(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool signbit(U a) noexcept {
     return a.m < 0LL;
 }
 
 // Normalise a nonzero finite magnitude so its MSB sits at bit 62 without dropping any LSB,
 // making |m| = 2^61 (and slight ufp64_fast drift) compare strictly by (exp_norm, mag_norm).
 template <typename U>
-FP64_EMU_HD void norm_for_cmp(U a, bool& neg, uint64_t& mag_norm, float& exp_norm) noexcept {
+FP64_EMU_HOST_DEVICE void
+norm_for_cmp(U a, bool& neg, uint64_t& mag_norm, float& exp_norm) noexcept {
     neg = a.m < 0LL;
-    uint64_t mag = neg ? (0ULL - static_cast<uint64_t>(a.m)) : static_cast<uint64_t>(a.m);
-    if (mag == 0ULL) {
+    uint64_t magnitude = neg ? (0ULL - static_cast<uint64_t>(a.m)) : static_cast<uint64_t>(a.m);
+    if (magnitude == 0ULL) {
         mag_norm = 0ULL;
         exp_norm = -kInf;
         return;
     }
-    int lz = ptx::clz64(mag);
-    mag_norm = mag << (lz - 1);
-    exp_norm = a.exp + static_cast<float>(1 - lz);
+    int leading_zeros = ptx::clz64(magnitude);
+    mag_norm = magnitude << (leading_zeros - 1);
+    exp_norm = a.exp + static_cast<float>(1 - leading_zeros);
 }
 
 // Total-order comparison helper on finite nonzero values (returns -1, 0, +1).
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD int cmp_finite_nonzero(U a, U b) noexcept {
-    bool na = false;
-    bool nb = false;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int cmp_finite_nonzero(U a, U b) noexcept {
+    bool a_is_neg = false;
+    bool b_is_neg = false;
     uint64_t ma = 0ULL;
     uint64_t mb = 0ULL;
     float ea = 0.0f;
     float eb = 0.0f;
-    norm_for_cmp(a, na, ma, ea);
-    norm_for_cmp(b, nb, mb, eb);
+    norm_for_cmp(a, a_is_neg, ma, ea);
+    norm_for_cmp(b, b_is_neg, mb, eb);
     if (ma == 0ULL && mb == 0ULL) return 0;
-    if (ma == 0ULL) return nb ? 1 : -1;
-    if (mb == 0ULL) return na ? -1 : 1;
-    if (na != nb) return na ? -1 : 1;
+    if (ma == 0ULL) return b_is_neg ? 1 : -1;
+    if (mb == 0ULL) return a_is_neg ? -1 : 1;
+    if (a_is_neg != b_is_neg) return a_is_neg ? -1 : 1;
     int mag_cmp = 0;
     if (ea < eb || (ea == eb && ma < mb)) {
         mag_cmp = -1;
     } else if (ea > eb || ma > mb) {
         mag_cmp = 1;
     }
-    return na ? -mag_cmp : mag_cmp;
+    return a_is_neg ? -mag_cmp : mag_cmp;
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD int cmp_ordered(U a, U b) noexcept {
-    bool za = iszero(a);
-    bool zb = iszero(b);
-    if (za && zb) return 0;
-    bool ia = isinf(a);
-    bool ib = isinf(b);
-    if (ia || ib) {
-        if (ia && ib) {
-            bool na = a.m < 0LL;
-            bool nb = b.m < 0LL;
-            return (na == nb) ? 0 : (na ? -1 : 1);
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int cmp_ordered(U a, U b) noexcept {
+    bool a_is_zero = iszero(a);
+    bool b_is_zero = iszero(b);
+    if (a_is_zero && b_is_zero) return 0;
+    bool a_is_inf = isinf(a);
+    bool b_is_inf = isinf(b);
+    if (a_is_inf || b_is_inf) {
+        if (a_is_inf && b_is_inf) {
+            bool a_is_neg = a.m < 0LL;
+            bool b_is_neg = b.m < 0LL;
+            return (a_is_neg == b_is_neg) ? 0 : (a_is_neg ? -1 : 1);
         }
-        if (ia) return (a.m < 0LL) ? -1 : 1;
+        if (a_is_inf) return (a.m < 0LL) ? -1 : 1;
         return (b.m < 0LL) ? 1 : -1;
     }
-    if (za) return (b.m < 0LL) ? 1 : -1;
-    if (zb) return (a.m < 0LL) ? -1 : 1;
+    if (a_is_zero) return (b.m < 0LL) ? 1 : -1;
+    if (b_is_zero) return (a.m < 0LL) ? -1 : 1;
     return cmp_finite_nonzero(a, b);
 }
 
-// Branch-free monotone magnitude key for exact ufp64/ufp64_pure (|m| in [2^60, 2^61], low 8 bits
-// zero, exp in [-1074, 1023] U {-Inf, +Inf}). Collapses |m| = 2^61 onto (exp + 1, 2^60) and maps
-// +-0 -> 0, +Inf -> 2099 * 2^52 without FLO/I2F/branches or FP64 instructions.
+// Branch-free canonical signed exponent + mantissa key for exact ufp64/ufp64_pure (|m| in
+// [2^60, 2^61], exp in [-1074, 1023] U {-Inf, +Inf}). Collapses |m| == 2^61 onto (exp + 1, +-2^60),
+// maps +-0 -> signed_exp = +-0.0f, finite -> +- (exp + 2048.0f), +-Inf -> +-Inf, NaN -> NaN without
+// F2I, 64-bit abs/shifts, or branches.
+struct exact_ord_key {
+    float signed_exp;
+    int64_t m;
+};
+
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD uint64_t exact_mag_key(U a) noexcept {
-    uint64_t mag = (a.m < 0LL) ? (0ULL - static_cast<uint64_t>(a.m)) : static_cast<uint64_t>(a.m);
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE exact_ord_key make_exact_ord_key(U a) noexcept {
+    uint32_t hi = ptx::high_u32(a.m);
+    uint32_t lo = ptx::low_u32(a.m);
+    bool carry = (((hi & 0x1FFFFFFFu) | lo) == 0u);
+    int64_t canonical_mantissa =
+        carry ? ptx::pack_i64_lo_hi(lo, static_cast<uint32_t>(static_cast<int32_t>(hi) >> 1)) : a.m;
 #if FP64_EMU_IS_DEVICE_CODE
-    int32_t e_raw = __float2int_rn(a.exp);
-    uint64_t u_fin =
-        (static_cast<uint64_t>(static_cast<uint32_t>(e_raw + 1074)) << 52) + (mag >> 8);
-    uint64_t u = (a.exp == kInf) ? (2099ULL << 52) : u_fin;
-    return (a.exp == -kInf) ? 0ULL : u;
+    float canonical_exp = carry ? __fadd_rn(a.exp, 1.0f) : a.exp;
+    float biased_positive_exp = ptx::max_exp(__fadd_rn(canonical_exp, 2048.0f), 0.0f);
 #else
-    if (a.exp == -kInf) return 0ULL;
-    if (a.exp == kInf) return 2099ULL << 52;
-    auto e_raw = static_cast<int32_t>(a.exp);
-    return (static_cast<uint64_t>(static_cast<uint32_t>(e_raw + 1074)) << 52) + (mag >> 8);
+    float canonical_exp = carry ? (a.exp + 1.0f) : a.exp;
+    float biased_positive_exp = (canonical_exp == -kInf) ? 0.0f : (canonical_exp + 2048.0f);
 #endif
+    float signed_exp = (static_cast<int32_t>(hi) < 0) ? -biased_positive_exp : biased_positive_exp;
+    return {signed_exp, canonical_mantissa};
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool eq(U a, U b) noexcept {
-    if (isnan(a) || isnan(b)) return false;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool eq(U a, U b) noexcept {
     if constexpr (is_exact_v<U>) {
-        uint64_t ua = exact_mag_key(a);
-        uint64_t ub = exact_mag_key(b);
-        bool na = (a.m < 0LL) && (ua != 0ULL);
-        bool nb = (b.m < 0LL) && (ub != 0ULL);
-        return (na == nb) && (ua == ub);
+        exact_ord_key ka = make_exact_ord_key(a);
+        exact_ord_key kb = make_exact_ord_key(b);
+        return (ka.signed_exp == kb.signed_exp) & ((ka.signed_exp == 0.0f) | (ka.m == kb.m));
     } else {
+        if (isnan(a) || isnan(b)) return false;
         return cmp_ordered(a, b) == 0;
     }
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool lt(U a, U b) noexcept {
-    if (isnan(a) || isnan(b)) return false;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool lt(U a, U b) noexcept {
     if constexpr (is_exact_v<U>) {
-        uint64_t ua = exact_mag_key(a);
-        uint64_t ub = exact_mag_key(b);
-        bool na = (a.m < 0LL) && (ua != 0ULL);
-        bool nb = (b.m < 0LL) && (ub != 0ULL);
-        return (na != nb) ? na : (na ? (ua > ub) : (ua < ub));
+        exact_ord_key ka = make_exact_ord_key(a);
+        exact_ord_key kb = make_exact_ord_key(b);
+        return (ka.signed_exp < kb.signed_exp) |
+               ((ka.signed_exp == kb.signed_exp) & (ka.signed_exp != 0.0f) & (ka.m < kb.m));
     } else {
+        if (isnan(a) || isnan(b)) return false;
         return cmp_ordered(a, b) < 0;
     }
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD bool le(U a, U b) noexcept {
-    if (isnan(a) || isnan(b)) return false;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool le(U a, U b) noexcept {
     if constexpr (is_exact_v<U>) {
-        uint64_t ua = exact_mag_key(a);
-        uint64_t ub = exact_mag_key(b);
-        bool na = (a.m < 0LL) && (ua != 0ULL);
-        bool nb = (b.m < 0LL) && (ub != 0ULL);
-        return (na != nb) ? na : (na ? (ua >= ub) : (ua <= ub));
+        exact_ord_key ka = make_exact_ord_key(a);
+        exact_ord_key kb = make_exact_ord_key(b);
+        return (ka.signed_exp < kb.signed_exp) |
+               ((ka.signed_exp == kb.signed_exp) & ((ka.signed_exp == 0.0f) | (ka.m <= kb.m)));
     } else {
+        if (isnan(a) || isnan(b)) return false;
         return cmp_ordered(a, b) <= 0;
     }
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD U fmin(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fmin(U a, U b) noexcept {
     if (isnan(a)) return b;
     if (isnan(b)) return a;
     if (iszero(a) && iszero(b)) return (a.m < 0LL) ? a : b;
@@ -169,7 +173,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U fmin(U a, U b) noexcept {
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD U fmax(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fmax(U a, U b) noexcept {
     if (isnan(a)) return b;
     if (isnan(b)) return a;
     if (iszero(a) && iszero(b)) return (a.m >= 0LL) ? a : b;
@@ -177,7 +181,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U fmax(U a, U b) noexcept {
 }
 
 template <typename U>
-FP64_EMU_NODISCARD FP64_EMU_HD int sign(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int sign(U a) noexcept {
     if (isnan(a) || iszero(a)) return 0;
     if (isinf(a)) return (a.m < 0LL) ? INT32_MIN : INT32_MAX;
     return (a.m < 0LL) ? -1 : 1;
@@ -188,139 +192,139 @@ FP64_EMU_NODISCARD FP64_EMU_HD int sign(U a) noexcept {
 namespace fp64_emu {
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isnan(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isnan(T a) noexcept {
     return detail::unpacked::isnan(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool iszero(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool iszero(T a) noexcept {
     return detail::unpacked::iszero(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isinf(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isinf(T a) noexcept {
     return detail::unpacked::isinf(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool isfinite(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isfinite(T a) noexcept {
     return detail::unpacked::isfinite(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool signbit(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool signbit(T a) noexcept {
     return detail::unpacked::signbit(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD int sign(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int sign(T a) noexcept {
     return detail::unpacked::sign(a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T abs(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T abs(T a) noexcept {
     return T::from_raw(a.m < 0LL ? -a.m : a.m, a.exp);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T fabs(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T fabs(T a) noexcept {
     return T::from_raw(a.m < 0LL ? -a.m : a.m, a.exp);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T copysign(T mag, T sgn) noexcept {
-    int64_t m = mag.m < 0LL ? -mag.m : mag.m;
-    return T::from_raw(sgn.m < 0LL ? -m : m, mag.exp);
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T copysign(T magnitude, T sgn) noexcept {
+    int64_t m = magnitude.m < 0LL ? -magnitude.m : magnitude.m;
+    return T::from_raw(sgn.m < 0LL ? -m : m, magnitude.exp);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T fmin(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T fmin(T a, T b) noexcept {
     return detail::unpacked::fmin(a, b);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T fmax(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T fmax(T a, T b) noexcept {
     return detail::unpacked::fmax(a, b);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T operator+(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T operator+(T a) noexcept {
     return a;
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T operator-(T a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T operator-(T a) noexcept {
     return T::from_raw(-a.m, a.exp);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator==(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator==(T a, T b) noexcept {
     return detail::unpacked::eq(a, b);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<(T a, T b) noexcept {
     return detail::unpacked::lt(a, b);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<=(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<=(T a, T b) noexcept {
     return detail::unpacked::le(a, b);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>(T a, T b) noexcept {
     return detail::unpacked::lt(b, a);
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>=(T a, T b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>=(T a, T b) noexcept {
     return detail::unpacked::le(b, a);
 }
 
 // Mixed-scalar comparisons; C++20 rewrites != and reversed == from operator==(U, S).
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator==(U a, S b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator==(U a, S b) noexcept {
     return detail::unpacked::eq(a, U{b});
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<(U a, S b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<(U a, S b) noexcept {
     return detail::unpacked::lt(a, U{b});
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<(S a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<(S a, U b) noexcept {
     return detail::unpacked::lt(U{a}, b);
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<=(U a, S b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<=(U a, S b) noexcept {
     return detail::unpacked::le(a, U{b});
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator<=(S a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator<=(S a, U b) noexcept {
     return detail::unpacked::le(U{a}, b);
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>(U a, S b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>(U a, S b) noexcept {
     return detail::unpacked::lt(U{b}, a);
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>(S a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>(S a, U b) noexcept {
     return detail::unpacked::lt(b, U{a});
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>=(U a, S b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>=(U a, S b) noexcept {
     return detail::unpacked::le(U{b}, a);
 }
 
 template <ufp64_like U, detail::unpacked::ufp64_scalar S>
-FP64_EMU_NODISCARD FP64_EMU_HD bool operator>=(S a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool operator>=(S a, U b) noexcept {
     return detail::unpacked::le(b, U{a});
 }
 

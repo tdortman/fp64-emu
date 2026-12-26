@@ -24,9 +24,10 @@ struct tf72 {
     tf72& operator=(tf72&&) = default;
     ~tf72() = default;
 
-    FP64_EMU_HD constexpr tf72(float a0, float a1, float a2) noexcept : x0(a0), x1(a1), x2(a2) {}
+    FP64_EMU_HOST_DEVICE constexpr tf72(float a0, float a1, float a2) noexcept
+        : x0(a0), x1(a1), x2(a2) {}
 
-    FP64_EMU_HD explicit tf72(double v) noexcept {
+    FP64_EMU_HOST_DEVICE explicit tf72(double v) noexcept {
         x0 = detail::fp32::double_to_float_rn(v);
         double r1 = v - static_cast<double>(x0);
         x1 = detail::fp32::double_to_float_rn(r1);
@@ -34,7 +35,7 @@ struct tf72 {
         x2 = detail::fp32::double_to_float_rn(r2);
     }
 
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator double() const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator double() const noexcept {
         return static_cast<double>(x0) + (static_cast<double>(x1) + static_cast<double>(x2));
     }
 };
@@ -47,7 +48,7 @@ static_assert(std::is_standard_layout_v<tf72>);
 namespace detail {
 
 // Three-pass branch-free renormalisation (Kouya 2026 Alg. 2).
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 renorm3(float b, float m1, float m2) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 renorm3(float b, float m1, float m2) noexcept {
     df64 p1a = fast_two_sum(b, m1);
     df64 p1b = two_sum(p1a.lo, m2);
     df64 p2a = two_sum(p1a.hi, p1b.hi);
@@ -60,7 +61,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD tf72 renorm3(float b, float m1, float m2) noexcep
 }  // namespace detail
 
 // Kouya (2026) Algorithm 2 branch-free TW-FMA (72 flops).
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 fma(tf72 x, tf72 y, tf72 c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 fma(tf72 x, tf72 y, tf72 c) noexcept {
     df64 p00 = two_prod(x.x0, y.x0);
     df64 p01 = two_prod(x.x0, y.x1);
     df64 p10 = two_prod(x.x1, y.x0);
@@ -91,7 +92,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD tf72 fma(tf72 x, tf72 y, tf72 c) noexcept {
 // Uses an exponent-anchored accumulator M = p0 * 2^-19 so all three ~2^-24 cross/error
 // terms (e0, x0*y1, x1*y0) absorb via Sterbenz-exact anchored FMAs without TwoSum (6 flops
 // each) or 3-pass renormalization (21 flops), cutting FLOP count from 46 to 21 (~2.1x faster).
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 mul_anchored(tf72 x, tf72 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 mul_anchored(tf72 x, tf72 y) noexcept {
     float p0 = detail::fp32::mul_rn(x.x0, y.x0);
     float e0 = detail::fp32::fma_rn(x.x0, y.x0, -p0);
     float anchor = detail::fp32::mul_rn(p0, 1.9073486328125e-6f);  // 2^-19 exact
@@ -120,7 +121,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD tf72 mul_anchored(tf72 x, tf72 y) noexcept {
 }
 
 // Branch-free TW-Mul (46 flops, Fabiano-Muller-Picot / Kouya).
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 mul(tf72 x, tf72 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 mul(tf72 x, tf72 y) noexcept {
     df64 p00 = two_prod(x.x0, y.x0);
     df64 p01 = two_prod(x.x0, y.x1);
     df64 p10 = two_prod(x.x1, y.x0);
@@ -138,7 +139,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD tf72 mul(tf72 x, tf72 y) noexcept {
 }
 
 // Branch-free TW-Add (~54 flops).
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 add(tf72 x, tf72 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 add(tf72 x, tf72 y) noexcept {
     df64 s0 = two_sum(x.x0, y.x0);
     df64 s1 = two_sum(x.x1, y.x1);
     float s2 = detail::fp32::add_rn(x.x2, y.x2);
@@ -148,41 +149,41 @@ FP64_EMU_NODISCARD FP64_EMU_HD tf72 add(tf72 x, tf72 y) noexcept {
     return detail::renorm3(s0.hi, t1.hi, g);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 sub(tf72 x, tf72 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 sub(tf72 x, tf72 y) noexcept {
     return add(x, {-y.x0, -y.x1, -y.x2});
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr tf72 operator+(tf72 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr tf72 operator+(tf72 a) noexcept {
     return a;
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr tf72 operator-(tf72 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr tf72 operator-(tf72 a) noexcept {
     return {-a.x0, -a.x1, -a.x2};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 operator+(tf72 a, tf72 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 operator+(tf72 a, tf72 b) noexcept {
     return add(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 operator-(tf72 a, tf72 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 operator-(tf72 a, tf72 b) noexcept {
     return sub(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD tf72 operator*(tf72 a, tf72 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE tf72 operator*(tf72 a, tf72 b) noexcept {
     return mul(a, b);
 }
 
-FP64_EMU_HD tf72& operator+=(tf72& a, tf72 b) noexcept {
+FP64_EMU_HOST_DEVICE tf72& operator+=(tf72& a, tf72 b) noexcept {
     a = add(a, b);
     return a;
 }
 
-FP64_EMU_HD tf72& operator-=(tf72& a, tf72 b) noexcept {
+FP64_EMU_HOST_DEVICE tf72& operator-=(tf72& a, tf72 b) noexcept {
     a = sub(a, b);
     return a;
 }
 
-FP64_EMU_HD tf72& operator*=(tf72& a, tf72 b) noexcept {
+FP64_EMU_HOST_DEVICE tf72& operator*=(tf72& a, tf72 b) noexcept {
     a = mul(a, b);
     return a;
 }

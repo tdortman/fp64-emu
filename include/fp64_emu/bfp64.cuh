@@ -100,7 +100,7 @@ struct split_pair {
 
 // Balanced signed radix-2^32 split: a = hi * 2^32 + lo exactly, with lo in [-2^31, 2^31).
 // Zero-mean lo avoids coherent lo*lo truncation bias across multi-term accumulations.
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr split_pair split(int64_t a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr split_pair split(int64_t a) noexcept {
     return {static_cast<int32_t>((a + 0x80000000LL) >> 32), static_cast<int32_t>(a)};
 }
 
@@ -195,7 +195,7 @@ struct check_result {
     int32_t exp;
     bool ok;
 
-    FP64_EMU_NODISCARD FP64_EMU_HD constexpr explicit operator bool() const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr explicit operator bool() const noexcept {
         return ok;
     }
 };

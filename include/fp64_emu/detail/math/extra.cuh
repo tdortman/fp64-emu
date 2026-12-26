@@ -87,9 +87,9 @@ FP64_EMU_EXTRA_TABLE int64_t kStirlingQ62[8] = {
 // Exact range reduction of x for sinpi/cospi: x = 0.5 * q + r with |r| <= 0.25, q in {0,1,2,3}.
 FP64_EMU_DEVICE void sinpi_reduce_fast(ufp64_fast ax, uint32_t& q, ufp64_fast& r) noexcept {
     // Multiply by 2, round to nearest even integer via exact bit mask.
-    ufp64_fast ax2 = fldexp(ax, 1);
+    ufp64_fast ax2 = fast_ldexp(ax, 1);
     ufp64_fast n = rint(ax2);
-    r = fsub(ax, fldexp(n, -1));
+    r = fast_sub(ax, fast_ldexp(n, -1));
     // Extract low 2 bits of integer n (|ax| < 2^52 -> n < 2^53).
     bool neg_n = false;
     uint64_t mag_n = 0ULL;
@@ -150,18 +150,18 @@ sincospi_core_fast(ufp64_fast x, ufp64_fast& s_out, ufp64_fast& c_out) noexcept 
     ufp64_fast t_hi{};
     ufp64_fast t_lo{};
     exact_mul_pair(r, pi_hi, t_hi, t_lo);
-    ufp64_fast t_rem = ffma(r, pi_lo, t_lo);
+    ufp64_fast t_rem = fast_fma(r, pi_lo, t_lo);
 
     ufp64_fast sr{};
     ufp64_fast cr{};
     if (t_hi.exp < -26.0f) {
-        sr = fadd(t_hi, t_rem);
+        sr = fast_add(t_hi, t_rem);
         cr = one;
     } else if (t_hi.exp < -3.0f) {
         sr = eval_sin_small(t_hi, t_rem);
         cr = eval_cos_small(t_hi);
     } else {
-        int64_t t_q62 = to_q62_lt1(fadd(t_hi, t_rem));
+        int64_t t_q62 = to_q62_unit(fast_add(t_hi, t_rem));
         int64_t z = mul_q62(t_q62, t_q62);
         sr = eval_sin_q62(t_q62, z);
         cr = eval_cos_q62(z);
@@ -177,9 +177,9 @@ sincospi_core_fast(ufp64_fast x, ufp64_fast& s_out, ufp64_fast& c_out) noexcept 
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast asin_small_fast(ufp64_fast ax) noexcept {
     if (ax.exp < -27.0f) return ax;
-    ufp64_fast z = fsqr(ax);
-    int64_t p_q62 = eval_horner_q62(to_q62_lt1(z), kAsinTailQ62);
-    return ffma(fmul(ax, z), from_q62(p_q62), ax);
+    ufp64_fast z = fast_sqr(ax);
+    int64_t p_q62 = eval_horner_q62(to_q62_unit(z), kAsinTailQ62);
+    return fast_fma(fast_mul(ax, z), from_q62(p_q62), ax);
 }
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erf_core_fast(ufp64_fast xf) noexcept {
@@ -187,22 +187,22 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erf_core_fast(ufp64_fast 
     ufp64_fast ax = abs(xf);
     const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
     if (ax.exp < -27.0f) {
-        ufp64_fast r = fmul(xf, ufp64_fast{1.128379167095512573896158903121545171688101258658});
+        ufp64_fast r = fast_mul(xf, ufp64_fast{1.128379167095512573896158903121545171688101258658});
         return r;
     }
     if (ax >= ufp64_fast{6.0}) {
         return neg_x ? -one : one;
     }
     if (ax <= ufp64_fast{0.84375}) {
-        ufp64_fast z = fsqr(ax);
-        int64_t p_q61 = eval_horner_q62(to_q62_lt1(z), kErfDivXQ61);
-        ufp64_fast r = fmul(ax, from_q61(p_q61, 0.0f));
+        ufp64_fast z = fast_sqr(ax);
+        int64_t p_q61 = eval_horner_q62(to_q62_unit(z), kErfDivXQ61);
+        ufp64_fast r = fast_mul(ax, from_q61(p_q61, 0.0f));
         return neg_x ? -r : r;
     }
     // |x| in (0.84375, 6.0): erf(|x|) = 1 - erfc(|x|), zero cancellation (erfc <= 0.233).
     // Compute erfc(|x|) in 61-bit ufp64_fast directly via erfc<ufp64_fast>.
     ufp64_fast ec = erfc(ax);
-    ufp64_fast r = fsub(one, ec);
+    ufp64_fast r = fast_sub(one, ec);
     return neg_x ? -r : r;
 }
 
@@ -212,30 +212,30 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erfcx_fast(ufp64_fast x) 
     ufp64_fast a2_hi{};
     ufp64_fast a2_lo{};
     exact_mul_pair(x, x, a2_hi, a2_lo);
-    exp_parts ep = exp_core_q61(a2_hi, to_q62_lt1(a2_lo), 0);
+    exp_parts ep = exp_core_q61(a2_hi, to_q62_unit(a2_lo), 0);
     ufp64_fast ex2 = from_q61(ep.val_q61, static_cast<float>(ep.k));
     // Re-evaluate erfc in unbounded ufp64_fast (for x > 26.5, standard erfc<ufp64_fast> uses
     // exp_core_q61 which already keeps full FP32 exponent!).
     // Wait: erfc<ufp64_fast> clamps x >= 27.3 to +0, so for x > 20 use asymptotic series:
     // erfcx(x) = (1 / (sqrt(pi) * x)) * (1 - 1/(2x^2) + 3/(4x^4) - 15/(8x^6) + ...)
     if (x >= ufp64_fast{20.0}) {
-        ufp64_fast inv_x = frcp(x);
-        ufp64_fast w = fldexp(fsqr(inv_x), -1);  // 1 / (2 x^2)
+        ufp64_fast inv_x = fast_rcp(x);
+        ufp64_fast w = fast_ldexp(fast_sqr(inv_x), -1);  // 1 / (2 x^2)
         // 1 - w + 3w^2 - 15w^3 + 105w^4 - 945w^5 + 10395w^6 - 135135w^7 + 2027025w^8
         ufp64_fast p = ufp64_fast{2027025.0};
-        p = ffma(p, -w, ufp64_fast{135135.0});
-        p = ffma(p, -w, ufp64_fast{10395.0});
-        p = ffma(p, -w, ufp64_fast{945.0});
-        p = ffma(p, -w, ufp64_fast{105.0});
-        p = ffma(p, -w, ufp64_fast{15.0});
-        p = ffma(p, -w, ufp64_fast{3.0});
-        p = ffma(p, -w, ufp64_fast{1.0});
-        p = ffma(p, -w, ufp64_fast{1.0});
+        p = fast_fma(p, -w, ufp64_fast{135135.0});
+        p = fast_fma(p, -w, ufp64_fast{10395.0});
+        p = fast_fma(p, -w, ufp64_fast{945.0});
+        p = fast_fma(p, -w, ufp64_fast{105.0});
+        p = fast_fma(p, -w, ufp64_fast{15.0});
+        p = fast_fma(p, -w, ufp64_fast{3.0});
+        p = fast_fma(p, -w, ufp64_fast{1.0});
+        p = fast_fma(p, -w, ufp64_fast{1.0});
         const ufp64_fast inv_sqrt_pi =
             ufp64_fast{0.564189583547756286948079451560772585844050629329};
-        return fmul(fmul(inv_sqrt_pi, inv_x), p);
+        return fast_mul(fast_mul(inv_sqrt_pi, inv_x), p);
     }
-    return fmul(erfc(x), ex2);
+    return fast_mul(erfc(x), ex2);
 }
 
 // Fast FP32 seed for erfcinv(p) on p in (0, 1], accurate to ~18-22 bits (Giles / Blair style).
@@ -244,7 +244,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE float erfcinv_seed_f32(ufp64_fast p) noexcept
     float w = static_cast<float>(-log_core_fast<log_base::natural>(p));
     if (w < 1.38629436f) {
         // p in (0.25, 1]: y = 1 - p in [0, 0.75), central approximation for erfinv(y).
-        float y = static_cast<float>(fsub(ufp64_fast{1.0}, p));
+        float y = static_cast<float>(fast_sub(ufp64_fast{1.0}, p));
         float z = y * y;
         // Padé/polynomial seed for erfinv(y) on [0, 0.75]
         float s = 0.000124f;
@@ -272,14 +272,14 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erfcinv_pos_fast(ufp64_fa
 
     if (p >= ufp64_fast{0.25}) {
         // Solve erf(x) = 1 - p (well-conditioned near x = 0).
-        ufp64_fast target = fsub(one, p);
+        ufp64_fast target = fast_sub(one, p);
         FP64_EMU_NOUNROLL
         for (int it = 0; it < 3; ++it) {
-            ufp64_fast err = fsub(erf_core_fast(x), target);
-            exp_parts ep = exp_core_q61(fsqr(x), 0LL, 0);
+            ufp64_fast err = fast_sub(erf_core_fast(x), target);
+            exp_parts ep = exp_core_q61(fast_sqr(x), 0LL, 0);
             ufp64_fast ex2 = from_q61(ep.val_q61, static_cast<float>(ep.k));
-            ufp64_fast u = fmul(fmul(err, half_sqrt_pi), ex2);
-            x = fsub(x, fdiv(u, ffma(x, u, one)));
+            ufp64_fast u = fast_mul(fast_mul(err, half_sqrt_pi), ex2);
+            x = fast_sub(x, fast_div(u, fast_fma(x, u, one)));
         }
         return x;
     }
@@ -294,18 +294,18 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erfcinv_pos_fast(ufp64_fa
         ufp64_fast x2_lo{};
         exact_mul_pair(x, x, x2_hi, x2_lo);
         // Compute p * exp(x^2) = exp(ln(p) + x^2) or direct multiplication in unbounded ufp64_fast.
-        exp_parts ep = exp_core_q61(x2_hi, to_q62_lt1(x2_lo), 0);
-        ufp64_fast p_ex2 = fmul(p, from_q61(ep.val_q61, static_cast<float>(ep.k)));
+        exp_parts ep = exp_core_q61(x2_hi, to_q62_unit(x2_lo), 0);
+        ufp64_fast p_ex2 = fast_mul(p, from_q61(ep.val_q61, static_cast<float>(ep.k)));
         ufp64_fast ex = erfcx_fast(x);
         // On iteration 0, x may be off by ~0.05 so p_ex2 could be large; damp via log step first!
         if (it == 0) {
             // Newton on g(x) = -x^2 + ln(erfcx(x)) - ln(p): g'(x) = -2 / (sqrt(pi) * erfcx(x))
-            ufp64_fast g = fsub(fsub(log_core_fast<log_base::natural>(ex), x2_hi), ln_p);
-            ufp64_fast step = fmul(fmul(g, half_sqrt_pi), ex);
-            x = fadd(x, step);
+            ufp64_fast g = fast_sub(fast_sub(log_core_fast<log_base::natural>(ex), x2_hi), ln_p);
+            ufp64_fast step = fast_mul(fast_mul(g, half_sqrt_pi), ex);
+            x = fast_add(x, step);
         } else {
-            ufp64_fast u = fmul(fsub(p_ex2, ex), half_sqrt_pi);
-            x = fsub(x, fdiv(u, ffma(x, u, one)));
+            ufp64_fast u = fast_mul(fast_sub(p_ex2, ex), half_sqrt_pi);
+            x = fast_sub(x, fast_div(u, fast_fma(x, u, one)));
         }
     }
     return x;
@@ -313,29 +313,29 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erfcinv_pos_fast(ufp64_fa
 
 // Compute lgamma(x) as (hi, lo) for positive finite x >= 12 (used by tgamma for <= 1 ULP up to
 // 171.6).
-FP64_EMU_NODISCARD FP64_EMU_DEVICE dd_pair lgamma_stirling_dd(ufp64_fast x) noexcept {
-    ufp64_fast inv_x = frcp(x);
-    ufp64_fast inv_x2 = fsqr(inv_x);
-    int64_t s_q62 = eval_horner_q62(to_q62_lt1(inv_x2), kStirlingQ62);
-    ufp64_fast corr = fmul(inv_x, from_q62(s_q62));
+FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair lgamma_stirling_dd(ufp64_fast x) noexcept {
+    ufp64_fast inv_x = fast_rcp(x);
+    ufp64_fast inv_x2 = fast_sqr(inv_x);
+    int64_t s_q62 = eval_horner_q62(to_q62_unit(inv_x2), kStirlingQ62);
+    ufp64_fast corr = fast_mul(inv_x, from_q62(s_q62));
 
     // High-accuracy log(x) = log2_dd_fast(x) * ln(2).
-    dd_pair l2 = log2_dd_fast(x);
+    double_double_pair l2 = log2_dd_fast(x);
     const ufp64_fast ln2_hi = ufp64_fast{0.69314718055994528622676398299518041312694549560547};
     const ufp64_fast ln2_lo = ufp64_fast{2.3190468138462995584177714021365352059449144729297e-17};
     ufp64_fast lx_hi{};
     ufp64_fast lx_lo{};
     exact_mul_pair(l2.hi, ln2_hi, lx_hi, lx_lo);
-    lx_lo = ffma(l2.hi, ln2_lo, ffma(l2.lo, ln2_hi, lx_lo));
+    lx_lo = fast_fma(l2.hi, ln2_lo, fast_fma(l2.lo, ln2_hi, lx_lo));
     ufp64_fast lnx_hi{};
     ufp64_fast lnx_lo{};
     two_sum_fast(lx_hi, lx_lo, lnx_hi, lnx_lo);
 
-    ufp64_fast xm = fsub(x, ufp64_fast{0.5});
+    ufp64_fast xm = fast_sub(x, ufp64_fast{0.5});
     ufp64_fast p_hi{};
     ufp64_fast p_lo{};
     exact_mul_pair(xm, lnx_hi, p_hi, p_lo);
-    p_lo = ffma(xm, lnx_lo, p_lo);
+    p_lo = fast_fma(xm, lnx_lo, p_lo);
 
     ufp64_fast s1_hi{};
     ufp64_fast s1_lo{};
@@ -347,7 +347,8 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE dd_pair lgamma_stirling_dd(ufp64_fast x) noex
     ufp64_fast s2_hi{};
     ufp64_fast s2_lo{};
     two_sum_fast(s1_hi, half_ln_2pi_hi, s2_hi, s2_lo);
-    ufp64_fast lo = fadd(fadd(fadd(s1_lo, s2_lo), fadd(p_lo, half_ln_2pi_lo)), corr);
+    ufp64_fast lo =
+        fast_add(fast_add(fast_add(s1_lo, s2_lo), fast_add(p_lo, half_ln_2pi_lo)), corr);
     ufp64_fast res_hi{};
     ufp64_fast res_lo{};
     two_sum_fast(s2_hi, lo, res_hi, res_lo);
@@ -364,21 +365,21 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast tgamma_pos_fast(ufp64_fas
         ufp64_fast num = one;
         ufp64_fast den = one;
         while (y < ufp64_fast{1.5}) {
-            den = fmul(den, y);
-            y = fadd(y, one);
+            den = fast_mul(den, y);
+            y = fast_add(y, one);
         }
         while (y > ufp64_fast{2.5}) {
-            y = fsub(y, one);
-            num = fmul(num, y);
+            y = fast_sub(y, one);
+            num = fast_mul(num, y);
         }
-        ufp64_fast t = fsub(y, two);
-        ufp64_fast lg = fmul(t, from_q62(eval_horner_q62(to_q62_lt1(t), kLgamma2DivTQ62)));
+        ufp64_fast t = fast_sub(y, two);
+        ufp64_fast lg = fast_mul(t, from_q62(eval_horner_q62(to_q62_unit(t), kLgamma2DivTQ62)));
         exp_parts ep = exp_core_q61(lg, 0LL, 0);
         ufp64_fast gy = from_q61(ep.val_q61, static_cast<float>(ep.k));
-        return fdiv(fmul(num, gy), den);
+        return fast_div(fast_mul(num, gy), den);
     }
-    dd_pair lg = lgamma_stirling_dd(x);
-    exp_parts ep = exp_core_q61(lg.hi, to_q62_lt1(lg.lo), 0);
+    double_double_pair lg = lgamma_stirling_dd(x);
+    exp_parts ep = exp_core_q61(lg.hi, to_q62_unit(lg.lo), 0);
     return from_q61(ep.val_q61, static_cast<float>(ep.k));
 }
 
@@ -389,58 +390,58 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast lgamma_pos_fast(ufp64_fas
 
     if (x < ufp64_fast{0.5}) {
         // lgamma(x) = lgamma(x + 2) - log(x) - log1p(x).
-        ufp64_fast lg2 = fmul(x, from_q62(eval_horner_q62(to_q62_lt1(x), kLgamma2DivTQ62)));
-        return fsub(fsub(lg2, log_core_fast<log_base::natural>(x)), log1p(x));
+        ufp64_fast lg2 = fast_mul(x, from_q62(eval_horner_q62(to_q62_unit(x), kLgamma2DivTQ62)));
+        return fast_sub(fast_sub(lg2, log_core_fast<log_base::natural>(x)), log1p(x));
     }
     if (x < ufp64_fast{1.5}) {
         // lgamma(1 + t) = lgamma(2 + t) - log1p(t), t = x - 1 in [-0.5, 0.5].
-        ufp64_fast t = fsub(x, one);
+        ufp64_fast t = fast_sub(x, one);
         if (iszero(t)) {
             return ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
         }
-        ufp64_fast lg2 = fmul(t, from_q62(eval_horner_q62(to_q62_lt1(t), kLgamma2DivTQ62)));
-        return fsub(lg2, log1p(t));
+        ufp64_fast lg2 = fast_mul(t, from_q62(eval_horner_q62(to_q62_unit(t), kLgamma2DivTQ62)));
+        return fast_sub(lg2, log1p(t));
     }
     if (x <= ufp64_fast{2.5}) {
         // lgamma(2 + t) = t * P(t), t = x - 2 in [-0.5, 0.5].
-        ufp64_fast t = fsub(x, two);
+        ufp64_fast t = fast_sub(x, two);
         if (iszero(t)) {
             return ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
         }
-        return fmul(t, from_q62(eval_horner_q62(to_q62_lt1(t), kLgamma2DivTQ62)));
+        return fast_mul(t, from_q62(eval_horner_q62(to_q62_unit(t), kLgamma2DivTQ62)));
     }
     if (x < ufp64_fast{12.0}) {
         // Reduce x into [1.5, 2.5]: lgamma(x) = lgamma(y) + log(prod).
         ufp64_fast y = x;
         ufp64_fast prod = one;
         while (y > ufp64_fast{2.5}) {
-            y = fsub(y, one);
-            prod = fmul(prod, y);
+            y = fast_sub(y, one);
+            prod = fast_mul(prod, y);
         }
-        ufp64_fast t = fsub(y, two);
-        ufp64_fast lg2 = fmul(t, from_q62(eval_horner_q62(to_q62_lt1(t), kLgamma2DivTQ62)));
-        return fadd(lg2, log_core_fast<log_base::natural>(prod));
+        ufp64_fast t = fast_sub(y, two);
+        ufp64_fast lg2 = fast_mul(t, from_q62(eval_horner_q62(to_q62_unit(t), kLgamma2DivTQ62)));
+        return fast_add(lg2, log_core_fast<log_base::natural>(prod));
     }
 
     // Stirling's series for x >= 12 (remainder < 4e-19 < 2^-61):
     // lgamma(x) = (x - 0.5) * log(x) - x + 0.5*log(2*pi) + (1/x) * P(1/x^2).
-    ufp64_fast inv_x = frcp(x);
-    ufp64_fast inv_x2 = fsqr(inv_x);
-    int64_t s_q62 = eval_horner_q62(to_q62_lt1(inv_x2), kStirlingQ62);
-    ufp64_fast corr = fmul(inv_x, from_q62(s_q62));
+    ufp64_fast inv_x = fast_rcp(x);
+    ufp64_fast inv_x2 = fast_sqr(inv_x);
+    int64_t s_q62 = eval_horner_q62(to_q62_unit(inv_x2), kStirlingQ62);
+    ufp64_fast corr = fast_mul(inv_x, from_q62(s_q62));
     const ufp64_fast half_ln_2pi = ufp64_fast{0.91893853320467274178032973640561763986139747363778};
     ufp64_fast lnx = log_core_fast<log_base::natural>(x);
     // For huge x > 2^58, (x - 0.5) * log(x) - x avoids x - 0.5 loss: x * (log(x) - 1).
     if (x.exp >= 58.0f) {
-        return fmul(x, fsub(lnx, one));
+        return fast_mul(x, fast_sub(lnx, one));
     }
     // Use exact_mul_pair on (x - 0.5) * log(x) so subtracting x loses 0 bits!
-    ufp64_fast xm = fsub(x, ufp64_fast{0.5});
+    ufp64_fast xm = fast_sub(x, ufp64_fast{0.5});
     ufp64_fast p_hi{};
     ufp64_fast p_lo{};
     exact_mul_pair(xm, lnx, p_hi, p_lo);
-    ufp64_fast main = fadd(fsub(p_hi, x), p_lo);
-    return fadd(main, fadd(half_ln_2pi, corr));
+    ufp64_fast main = fast_add(fast_sub(p_hi, x), p_lo);
+    return fast_add(main, fast_add(half_ln_2pi, corr));
 }
 
 #else  // Host fallbacks for CUDA-only math functions (sinpi, cospi, erfinv, erfcinv, normcdf)
@@ -542,7 +543,7 @@ inline double host_normcdf(double x) noexcept {
 namespace fp64_emu {
 
 template <ufp64_like T>
-FP64_EMU_HD void sincospi(T x, T& s, T& c) noexcept {
+FP64_EMU_HOST_DEVICE void sincospi(T x, T& s, T& c) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || isinf(x)) {
         T nan = T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
@@ -568,7 +569,7 @@ FP64_EMU_HD void sincospi(T x, T& s, T& c) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T sinpi(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sinpi(T x) noexcept {
     T s{};
     T c{};
     sincospi(x, s, c);
@@ -576,7 +577,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T sinpi(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T cospi(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cospi(T x) noexcept {
     T s{};
     T c{};
     sincospi(x, s, c);
@@ -584,7 +585,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T cospi(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T asin(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T asin(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x)) return x;
     ufp64_fast ax = detail::math::to_fast(abs(x));
@@ -595,12 +596,15 @@ FP64_EMU_NODISCARD FP64_EMU_HD T asin(T x) noexcept {
         res = detail::math::asin_small_fast(ax);
     } else {
         // |x| in (0.5, 1]: 1 - |x| is Sterbenz-exact; s = sqrt((1 - |x|) / 2) in [0, 0.5].
-        ufp64_fast s = detail::math::fsqrt(detail::math::fldexp(detail::math::fsub(one, ax), -1));
+        ufp64_fast s =
+            detail::math::fast_sqrt(detail::math::fast_ldexp(detail::math::fast_sub(one, ax), -1));
         ufp64_fast as = detail::math::asin_small_fast(s);
         const ufp64_fast pio2_hi = ufp64_fast{1.5707963267948965579989817342720925807952880859375};
         const ufp64_fast pio2_lo =
             ufp64_fast{6.1232339957367660358688201472919830231284606233879e-17};
-        res = detail::math::fadd(detail::math::fsub(pio2_hi, detail::math::fldexp(as, 1)), pio2_lo);
+        res = detail::math::fast_add(
+            detail::math::fast_sub(pio2_hi, detail::math::fast_ldexp(as, 1)), pio2_lo
+        );
     }
     return detail::math::finish<T>(signbit(x) ? -res : res);
 #else
@@ -609,7 +613,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T asin(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T acos(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T acos(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     ufp64_fast xf = detail::math::to_fast(x);
@@ -622,19 +626,23 @@ FP64_EMU_NODISCARD FP64_EMU_HD T acos(T x) noexcept {
     if (ax <= ufp64_fast{0.5}) {
         ufp64_fast a = detail::math::asin_small_fast(ax);
         if (signbit(x)) a = -a;
-        res = detail::math::fadd(detail::math::fsub(pio2_hi, a), pio2_lo);
+        res = detail::math::fast_add(detail::math::fast_sub(pio2_hi, a), pio2_lo);
     } else if (!signbit(x)) {
         // x in (0.5, 1]: acos(x) = 2 * asin(sqrt((1 - x) / 2)) (exact 0 at x = 1).
-        ufp64_fast s = detail::math::fsqrt(detail::math::fldexp(detail::math::fsub(one, ax), -1));
-        res = detail::math::fldexp(detail::math::asin_small_fast(s), 1);
+        ufp64_fast s =
+            detail::math::fast_sqrt(detail::math::fast_ldexp(detail::math::fast_sub(one, ax), -1));
+        res = detail::math::fast_ldexp(detail::math::asin_small_fast(s), 1);
     } else {
         // x in [-1, -0.5): acos(x) = pi - 2 * asin(sqrt((1 + x) / 2)).
-        ufp64_fast s = detail::math::fsqrt(detail::math::fldexp(detail::math::fsub(one, ax), -1));
+        ufp64_fast s =
+            detail::math::fast_sqrt(detail::math::fast_ldexp(detail::math::fast_sub(one, ax), -1));
         const ufp64_fast pi_hi = ufp64_fast{3.141592653589793115997963468544185161590576171875};
         const ufp64_fast pi_lo =
             ufp64_fast{1.22464679914735320717376402945839660462569212467758e-16};
-        res = detail::math::fadd(
-            detail::math::fsub(pi_hi, detail::math::fldexp(detail::math::asin_small_fast(s), 1)),
+        res = detail::math::fast_add(
+            detail::math::fast_sub(
+                pi_hi, detail::math::fast_ldexp(detail::math::asin_small_fast(s), 1)
+            ),
             pi_lo
         );
     }
@@ -645,7 +653,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T acos(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T asinh(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T asinh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x) || isinf(x)) return x;
     ufp64_fast ax = detail::math::to_fast(abs(x));
@@ -654,19 +662,19 @@ FP64_EMU_NODISCARD FP64_EMU_HD T asinh(T x) noexcept {
     ufp64_fast res{};
     if (ax.exp >= 28.0f) {
         const ufp64_fast ln2 = ufp64_fast{0.69314718055994530941723212145817656807550013436026};
-        res = detail::math::fadd(
+        res = detail::math::fast_add(
             detail::math::log_core_fast<detail::math::log_base::natural>(ax), ln2
         );
     } else if (ax >= ufp64_fast{2.0}) {
-        ufp64_fast sq = detail::math::fsqrt(detail::math::ffma(ax, ax, one));
+        ufp64_fast sq = detail::math::fast_sqrt(detail::math::fast_fma(ax, ax, one));
         res = detail::math::log_core_fast<detail::math::log_base::natural>(
-            detail::math::fadd(ax, sq)
+            detail::math::fast_add(ax, sq)
         );
     } else {
-        ufp64_fast x2 = detail::math::fsqr(ax);
+        ufp64_fast x2 = detail::math::fast_sqr(ax);
         ufp64_fast denom =
-            detail::math::fadd(one, detail::math::fsqrt(detail::math::fadd(one, x2)));
-        res = log1p(detail::math::fadd(ax, detail::math::fdiv(x2, denom)));
+            detail::math::fast_add(one, detail::math::fast_sqrt(detail::math::fast_add(one, x2)));
+        res = log1p(detail::math::fast_add(ax, detail::math::fast_div(x2, denom)));
     }
     return detail::math::finish<T>(signbit(x) ? -res : res);
 #else
@@ -675,7 +683,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T asinh(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T acosh(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T acosh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
@@ -686,18 +694,19 @@ FP64_EMU_NODISCARD FP64_EMU_HD T acosh(T x) noexcept {
     ufp64_fast res{};
     if (xf.exp >= 28.0f) {
         const ufp64_fast ln2 = ufp64_fast{0.69314718055994530941723212145817656807550013436026};
-        res = detail::math::fadd(
+        res = detail::math::fast_add(
             detail::math::log_core_fast<detail::math::log_base::natural>(xf), ln2
         );
     } else if (xf >= ufp64_fast{2.0}) {
-        ufp64_fast sq = detail::math::fsqrt(detail::math::ffma(xf, xf, -one));
+        ufp64_fast sq = detail::math::fast_sqrt(detail::math::fast_fma(xf, xf, -one));
         res = detail::math::log_core_fast<detail::math::log_base::natural>(
-            detail::math::fadd(xf, sq)
+            detail::math::fast_add(xf, sq)
         );
     } else {
-        ufp64_fast t = detail::math::fsub(xf, one);
-        ufp64_fast sq = detail::math::fsqrt(detail::math::ffma(t, t, detail::math::fldexp(t, 1)));
-        res = log1p(detail::math::fadd(t, sq));
+        ufp64_fast t = detail::math::fast_sub(xf, one);
+        ufp64_fast sq =
+            detail::math::fast_sqrt(detail::math::fast_fma(t, t, detail::math::fast_ldexp(t, 1)));
+        res = log1p(detail::math::fast_add(t, sq));
     }
     return detail::math::finish<T>(res);
 #else
@@ -706,7 +715,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T acosh(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T atanh(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atanh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x)) return x;
     ufp64_fast ax = detail::math::to_fast(abs(x));
@@ -718,8 +727,9 @@ FP64_EMU_NODISCARD FP64_EMU_HD T atanh(T x) noexcept {
         );
     }
     if (ax.exp < -28.0f) return x;
-    ufp64_fast t = detail::math::fdiv(detail::math::fldexp(ax, 1), detail::math::fsub(one, ax));
-    ufp64_fast res = detail::math::fldexp(log1p(t), -1);
+    ufp64_fast t =
+        detail::math::fast_div(detail::math::fast_ldexp(ax, 1), detail::math::fast_sub(one, ax));
+    ufp64_fast res = detail::math::fast_ldexp(log1p(t), -1);
     return detail::math::finish<T>(signbit(x) ? -res : res);
 #else
     return T{std::atanh(static_cast<double>(x))};
@@ -727,7 +737,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T atanh(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T erf(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erf(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x)) return x;
     if (isinf(x)) {
@@ -740,7 +750,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T erf(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T normcdf(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T normcdf(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     ufp64_fast xf = detail::math::to_fast(x);
@@ -755,15 +765,17 @@ FP64_EMU_NODISCARD FP64_EMU_HD T normcdf(T x) noexcept {
     ufp64_fast u_hi{};
     ufp64_fast u_lo{};
     detail::math::exact_mul_pair(xf, inv_sqrt2_hi, u_hi, u_lo);
-    ufp64_fast u = detail::math::fadd(u_hi, detail::math::ffma(xf, inv_sqrt2_lo, u_lo));
+    ufp64_fast u = detail::math::fast_add(u_hi, detail::math::fast_fma(xf, inv_sqrt2_lo, u_lo));
     if (abs(xf) < ufp64_fast{0.85}) {
         ufp64_fast e = detail::math::erf_core_fast(u);
         return detail::math::finish<T>(
-            detail::math::fadd(ufp64_fast{0.5}, detail::math::fldexp(e, -1))
+            detail::math::fast_add(ufp64_fast{0.5}, detail::math::fast_ldexp(e, -1))
         );
     }
     if (!signbit(x)) {
-        return detail::math::finish<T>(detail::math::fsub(one, detail::math::fldexp(erfc(u), -1)));
+        return detail::math::finish<T>(
+            detail::math::fast_sub(one, detail::math::fast_ldexp(erfc(u), -1))
+        );
     }
     // Negative tail x <= -0.85: normcdf(x) = 0.5 * erfc(-x / sqrt(2)).
     // Use exact -x^2/2 = -u^2 with zero rounding loss in the exponent for tail accuracy!
@@ -773,24 +785,27 @@ FP64_EMU_NODISCARD FP64_EMU_HD T normcdf(T x) noexcept {
         ufp64_fast x2_lo{};
         detail::math::exact_mul_pair(xf, xf, x2_hi, x2_lo);
         detail::math::exp_parts ep = detail::math::exp_core_q61(
-            detail::math::fldexp(-x2_hi, -1),
-            detail::math::to_q62_lt1(detail::math::fldexp(-x2_lo, -1)),
+            detail::math::fast_ldexp(-x2_hi, -1),
+            detail::math::to_q62_unit(detail::math::fast_ldexp(-x2_lo, -1)),
             0
         );
         ufp64_fast ex = detail::math::erfcx_fast(neg_u);
-        ufp64_fast res = detail::math::fldexp(
-            detail::math::fmul(ex, detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k))), -1
+        ufp64_fast res = detail::math::fast_ldexp(
+            detail::math::fast_mul(
+                ex, detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k))
+            ),
+            -1
         );
         return detail::math::finish<T>(res);
     }
-    return detail::math::finish<T>(detail::math::fldexp(erfc(neg_u), -1));
+    return detail::math::finish<T>(detail::math::fast_ldexp(erfc(neg_u), -1));
 #else
     return T{detail::math::host_normcdf(static_cast<double>(x))};
 #endif
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T erfinv(T y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfinv(T y) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(y) || iszero(y)) return y;
     ufp64_fast ay = detail::math::to_fast(abs(y));
@@ -804,9 +819,11 @@ FP64_EMU_NODISCARD FP64_EMU_HD T erfinv(T y) noexcept {
     if (ay.exp < -27.0f) {
         const ufp64_fast half_sqrt_pi =
             ufp64_fast{0.886226925452758013649083741670572591398774728061};
-        return detail::math::finish<T>(detail::math::fmul(detail::math::to_fast(y), half_sqrt_pi));
+        return detail::math::finish<T>(
+            detail::math::fast_mul(detail::math::to_fast(y), half_sqrt_pi)
+        );
     }
-    ufp64_fast res = detail::math::erfcinv_pos_fast(detail::math::fsub(one, ay));
+    ufp64_fast res = detail::math::erfcinv_pos_fast(detail::math::fast_sub(one, ay));
     return detail::math::finish<T>(signbit(y) ? -res : res);
 #else
     return T{detail::math::host_erfinv(static_cast<double>(y))};
@@ -814,7 +831,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T erfinv(T y) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T erfcinv(T p) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfcinv(T p) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(p)) return p;
     ufp64_fast pf = detail::math::to_fast(p);
@@ -826,7 +843,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T erfcinv(T p) noexcept {
     if (pf == two) return T::from_raw(-detail::unpacked::kOne, detail::unpacked::kInf);
     if (pf == one) return T::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
     bool neg = (pf > one);
-    ufp64_fast q = neg ? detail::math::fsub(two, pf) : pf;
+    ufp64_fast q = neg ? detail::math::fast_sub(two, pf) : pf;
     ufp64_fast res = detail::math::erfcinv_pos_fast(q);
     return detail::math::finish<T>(neg ? -res : res);
 #else
@@ -835,7 +852,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T erfcinv(T p) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T lgamma(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T lgamma(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     if (isinf(x)) return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
@@ -858,9 +875,9 @@ FP64_EMU_NODISCARD FP64_EMU_HD T lgamma(T x) noexcept {
     // Reflection: log|Gamma(x)| = log(pi) - log|sin(pi * x)| - lgamma(1 - x).
     const ufp64_fast ln_pi = ufp64_fast{1.1447298858494001741434273513530587116472948129153};
     const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
-    ufp64_fast lg1mx = detail::math::lgamma_pos_fast(detail::math::fadd(one, ax));
-    ufp64_fast res = detail::math::fsub(
-        detail::math::fsub(
+    ufp64_fast lg1mx = detail::math::lgamma_pos_fast(detail::math::fast_add(one, ax));
+    ufp64_fast res = detail::math::fast_sub(
+        detail::math::fast_sub(
             ln_pi, detail::math::log_core_fast<detail::math::log_base::natural>(asp)
         ),
         lg1mx
@@ -872,7 +889,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD T lgamma(T x) noexcept {
 }
 
 template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HD T tgamma(T x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tgamma(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     if (iszero(x)) {
@@ -910,16 +927,18 @@ FP64_EMU_NODISCARD FP64_EMU_HD T tgamma(T x) noexcept {
     detail::math::sincospi_core_fast(xf, sp, cp);
     if (iszero(sp)) return T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
     const ufp64_fast pi = ufp64_fast{3.1415926535897932384626433832795028841971693993751};
-    ufp64_fast omx = detail::math::fsub(one, xf);
+    ufp64_fast omx = detail::math::fast_sub(one, xf);
     ufp64_fast res{};
     if (omx < ufp64_fast{12.0}) {
-        res = detail::math::fdiv(pi, detail::math::fmul(sp, detail::math::tgamma_pos_fast(omx)));
+        res = detail::math::fast_div(
+            pi, detail::math::fast_mul(sp, detail::math::tgamma_pos_fast(omx))
+        );
     } else {
-        detail::math::dd_pair lg = detail::math::lgamma_stirling_dd(omx);
+        detail::math::double_double_pair lg = detail::math::lgamma_stirling_dd(omx);
         detail::math::exp_parts ep =
-            detail::math::exp_core_q61(-lg.hi, detail::math::to_q62_lt1(-lg.lo), 0);
+            detail::math::exp_core_q61(-lg.hi, detail::math::to_q62_unit(-lg.lo), 0);
         ufp64_fast inv_g = detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k));
-        res = detail::math::fmul(detail::math::fdiv(pi, sp), inv_g);
+        res = detail::math::fast_mul(detail::math::fast_div(pi, sp), inv_g);
     }
     return detail::math::finish<T>(res);
 #else

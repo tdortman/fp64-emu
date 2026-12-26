@@ -17,7 +17,7 @@ namespace fp64_emu {
 
 namespace detail::fp32 {
 
-FP64_EMU_NODISCARD FP64_EMU_HD float add_rn(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float add_rn(float a, float b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __fadd_rn(a, b);
 #else
@@ -25,7 +25,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float add_rn(float a, float b) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float sub_rn(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float sub_rn(float a, float b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __fsub_rn(a, b);
 #else
@@ -33,7 +33,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float sub_rn(float a, float b) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float mul_rn(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float mul_rn(float a, float b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __fmul_rn(a, b);
 #else
@@ -41,7 +41,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float mul_rn(float a, float b) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float fma_rn(float a, float b, float c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float fma_rn(float a, float b, float c) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __fmaf_rn(a, b, c);
 #else
@@ -49,7 +49,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float fma_rn(float a, float b, float c) noexcept 
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float div_fast(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float div_fast(float a, float b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __fdividef(a, b);
 #else
@@ -57,7 +57,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float div_fast(float a, float b) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float rsqrt_f32(float a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float rsqrt_f32(float a) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return rsqrtf(a);
 #else
@@ -65,7 +65,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float rsqrt_f32(float a) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float double_to_float_rn(double x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float double_to_float_rn(double x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __double2float_rn(x);
 #else
@@ -73,7 +73,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD float double_to_float_rn(double x) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD uint32_t f32_to_bits(float x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t f32_to_bits(float x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __float_as_uint(x);
 #else
@@ -81,7 +81,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD uint32_t f32_to_bits(float x) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD float bits_to_f32(uint32_t u) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE float bits_to_f32(uint32_t u) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return __uint_as_float(u);
 #else
@@ -102,20 +102,20 @@ struct df64 {
     df64& operator=(df64&&) = default;
     ~df64() = default;
 
-    FP64_EMU_HD constexpr df64(float h, float l) noexcept : hi(h), lo(l) {}
+    FP64_EMU_HOST_DEVICE constexpr df64(float h, float l) noexcept : hi(h), lo(l) {}
 
-    FP64_EMU_HD explicit df64(double x) noexcept {
+    FP64_EMU_HOST_DEVICE explicit df64(double x) noexcept {
         hi = detail::fp32::double_to_float_rn(x);
         lo = detail::fp32::double_to_float_rn(x - static_cast<double>(hi));
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr df64 from_const(double x) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr df64 from_const(double x) noexcept {
         auto h = static_cast<float>(x);
         auto l = static_cast<float>(x - static_cast<double>(h));
         return {h, l};
     }
 
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator double() const noexcept {
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator double() const noexcept {
         return static_cast<double>(hi) + static_cast<double>(lo);
     }
 };
@@ -127,7 +127,7 @@ static_assert(std::is_standard_layout_v<df64>);
 
 // Error-free transformations using explicit round-to-nearest intrinsics to
 // prevent FMA contraction from breaking exact error cancellation.
-FP64_EMU_NODISCARD FP64_EMU_HD df64 two_sum(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 two_sum(float a, float b) noexcept {
     float s = detail::fp32::add_rn(a, b);
     float v = detail::fp32::sub_rn(s, a);
     float e = detail::fp32::add_rn(
@@ -136,20 +136,20 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 two_sum(float a, float b) noexcept {
     return {s, e};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 fast_two_sum(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 fast_two_sum(float a, float b) noexcept {
     float s = detail::fp32::add_rn(a, b);
     float e = detail::fp32::sub_rn(b, detail::fp32::sub_rn(s, a));
     return {s, e};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 two_prod(float a, float b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 two_prod(float a, float b) noexcept {
     float p = detail::fp32::mul_rn(a, b);
     float e = detail::fp32::fma_rn(a, b, -p);
     return {p, e};
 }
 
 // Accurate DW addition (Joldes et al. Alg. 6 / Zhang-Aiken madd, 20 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 add(df64 x, df64 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 add(df64 x, df64 y) noexcept {
     df64 s = two_sum(x.hi, y.hi);
     df64 t = two_sum(x.lo, y.lo);
     float c = detail::fp32::add_rn(s.lo, t.hi);
@@ -158,12 +158,12 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 add(df64 x, df64 y) noexcept {
     return fast_two_sum(v.hi, w);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 sub(df64 x, df64 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 sub(df64 x, df64 y) noexcept {
     return add(x, {-y.hi, -y.lo});
 }
 
 // Sloppy DW addition (Joldes et al. Alg. 4, 11 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 add_sloppy(df64 x, df64 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 add_sloppy(df64 x, df64 y) noexcept {
     df64 s = two_sum(x.hi, y.hi);
     float v = detail::fp32::add_rn(x.lo, y.lo);
     float w = detail::fp32::add_rn(s.lo, v);
@@ -171,14 +171,14 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 add_sloppy(df64 x, df64 y) noexcept {
 }
 
 // FMA-based DW multiplication (Joldes et al. Alg. 12, 7 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 mul(df64 x, df64 y) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 mul(df64 x, df64 y) noexcept {
     df64 p = two_prod(x.hi, y.hi);
     float c = detail::fp32::fma_rn(x.hi, y.lo, detail::fp32::fma_rn(x.lo, y.hi, p.lo));
     return fast_two_sum(p.hi, c);
 }
 
 // Kouya (2026) Algorithm 1 branch-free DW-FMA (17 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 fma_kouya2026(df64 x, df64 y, df64 c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 fma_kouya2026(df64 x, df64 y, df64 c) noexcept {
     df64 p = two_prod(x.hi, y.hi);
     float p01 = detail::fp32::mul_rn(x.hi, y.lo);
     float p10 = detail::fp32::mul_rn(x.lo, y.hi);
@@ -191,7 +191,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 fma_kouya2026(df64 x, df64 y, df64 c) noexce
 }
 
 // FMA-fused branch-free DW-FMA (15 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 fma(df64 x, df64 y, df64 c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 fma(df64 x, df64 y, df64 c) noexcept {
     df64 p = two_prod(x.hi, y.hi);
     float w = detail::fp32::fma_rn(
         x.hi, y.lo, detail::fp32::fma_rn(x.lo, y.hi, detail::fp32::add_rn(p.lo, c.lo))
@@ -203,7 +203,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 fma(df64 x, df64 y, df64 c) noexcept {
 
 // Deferred-renormalisation accumulating DW-FMA (12 ops); caller renormalises periodically with
 // renorm.
-FP64_EMU_NODISCARD FP64_EMU_HD df64 fma_lazy(df64 x, df64 y, df64 c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 fma_lazy(df64 x, df64 y, df64 c) noexcept {
     df64 p = two_prod(x.hi, y.hi);
     float w = detail::fp32::fma_rn(
         x.hi, y.lo, detail::fp32::fma_rn(x.lo, y.hi, detail::fp32::add_rn(p.lo, c.lo))
@@ -212,12 +212,12 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 fma_lazy(df64 x, df64 y, df64 c) noexcept {
     return {st.hi, detail::fp32::add_rn(st.lo, w)};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 renorm(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 renorm(df64 a) noexcept {
     return fast_two_sum(a.hi, a.lo);
 }
 
 // DF64 division via SFU reciprocal + one residual refinement step (11 ops).
-FP64_EMU_NODISCARD FP64_EMU_HD df64 div(df64 a, df64 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 div(df64 a, df64 b) noexcept {
     float q0 = detail::fp32::div_fast(a.hi, b.hi);
     df64 qb = two_prod(q0, b.hi);
     float r = detail::fp32::add_rn(
@@ -229,7 +229,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 div(df64 a, df64 b) noexcept {
 }
 
 // DF64 rsqrt via SFU rsqrtf + one Newton-Raphson step.
-FP64_EMU_NODISCARD FP64_EMU_HD df64 rsqrt(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 rsqrt(df64 a) noexcept {
     float y0 = detail::fp32::rsqrt_f32(a.hi);
     df64 y0_sq = two_prod(y0, y0);
     df64 ay = mul(a, y0_sq);
@@ -238,7 +238,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 rsqrt(df64 a) noexcept {
     return fast_two_sum(y0, y1);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 sqrt(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 sqrt(df64 a) noexcept {
     float y0 = detail::fp32::rsqrt_f32(a.hi);
     float s0 = detail::fp32::mul_rn(a.hi, y0);
     df64 sq = two_prod(s0, s0);
@@ -251,7 +251,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 sqrt(df64 a) noexcept {
 // Natural log for positive normal df64 (no FP64 instructions).
 // Range reduces a = m * 2^k with m in [sqrt(1/2), sqrt(2)], then evaluates
 // 2 * atanh((m - 1) / (m + 1)) with a mixed FP32/DF64 polynomial.
-FP64_EMU_NODISCARD FP64_EMU_HD df64 log_fast(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 log_fast(df64 a) noexcept {
     uint32_t hi_bits = detail::fp32::f32_to_bits(a.hi);
     int k = static_cast<int>(hi_bits >> 23) - 127;
     k += (hi_bits & 0x007FFFFFu) >= 0x003504F3u ? 1 : 0;
@@ -295,46 +295,46 @@ FP64_EMU_NODISCARD FP64_EMU_HD df64 log_fast(df64 a) noexcept {
     return add(log_m, kln2);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr df64 operator+(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr df64 operator+(df64 a) noexcept {
     return a;
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr df64 operator-(df64 a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr df64 operator-(df64 a) noexcept {
     return {-a.hi, -a.lo};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 operator+(df64 a, df64 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 operator+(df64 a, df64 b) noexcept {
     return add(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 operator-(df64 a, df64 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 operator-(df64 a, df64 b) noexcept {
     return sub(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 operator*(df64 a, df64 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 operator*(df64 a, df64 b) noexcept {
     return mul(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD df64 operator/(df64 a, df64 b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE df64 operator/(df64 a, df64 b) noexcept {
     return div(a, b);
 }
 
-FP64_EMU_HD df64& operator+=(df64& a, df64 b) noexcept {
+FP64_EMU_HOST_DEVICE df64& operator+=(df64& a, df64 b) noexcept {
     a = add(a, b);
     return a;
 }
 
-FP64_EMU_HD df64& operator-=(df64& a, df64 b) noexcept {
+FP64_EMU_HOST_DEVICE df64& operator-=(df64& a, df64 b) noexcept {
     a = sub(a, b);
     return a;
 }
 
-FP64_EMU_HD df64& operator*=(df64& a, df64 b) noexcept {
+FP64_EMU_HOST_DEVICE df64& operator*=(df64& a, df64 b) noexcept {
     a = mul(a, b);
     return a;
 }
 
-FP64_EMU_HD df64& operator/=(df64& a, df64 b) noexcept {
+FP64_EMU_HOST_DEVICE df64& operator/=(df64& a, df64 b) noexcept {
     a = div(a, b);
     return a;
 }

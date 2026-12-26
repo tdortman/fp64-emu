@@ -52,12 +52,12 @@ FP64_EMU_NODISCARD inline double host_directed(Fn&& fn) noexcept {
 template <round_mode RM, typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U mul_dir(U a, U b) noexcept {
     ptx::product p = ptx::mul_exact(a.m, b.m);
-    uint32_t top_hi = ptx::hi(p.top);
+    uint32_t top_hi = ptx::high_u32(p.top);
     auto top_lo = static_cast<uint32_t>(p.top);
     bool big = (top_hi + 0x02000000u) >= 0x04000000u;
     uint32_t sh = big ? 3u : 4u;
     uint32_t lo = ptx::funnel_shl(p.mid, top_lo, sh);
-    int64_t m = ptx::make_i64(lo, ptx::funnel_shl(top_lo, top_hi, sh));
+    int64_t m = ptx::pack_i64_lo_hi(lo, ptx::funnel_shl(top_lo, top_hi, sh));
     float e = __fadd_rn(a.exp, b.exp);
     e = big ? __fadd_rn(e, 1.0f) : e;
 
@@ -87,22 +87,23 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U add_dir(U a, U b) noexcept {
     float e_min = swap ? a.exp : b.exp;
     uint32_t n = ptx::shift_count(diff);
     int64_t small = (e_min == -kInf) ? 0LL : (swap ? a.m : b.m);
-    int64_t aligned = ptx::sar(small, n);
+    int64_t aligned = ptx::shift_right_arith64(small, n);
     int64_t sum = (swap ? b.m : a.m) + aligned;
 
-    auto hi = static_cast<int32_t>(ptx::hi(sum));
+    auto hi = static_cast<int32_t>(ptx::high_u32(sum));
     uint32_t s = ptx::norm_shift(hi);
-    uint64_t m = ptx::shl(static_cast<uint64_t>(sum), s);
+    uint64_t m = ptx::shift_left64(static_cast<uint64_t>(sum), s);
     auto m_lo = static_cast<uint32_t>(m);
     auto m_hi = static_cast<uint32_t>(m >> 32);
 
-    bool dropped = (small != 0LL) && ((n >= 64u) || (ptx::shl(static_cast<uint64_t>(aligned), n) !=
-                                                     static_cast<uint64_t>(small)));
+    bool dropped =
+        (small != 0LL) && ((n >= 64u) || (ptx::shift_left64(static_cast<uint64_t>(aligned), n) !=
+                                          static_cast<uint64_t>(small)));
     bool inexact = dropped || ((m_lo & 0x3FFu) != 0u);
 
     uint32_t r_lo = ptx::funnel_shr(m_lo, m_hi, 2u) & 0xFFFFFF00u;
     uint32_t r_hi = ptx::funnel_shr(m_hi, static_cast<uint32_t>(hi >> 31), 2u);
-    int64_t m_out = ptx::make_i64(r_lo, r_hi);
+    int64_t m_out = ptx::pack_i64_lo_hi(r_lo, r_hi);
     if constexpr (RM == round_mode::ru) {
         if (inexact) m_out += 0x100LL;
     } else if constexpr (RM == round_mode::rz) {
@@ -132,8 +133,13 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U fma_dir(U a, U b, U c) noexcept {
     int64_t sum = swap ? c.m : p;
 
     uint32_t frac =
-        (n > 63u) ? static_cast<uint32_t>(ptx::sar32(static_cast<int32_t>(ptx::hi(small)), n - 64u))
-                  : ptx::hi(static_cast<int64_t>(ptx::shl(static_cast<uint64_t>(small), 64u - n)));
+        (n > 63u)
+            ? static_cast<uint32_t>(
+                  ptx::shift_right_arith32(static_cast<int32_t>(ptx::high_u32(small)), n - 64u)
+              )
+            : ptx::high_u32(
+                  static_cast<int64_t>(ptx::shift_left64(static_cast<uint64_t>(small), 64u - n))
+              );
     asm("{\n\t"
         ".reg .u32 al, ah, sl, sh, f;\n\t"
         "mov.b64      {al, ah}, %2;\n\t"
@@ -145,10 +151,10 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U fma_dir(U a, U b, U c) noexcept {
         "mov.b64      %0, {sl, sh};\n\t"
         "}"
         : "+l"(sum), "+r"(frac)
-        : "l"(ptx::sar(small, n)), "r"(x.mid), "r"(swap ? n : 0u));
+        : "l"(ptx::shift_right_arith64(small, n)), "r"(x.mid), "r"(swap ? n : 0u));
 
     float e = ptx::max_exp(p_exp, c.exp);
-    auto hi = static_cast<int32_t>(ptx::hi(sum));
+    auto hi = static_cast<int32_t>(ptx::high_u32(sum));
     auto lo = static_cast<uint32_t>(sum);
     uint32_t amt;
     asm("bfind.shiftamt.s32 %0, %1;" : "=r"(amt) : "r"(hi));
@@ -159,7 +165,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U fma_dir(U a, U b, U c) noexcept {
 
     uint32_t r_lo = ptx::funnel_shr(m_lo, m_hi, 1u) & 0xFFFFFF00u;
     auto r_hi = static_cast<uint32_t>(static_cast<int32_t>(m_hi) >> 1);
-    int64_t m_out = ptx::make_i64(r_lo, r_hi);
+    int64_t m_out = ptx::pack_i64_lo_hi(r_lo, r_hi);
     // For g21 in [1, 0x1FFFFD], shortfall < 0.5 guard guarantees strictly inexact without carry.
     if constexpr (RM == round_mode::ru) {
         m_out += 0x100LL;
@@ -182,7 +188,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U fma_dir(U a, U b, U c) noexcept {
 template <round_mode RM, typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U div_dir(U a, U b) noexcept {
     int64_t top = ptx::smul61_top64(a.m, rcp_q60(b.m));
-    uint32_t k = (ptx::hi(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
+    uint32_t k = (ptx::high_u32(top) + 0x01000000u) < 0x02000000u ? 1u : 0u;
     float e = __fsub_rn(a.exp, b.exp);
     e = (k != 0u) ? __fadd_rn(e, -1.0f) : e;
     int64_t m = top << (4u + k);
@@ -206,7 +212,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U div_dir(U a, U b) noexcept {
     }
     U r = U::from_raw(q_out, e);
     if (FP64_EMU_UNLIKELY(
-            !(fabsf(e) < 1022.0f) || ptx::mag_lt_60(q_out) || ptx::mag_gt_61(q_out)
+            !(fabsf(e) < 1022.0f) || ptx::mantissa_lt_2p60(q_out) || ptx::mantissa_ge_2p61(q_out)
         )) {
         r = Fallback::template div_dir<RM>(a, b);
     }
@@ -229,7 +235,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqrt_dir(U a) noexcept {
         // sqrt(a) >= 0 so _rd and _rz are identical.
         if (rem < 0LL) q_out -= 0x100LL;
     }
-    if (FP64_EMU_UNLIKELY(ptx::mag_lt_60(q_out) && a.m >= 0LL && fabsf(a.exp) < kInf)) {
+    if (FP64_EMU_UNLIKELY(ptx::mantissa_lt_2p60(q_out) && a.m >= 0LL && fabsf(a.exp) < kInf)) {
         r.m = (1LL << 61) - 0x100LL;
         r.exp = __fsub_rn(r.exp, 1.0f);
     } else {
@@ -253,7 +259,7 @@ namespace detail::unpacked {
 
 template <round_mode RM, ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_add_dir(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U dispatch_add_dir(U a, U b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return add_dir<RM, U, directed_fallback<U::mode>>(a, b);
 #else
@@ -265,7 +271,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_add_dir(U a, U b) noexcept {
 
 template <round_mode RM, ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_mul_dir(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U dispatch_mul_dir(U a, U b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return mul_dir<RM, U, directed_fallback<U::mode>>(a, b);
 #else
@@ -277,7 +283,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_mul_dir(U a, U b) noexcept {
 
 template <round_mode RM, ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_fma_dir(U a, U b, U c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U dispatch_fma_dir(U a, U b, U c) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return fma_dir<RM, U, directed_fallback<U::mode>>(a, b, c);
 #else
@@ -292,7 +298,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_fma_dir(U a, U b, U c) noexcept {
 
 template <round_mode RM, ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_div_dir(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U dispatch_div_dir(U a, U b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return div_dir<RM, U, directed_fallback<U::mode>>(a, b);
 #else
@@ -304,7 +310,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_div_dir(U a, U b) noexcept {
 
 template <round_mode RM, ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_sqrt_dir(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U dispatch_sqrt_dir(U a) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return sqrt_dir<RM, U>(a);
 #else
@@ -317,109 +323,109 @@ FP64_EMU_NODISCARD FP64_EMU_HD U dispatch_sqrt_dir(U a) noexcept {
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U add_rz(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U add_rz(U a, U b) noexcept {
     return detail::unpacked::dispatch_add_dir<softfloat::round_mode::rz>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U add_rd(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U add_rd(U a, U b) noexcept {
     return detail::unpacked::dispatch_add_dir<softfloat::round_mode::rd>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U add_ru(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U add_ru(U a, U b) noexcept {
     return detail::unpacked::dispatch_add_dir<softfloat::round_mode::ru>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sub_rz(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sub_rz(U a, U b) noexcept {
     return add_rz(a, -b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sub_rd(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sub_rd(U a, U b) noexcept {
     return add_rd(a, -b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sub_ru(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sub_ru(U a, U b) noexcept {
     return add_ru(a, -b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U mul_rz(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U mul_rz(U a, U b) noexcept {
     return detail::unpacked::dispatch_mul_dir<softfloat::round_mode::rz>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U mul_rd(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U mul_rd(U a, U b) noexcept {
     return detail::unpacked::dispatch_mul_dir<softfloat::round_mode::rd>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U mul_ru(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U mul_ru(U a, U b) noexcept {
     return detail::unpacked::dispatch_mul_dir<softfloat::round_mode::ru>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U fma_rz(U a, U b, U c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fma_rz(U a, U b, U c) noexcept {
     return detail::unpacked::dispatch_fma_dir<softfloat::round_mode::rz>(a, b, c);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U fma_rd(U a, U b, U c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fma_rd(U a, U b, U c) noexcept {
     return detail::unpacked::dispatch_fma_dir<softfloat::round_mode::rd>(a, b, c);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U fma_ru(U a, U b, U c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fma_ru(U a, U b, U c) noexcept {
     return detail::unpacked::dispatch_fma_dir<softfloat::round_mode::ru>(a, b, c);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U div_rz(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U div_rz(U a, U b) noexcept {
     return detail::unpacked::dispatch_div_dir<softfloat::round_mode::rz>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U div_rd(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U div_rd(U a, U b) noexcept {
     return detail::unpacked::dispatch_div_dir<softfloat::round_mode::rd>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U div_ru(U a, U b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U div_ru(U a, U b) noexcept {
     return detail::unpacked::dispatch_div_dir<softfloat::round_mode::ru>(a, b);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sqrt_rz(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sqrt_rz(U a) noexcept {
     return detail::unpacked::dispatch_sqrt_dir<softfloat::round_mode::rz>(a);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sqrt_rd(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sqrt_rd(U a) noexcept {
     return detail::unpacked::dispatch_sqrt_dir<softfloat::round_mode::rd>(a);
 }
 
 template <ufp64_like U>
     requires(U::mode != ufp64_mode::fast)
-FP64_EMU_NODISCARD FP64_EMU_HD U sqrt_ru(U a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U sqrt_ru(U a) noexcept {
     return detail::unpacked::dispatch_sqrt_dir<softfloat::round_mode::ru>(a);
 }
 

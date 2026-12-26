@@ -2,6 +2,8 @@ project(
     'fp64-emu',
     ['cuda', 'cpp'],
     version: '0.4.0',
+    license: 'BSL-1.0',
+    license_files: 'LICENSE',
     meson_version: '>= 1.3.0',
     default_options: [
         'warning_level=2',
@@ -30,8 +32,14 @@ cuda_driver_cmake_defines = driver_library_dir == '' ? {} : {
 
 inc = include_directories('include')
 
+cccl_dep = subproject(
+    'cccl',
+    default_options: {'driver_library_dir': driver_library_dir},
+).get_variable('cccl_dep')
+
 fp64_emu_dep = declare_dependency(
     include_directories: inc,
+    dependencies: [cccl_dep],
 )
 meson.override_dependency('fp64-emu', fp64_emu_dep)
 
@@ -41,6 +49,7 @@ install_headers(
     'include/fp64_emu/complex.cuh',
     'include/fp64_emu/df64.cuh',
     'include/fp64_emu/dgemm.cuh',
+    'include/fp64_emu/dgemm_tc.cuh',
     'include/fp64_emu/dual_pipe.cuh',
     'include/fp64_emu/fp64_emu.cuh',
     'include/fp64_emu/math.cuh',
@@ -59,9 +68,31 @@ install_headers(
     subdir: 'fp64_emu/detail',
 )
 install_headers(
+    'include/fp64_emu/detail/dgemm/kernels.cuh',
+    subdir: 'fp64_emu/detail/dgemm',
+)
+install_headers(
+    'include/fp64_emu/detail/dgemm_tc/crt.cuh',
+    'include/fp64_emu/detail/dgemm_tc/kulisch.cuh',
+    'include/fp64_emu/detail/dgemm_tc/launch.cuh',
+    'include/fp64_emu/detail/dgemm_tc/quantize.cuh',
+    'include/fp64_emu/detail/dgemm_tc/reconstruct.cuh',
+    'include/fp64_emu/detail/dgemm_tc/workspace.cuh',
+    subdir: 'fp64_emu/detail/dgemm_tc',
+)
+install_headers(
     'include/fp64_emu/detail/math/cr.cuh',
+    'include/fp64_emu/detail/math/exp_log.cuh',
     'include/fp64_emu/detail/math/extra.cuh',
+    'include/fp64_emu/detail/math/hyperbolic.cuh',
+    'include/fp64_emu/detail/math/kernels.cuh',
+    'include/fp64_emu/detail/math/tables.cuh',
+    'include/fp64_emu/detail/math/trig.cuh',
     subdir: 'fp64_emu/detail/math',
+)
+install_headers(
+    'include/fp64_emu/detail/ozaki2/tables.cuh',
+    subdir: 'fp64_emu/detail/ozaki2',
 )
 install_headers(
     'include/fp64_emu/detail/ufp64/add.cuh',
@@ -72,7 +103,9 @@ install_headers(
     'include/fp64_emu/detail/ufp64/fma.cuh',
     'include/fp64_emu/detail/ufp64/limits.cuh',
     'include/fp64_emu/detail/ufp64/mul.cuh',
+    'include/fp64_emu/detail/ufp64/native_fallback.cuh',
     'include/fp64_emu/detail/ufp64/ops.cuh',
+    'include/fp64_emu/detail/ufp64/pure_fallback.cuh',
     'include/fp64_emu/detail/ufp64/round.cuh',
     'include/fp64_emu/detail/ufp64/storage.cuh',
     'include/fp64_emu/detail/ufp64/types.cuh',
@@ -89,14 +122,6 @@ pkgconfig.generate(
 
 build_benchmarks = get_option('benchmarks').enabled()
 build_tests = get_option('tests').enabled()
-
-cccl_dep = disabler()
-if build_benchmarks or build_tests
-    cccl_dep = subproject(
-        'cccl',
-        default_options: {'driver_library_dir': driver_library_dir},
-    ).get_variable('cccl_dep')
-endif
 
 nvbench_dep = disabler()
 nvbench_main = disabler()
@@ -134,6 +159,26 @@ if build_benchmarks
     )
     nvbench_dep = nvbench_cmake.dependency('nvbench')
     nvbench_main = nvbench_cmake.dependency('nvbench.main')
+endif
+
+cpp_compiler = meson.get_compiler('cpp')
+cuda_home = run_command('printenv', 'CUDA_HOME', check: false).stdout().strip()
+cublas_search_dirs = cuda_home != '' ? [cuda_home / 'lib', cuda_home / 'lib64'] : []
+cublas_lib = cpp_compiler.find_library(
+    'cublas',
+    dirs: cublas_search_dirs,
+    required: false,
+)
+cublas_dep = disabler()
+if cublas_lib.found()
+    cublas_inc = cuda_home != '' ? include_directories(
+        cuda_home / 'include',
+        is_system: true,
+    ) : []
+    cublas_dep = declare_dependency(
+        dependencies: [cublas_lib],
+        include_directories: cublas_inc,
+    )
 endif
 
 if build_benchmarks

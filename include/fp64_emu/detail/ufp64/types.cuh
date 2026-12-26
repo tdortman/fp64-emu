@@ -49,7 +49,7 @@ struct basic_ufp64 {
     basic_ufp64& operator=(basic_ufp64&&) = default;
     ~basic_ufp64() = default;
 
-    FP64_EMU_NODISCARD static FP64_EMU_HD constexpr basic_ufp64
+    FP64_EMU_NODISCARD static FP64_EMU_HOST_DEVICE constexpr basic_ufp64
     from_raw(int64_t mantissa, float exponent) noexcept {
         return basic_ufp64(mantissa, exponent);
     }
@@ -57,25 +57,25 @@ struct basic_ufp64 {
     // Branch-free unpack for normal and zero IEEE-754 doubles (flushes subnormals to signed zero).
     FP64_EMU_NODISCARD static FP64_EMU_DEVICE basic_ufp64 from_double_ftz(double x) noexcept;
 
-    FP64_EMU_HD explicit basic_ufp64(double x) noexcept;
-    FP64_EMU_HD explicit basic_ufp64(float x) noexcept;
+    FP64_EMU_HOST_DEVICE explicit basic_ufp64(double x) noexcept;
+    FP64_EMU_HOST_DEVICE explicit basic_ufp64(float x) noexcept;
 
     template <detail::unpacked::integral_not_bool Int>
-    FP64_EMU_HD explicit basic_ufp64(Int x) noexcept;
+    FP64_EMU_HOST_DEVICE explicit basic_ufp64(Int x) noexcept;
 
     template <ufp64_mode OtherMode>
         requires(OtherMode != Mode)
-    FP64_EMU_HD explicit basic_ufp64(basic_ufp64<OtherMode> other) noexcept;
+    FP64_EMU_HOST_DEVICE explicit basic_ufp64(basic_ufp64<OtherMode> other) noexcept;
 
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator double() const noexcept;
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator float() const noexcept;
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator bool() const noexcept;
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator double() const noexcept;
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator float() const noexcept;
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator bool() const noexcept;
 
     template <detail::unpacked::integral_not_bool Int>
-    FP64_EMU_NODISCARD FP64_EMU_HD explicit operator Int() const noexcept;
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator Int() const noexcept;
 
    private:
-    FP64_EMU_HD constexpr basic_ufp64(int64_t mantissa, float exponent) noexcept
+    FP64_EMU_HOST_DEVICE constexpr basic_ufp64(int64_t mantissa, float exponent) noexcept
         : m(mantissa), exp(exponent) {}
 };
 

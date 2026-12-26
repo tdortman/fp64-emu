@@ -20,7 +20,7 @@ inline constexpr int kFracBits = 54;
 // Exact 2-instruction balanced radix-256 decomposition for any signed int64_t
 // in [-0x0080808080808080, +0x007F7F7F7F7F7F7F]. Bytes 0..6 hold signed int8
 // limbs s_p in [-128, 127] satisfying sum_{p=0}^6 s_p * 2^(8p) == x; byte 7 is 0.
-FP64_EMU_NODISCARD FP64_EMU_HD constexpr uint64_t to_bal7(int64_t x) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr uint64_t to_bal7(int64_t x) noexcept {
     constexpr uint64_t kMask = 0x0080808080808080ULL;
     return (static_cast<uint64_t>(x) + kMask) ^ kMask;
 }
@@ -29,7 +29,8 @@ namespace detail {
 
 // Pack 4 Toeplitz-shifted int8 limbs of weight `w` for output diagonal `d` (5..12)
 // and input limb base `p_base` (0 or 4), placing limb q = d - p at byte j.
-FP64_EMU_NODISCARD FP64_EMU_HD uint32_t pack_b_word(int64_t w, int d, int p_base) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t
+pack_b_word(int64_t w, int d, int p_base) noexcept {
     uint64_t bal = to_bal7(w);
     uint32_t word = 0u;
     FP64_EMU_UNROLL
@@ -54,7 +55,7 @@ struct b_frag {
 
 // Build the per-lane B-fragment {b0, b1} for a 4-term shared weight block {w0..w3}.
 // Column (lane >> 2) maps to diagonal d = 5 + col; (lane & 3) selects term and half-word.
-FP64_EMU_NODISCARD FP64_EMU_HD b_frag
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE b_frag
 make_b_frag(int64_t w0, int64_t w1, int64_t w2, int64_t w3, int lane) noexcept {
     int d = 5 + (lane >> 2);
     int tid = lane & 3;

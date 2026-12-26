@@ -32,7 +32,7 @@
 
 namespace fp64_emu {
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast mul(ufp64_fast a, ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast mul(ufp64_fast a, ufp64_fast b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::mul_fast(a, b);
 #else
@@ -40,7 +40,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast mul(ufp64_fast a, ufp64_fast b) noexce
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast add(ufp64_fast a, ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast add(ufp64_fast a, ufp64_fast b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::add_fast(a, b);
 #else
@@ -48,15 +48,17 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast add(ufp64_fast a, ufp64_fast b) noexce
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast add_cancelling(ufp64_fast a, ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast
+add_cancelling(ufp64_fast a, ufp64_fast b) noexcept {
     return add(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast sub(ufp64_fast a, ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast sub(ufp64_fast a, ufp64_fast b) noexcept {
     return add(a, -b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast fma(ufp64_fast a, ufp64_fast b, ufp64_fast c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast
+fma(ufp64_fast a, ufp64_fast b, ufp64_fast c) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::fma_fast(a, b, c);
 #else
@@ -66,7 +68,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast fma(ufp64_fast a, ufp64_fast b, ufp64_
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast sqr(ufp64_fast a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast sqr(ufp64_fast a) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::sqr_fast(a);
 #else
@@ -75,7 +77,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast sqr(ufp64_fast a) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast rcp(ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast rcp(ufp64_fast b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::rcp_fast(b);
 #else
@@ -83,7 +85,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast rcp(ufp64_fast b) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast div(ufp64_fast a, ufp64_fast b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast div(ufp64_fast a, ufp64_fast b) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::div_fast(a, b);
 #else
@@ -91,7 +93,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast div(ufp64_fast a, ufp64_fast b) noexce
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast rsqrt(ufp64_fast a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast rsqrt(ufp64_fast a) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::rsqrt_fast(a);
 #else
@@ -99,7 +101,7 @@ FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast rsqrt(ufp64_fast a) noexcept {
 #endif
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HD ufp64_fast sqrt(ufp64_fast a) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE ufp64_fast sqrt(ufp64_fast a) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     return detail::unpacked::sqrt_fast(a);
 #else
