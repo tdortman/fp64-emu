@@ -25,3 +25,10 @@ option(
     value: 'enabled',
     description: 'Build accuracy tests',
 )
+
+option(
+    'cpu_march',
+    type: 'string',
+    value: 'x86-64-v3',
+    description: 'CPU target microarchitecture for bench-cpu-native (e.g. x86-64-v3, x86-64-v4, sapphirerapids)',
+)

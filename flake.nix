@@ -3,24 +3,81 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    treefmt-nix = {
+      url = "github:numtide/treefmt-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
-    { nixpkgs, ... }:
+    {
+      self,
+      nixpkgs,
+      treefmt-nix,
+      ...
+    }:
     let
       supportedSystems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
-    in
-    {
-      devShells = nixpkgs.lib.genAttrs supportedSystems (
+      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          config.allowUnfree = true;
+        };
+      treefmtEval = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            config.allowUnfree = true;
+          pkgs = pkgsFor system;
+        in
+        treefmt-nix.lib.evalModule pkgs {
+          projectRootFile = "flake.nix";
+          programs.clang-format = {
+            enable = true;
+            package = pkgs.llvmPackages_22.clang-tools;
           };
+          settings.formatter.clang-format.includes = [
+            "*.cu"
+            "*.cuh"
+          ];
+          programs.nixfmt.enable = true;
+          programs.meson.enable = true;
+          programs.shfmt = {
+            enable = true;
+            indent_size = 2;
+          };
+          programs.prettier.enable = true;
+          programs.taplo.enable = true;
+          programs.cmake-format.enable = true;
+          settings.excludes = [
+            "benchmarks/data/**"
+            "benchmarks/results/**/bench_*.md"
+            "benchmarks/results/**/*.txt"
+            "benchmarks/results/**/*.log"
+            "subprojects/packagefiles/**/*.patch"
+            "subprojects/*.wrap"
+            "flake.lock"
+            "proofs/lake-manifest.json"
+            "proofs/lean-toolchain"
+            "*.lean"
+          ];
+        }
+      );
+    in
+    {
+      formatter = forAllSystems (system: treefmtEval.${system}.config.build.wrapper);
+
+      checks = forAllSystems (system: {
+        formatting = treefmtEval.${system}.config.build.check self;
+      });
+
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = pkgsFor system;
 
           lib = pkgs.lib;
           cudaPkgs = pkgs.cudaPackages_13_5;
@@ -47,6 +104,7 @@
               cuda_cupti.include
               libcurand.include
               libcurand.lib
+              libcublas.include
               libcublas.lib
               cuda_nvrtc.lib
             ];
@@ -78,6 +136,7 @@
             cmake
             elan
             cadical
+            treefmtEval.${system}.config.build.wrapper
           ];
         in
         {
@@ -112,11 +171,15 @@
                   - -I$(pwd)/subprojects/nvbench
                   - -I$(pwd)/build/subprojects/nvbench/__CMake_build
                   - -I$(pwd)/subprojects/googletest-1.18.0/googletest/include
+                  - -idirafter
+                  - $(g++ -print-file-name=include)
 
                 Remove:
                   - -Xcompiler=*
                   - -G
                   - "-arch=*"
+                  - "-rdc=*"
+                  - "-isystem=*"
                   - "-Xfatbin*"
                   - "-Xnvlink*"
                   - "-Xptxas*"

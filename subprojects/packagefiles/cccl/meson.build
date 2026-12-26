@@ -5,11 +5,17 @@ cuda_runtime = dependency(
     'CUDAToolkit',
     method: 'cmake',
     modules: ['CUDA::cudart', 'CUDA::cuda_driver'],
-    cmake_args: driver_dir == '' ? [] : ['-DCUDA_cuda_driver_LIBRARY=' + driver_dir / 'libcuda.so'],
+    cmake_args: driver_dir == '' ? [] : [
+        '-DCUDA_cuda_driver_LIBRARY=' + driver_dir / 'libcuda.so',
+    ],
 )
 
 cccl_dep = declare_dependency(
-    include_directories: include_directories('libcudacxx/include', 'cub', 'thrust'),
+    include_directories: include_directories(
+        'libcudacxx/include',
+        'cub',
+        'thrust',
+    ),
     # CMake's toolkit dependency also exports the system CCCL include directory.
     dependencies: cuda_runtime.partial_dependency(links: true, link_args: true),
 )
