@@ -1,17 +1,29 @@
 gtest_main_dep = dependency('gtest_main', required: true)
 
+minimd_data_arg = '-DMINIMD_DATA_DIR="' + (
+    meson.project_source_root() / 'benchmarks/data'
+) + '"'
+
 test_accuracy = executable(
     'test-accuracy',
     'test_accuracy.cu',
-    dependencies: [fp64_emu_dep, gtest_main_dep],
-    cuda_args: cuda_args,
+    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    cuda_args: cuda_args + [minimd_data_arg],
     install: false,
 )
 
 test_edge_cases = executable(
     'test-edge-cases',
     'test_edge_cases.cu',
-    dependencies: [fp64_emu_dep, gtest_main_dep],
+    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
+test_ufp64_fma_fast_path = executable(
+    'test-ufp64-fma-fast-path',
+    'test_ufp64_fma_fast_path.cu',
+    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -19,7 +31,7 @@ test_edge_cases = executable(
 test_cccl_vectors = executable(
     'test-cccl-vectors',
     'test_cccl_vectors.cu',
-    dependencies: [fp64_emu_dep, gtest_main_dep],
+    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -27,7 +39,7 @@ test_cccl_vectors = executable(
 dump_ufp64_vectors = executable(
     'dump-ufp64-vectors',
     'dump_ufp64_vectors.cu',
-    dependencies: [fp64_emu_dep],
+    dependencies: [fp64_emu_dep, cccl_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -35,12 +47,17 @@ dump_ufp64_vectors = executable(
 fuzz_ufp64 = executable(
     'fuzz-ufp64',
     'fuzz_ufp64.cu',
-    dependencies: [fp64_emu_dep],
+    dependencies: [fp64_emu_dep, cccl_dep],
     cuda_args: cuda_args,
     install: false,
 )
 
 test('accuracy', test_accuracy, protocol: 'gtest')
 test('edge-cases', test_edge_cases, protocol: 'gtest')
+test('ufp64-fma-fast-path', test_ufp64_fma_fast_path, protocol: 'gtest')
 test('cccl-vectors', test_cccl_vectors, protocol: 'gtest')
-test('fuzz-ufp64-smoke', fuzz_ufp64, args: ['--target', 'all', '--rounds', '8', '--seed', '0x20261222'])
+test(
+    'fuzz-ufp64-smoke',
+    fuzz_ufp64,
+    args: ['--target', 'all', '--rounds', '8', '--seed', '0x20261222'],
+)

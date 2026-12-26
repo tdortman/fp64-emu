@@ -1,7 +1,10 @@
 #include "fp64_emu/bfp64.cuh"
+#include "fp64_emu/detail/softfloat_f64.cuh"
 #include "fp64_emu/ozaki2_fp64.cuh"
 #include "fp64_emu/tc_fp64.cuh"
 #include "fp64_emu/ufp64.cuh"
+#include "fp64_emu/ufp64_fast.cuh"
+#include "fp64_emu/ufp64_pure.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -29,10 +32,11 @@ using namespace fp64_emu;
 
 // Mirror NVIDIA CCCL fpemu/volatile.pass.cpp & bit_cast.pass.cpp type-trait guards.
 static_assert(std::is_trivially_copyable_v<ufp64>);
-static_assert(std::is_trivially_copyable_v<bfp64_split_acc>);
-static_assert(std::is_trivially_copyable_v<tc_fp64_acc>);
-static_assert(std::is_trivially_copyable_v<tc_b_frag>);
-static_assert(std::is_trivially_copyable_v<oz2_crt_acc>);
+static_assert(std::is_trivially_copyable_v<ufp64_pure>);
+static_assert(std::is_trivially_copyable_v<bfp64::split_acc>);
+static_assert(std::is_trivially_copyable_v<tc::acc>);
+static_assert(std::is_trivially_copyable_v<tc::b_frag>);
+static_assert(std::is_trivially_copyable_v<ozaki2::crt_acc>);
 
 namespace {
 
@@ -170,7 +174,7 @@ double cccl_random_double(std::minstd_rand& rng, const std::vector<double>& spec
             uint64_t hi = static_cast<uint64_t>(rng()) & 0xFFFFFFFFULL;
             uint64_t lo = static_cast<uint64_t>(rng()) & 0xFFFFFFFFULL;
             // minstd_rand produces 31-bit values; mix a third draw to fill all 64 bits.
-            uint64_t top = static_cast<uint64_t>(rng());
+            auto top = static_cast<uint64_t>(rng());
             uint64_t bits = (hi << 33) ^ (lo << 2) ^ (top & 0x3ULL) ^ ((top & 0x100ULL) << 55);
             return double_from_bits(bits);
         }
@@ -199,28 +203,28 @@ __global__ void k_ufp64_all_ops(
 ) {
     int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
     if (i >= n) return;
-    ufp64 ua = ufp64_from_double(a[i]);
-    ufp64 ub = ufp64_from_double(b[i]);
-    ufp64 uc = ufp64_from_double(c[i]);
+    ufp64 ua = ufp64(a[i]);
+    ufp64 ub = ufp64(b[i]);
+    ufp64 uc = ufp64(c[i]);
     UfpAllOut r;
-    r.rt = ufp64_to_double(ua);
-    r.add = ufp64_to_double(ufp64_add(ua, ub));
-    r.sub = ufp64_to_double(ufp64_sub(ua, ub));
-    r.mul = ufp64_to_double(ufp64_mul(ua, ub));
-    r.fma = ufp64_to_double(ufp64_fma(ua, ub, uc));
-    r.div = ufp64_to_double(ufp64_div(ua, ub));
-    r.rcp = ufp64_to_double(ufp64_rcp(ub));
-    r.sq = ufp64_to_double(ufp64_sqrt(ua));
-    r.rsq = ufp64_to_double(ufp64_rsqrt(ua));
-    r.sqr = ufp64_to_double(ufp64_sqr(ua));
+    r.rt = static_cast<double>(ua);
+    r.add = static_cast<double>(add(ua, ub));
+    r.sub = static_cast<double>(sub(ua, ub));
+    r.mul = static_cast<double>(mul(ua, ub));
+    r.fma = static_cast<double>(fma(ua, ub, uc));
+    r.div = static_cast<double>(div(ua, ub));
+    r.rcp = static_cast<double>(rcp(ub));
+    r.sq = static_cast<double>(sqrt(ua));
+    r.rsq = static_cast<double>(rsqrt(ua));
+    r.sqr = static_cast<double>(sqr(ua));
     out[i] = r;
 }
 
 __global__ void
-k_ufp64_from_double_fast_test(const double* __restrict__ in, double* __restrict__ out, int n) {
+k_ufp64_from_double_ftz_test(const double* __restrict__ in, double* __restrict__ out, int n) {
     int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
     if (i >= n) return;
-    out[i] = ufp64_to_double(ufp64_from_double_fast(in[i]));
+    out[i] = static_cast<double>(ufp64::from_double_ftz(in[i]));
 }
 
 __global__ void k_bfp64_warp_check_batch(
@@ -233,8 +237,7 @@ __global__ void k_bfp64_warp_check_batch(
     int warp_id = tid >> 5;
     int lane = tid & 31;
     if (warp_id >= n_warps) return;
-    int32_t es = 0;
-    bool ok = bfp64_warp_check(x[tid], es, max_spread);
+    auto [es, ok] = bfp64::warp_check(x[tid], max_spread);
     if (lane == 0) ok_out[warp_id] = ok ? 1 : 0;
 }
 
@@ -246,7 +249,7 @@ __global__ void k_bfp64_shift_boundary(
 ) {
     int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
     if (i >= n) return;
-    out[i] = double_to_bfp64<58>(x[i], e_shared[i]);
+    out[i] = bfp64::from_double<58>(x[i], e_shared[i]);
 }
 
 // Port of NVIDIA CCCL fpemu/pi.pass.cpp (4-iteration Gauss-Legendre Pi).
@@ -289,32 +292,32 @@ __global__ void k_gauss_legendre_pi(
 
     // 2. uFP64
     {
-        ufp64 one = ufp64_from_double(one_in[0]);
-        ufp64 two = ufp64_add(one, one);
-        ufp64 four = ufp64_add(two, two);
+        ufp64 one = ufp64(one_in[0]);
+        ufp64 two = add(one, one);
+        ufp64 four = add(two, two);
         ufp64 a = one;
-        ufp64 b = ufp64_div(one, ufp64_sqrt(two));
-        ufp64 t = ufp64_div(one, four);
+        ufp64 b = div(one, sqrt(two));
+        ufp64 t = div(one, four);
         ufp64 p = one;
-        out_ufp->gaps[0] = fabs(ufp64_to_double(ufp64_sub(a, b)));
+        out_ufp->gaps[0] = fabs(static_cast<double>(sub(a, b)));
         for (int k = 0; k < 4; ++k) {
-            ufp64 a_next = ufp64_div(ufp64_add(a, b), two);
-            ufp64 b_next = ufp64_sqrt(ufp64_mul(a, b));
-            ufp64 diff = ufp64_sub(a, a_next);
-            ufp64 neg_p = {-p.m, p.exp};
-            t = ufp64_fma(neg_p, ufp64_sqr(diff), t);
-            p = ufp64_mul(p, two);
+            ufp64 a_next = div(add(a, b), two);
+            ufp64 b_next = sqrt(mul(a, b));
+            ufp64 diff = sub(a, a_next);
+            ufp64 neg_p = -p;
+            t = fma(neg_p, sqr(diff), t);
+            p = mul(p, two);
             a = a_next;
             b = b_next;
-            out_ufp->gaps[k + 1] = fabs(ufp64_to_double(ufp64_sub(a, b)));
+            out_ufp->gaps[k + 1] = fabs(static_cast<double>(sub(a, b)));
         }
-        ufp64 sum = ufp64_add(a, b);
-        out_ufp->pi_val = ufp64_to_double(ufp64_div(ufp64_sqr(sum), ufp64_mul(four, t)));
+        ufp64 sum = add(a, b);
+        out_ufp->pi_val = static_cast<double>(div(sqr(sum), mul(four, t)));
     }
 
     // 3. NVIDIA CCCL fp64emu_unpacked_mid
     {
-        using E = cuda::experimental::fp64emu_unpacked_mid;
+        using E = cuda::fp64emu_unpacked_mid;
         E one(one_in[0]);
         E two = one + one;
         E four = two + two;
@@ -362,11 +365,11 @@ k_cccl_horner_exp7(const double* __restrict__ xs, CoreUnpackedOut* __restrict__ 
     double acc_nat = c[7];
     for (int k = 6; k >= 0; --k) acc_nat = fma(acc_nat, x, c[k]);
 
-    ufp64 ux = ufp64_from_double(x);
-    ufp64 acc_ufp = ufp64_from_double(c[7]);
-    for (int k = 6; k >= 0; --k) acc_ufp = ufp64_fma(acc_ufp, ux, ufp64_from_double(c[k]));
+    ufp64 ux = ufp64(x);
+    ufp64 acc_ufp = ufp64(c[7]);
+    for (int k = 6; k >= 0; --k) acc_ufp = fma(acc_ufp, ux, ufp64(c[k]));
 
-    out[i] = {ufp64_to_double(acc_ufp), acc_nat};
+    out[i] = {static_cast<double>(acc_ufp), acc_nat};
 }
 
 // End-to-end 16-element dot product through BFP64, TC-FP64, and Ozaki2 CRT.
@@ -382,22 +385,22 @@ __global__ void k_dot16_bfp64(
     const double* x = X + tid * 16;
     const double* w = W + tid * 16;
     for (int k = 0; k < 16; ++k) {
-        if (x[k] != 0.0) ex = max(ex, ieee_double_exp(x[k]));
-        if (w[k] != 0.0) ew = max(ew, ieee_double_exp(w[k]));
+        if (x[k] != 0.0) ex = max(ex, bfp64::ieee_double_exp(x[k]));
+        if (w[k] != 0.0) ew = max(ew, bfp64::ieee_double_exp(w[k]));
     }
     if (ex < -2000 || ew < -2000) {
         out[tid] = 0.0;
         return;
     }
-    // Use bfp64_split_acc at default Q5.58 (5 guard bits beyond FP64).
-    bfp64_split_acc acc;
+    // Use bfp64::split_acc at default Q5.58 (5 guard bits beyond FP64).
+    bfp64::split_acc acc;
     acc.clear();
     for (int k = 0; k < 16; ++k) {
-        int64_t bx = double_to_bfp64<kBfpFracBits>(x[k], ex);
-        int64_t bw = double_to_bfp64<kBfpFracBits>(w[k], ew);
+        int64_t bx = bfp64::from_double<bfp64::kFracBits>(x[k], ex);
+        int64_t bw = bfp64::from_double<bfp64::kFracBits>(w[k], ew);
         acc.mac(bx, bw);
     }
-    out[tid] = bfp64_to_double<kBfpFracBits>(acc.finalize<kBfpFracBits>(), ex + ew);
+    out[tid] = bfp64::to_double<bfp64::kFracBits>(acc.finalize<bfp64::kFracBits>(), ex + ew);
 }
 
 __global__ void k_dot16_tc_fp64(
@@ -421,10 +424,10 @@ __global__ void k_dot16_tc_fp64(
         double xv_hi = X[(base + g + 8) * 16 + k];
         double wv_lo = W[(base + g) * 16 + k];
         double wv_hi = W[(base + g + 8) * 16 + k];
-        if (xv_lo != 0.0) ex_lo = max(ex_lo, ieee_double_exp(xv_lo));
-        if (xv_hi != 0.0) ex_hi = max(ex_hi, ieee_double_exp(xv_hi));
-        if (wv_lo != 0.0) ew_lo = max(ew_lo, ieee_double_exp(wv_lo));
-        if (wv_hi != 0.0) ew_hi = max(ew_hi, ieee_double_exp(wv_hi));
+        if (xv_lo != 0.0) ex_lo = max(ex_lo, bfp64::ieee_double_exp(xv_lo));
+        if (xv_hi != 0.0) ex_hi = max(ex_hi, bfp64::ieee_double_exp(xv_hi));
+        if (wv_lo != 0.0) ew_lo = max(ew_lo, bfp64::ieee_double_exp(wv_lo));
+        if (wv_hi != 0.0) ew_hi = max(ew_hi, bfp64::ieee_double_exp(wv_hi));
     }
     int32_t ex = max(ex_lo, ex_hi);
     int32_t ew = max(ew_lo, ew_hi);
@@ -441,8 +444,8 @@ __global__ void k_dot16_tc_fp64(
         return;
     }
 
-    // Add +1 headroom so |x / 2^ex| < 1.0 -> |double_to_bfp64<54>| < 2^54 (strictly inside
-    // tc_to_bal7).
+    // Add +1 headroom so |x / 2^ex| < 1.0 -> |bfp64::from_double<54>| < 2^54 (strictly inside
+    // tc::to_bal7).
     ex += 1;
     ew += 1;
 
@@ -450,44 +453,43 @@ __global__ void k_dot16_tc_fp64(
     // Each lane (g = lane >> 2, ltid = lane & 3) loads:
     //   term_lo = blk*4 + (ltid >> 1), term_hi = blk*4 + 2 + (ltid >> 1),
     //   word_sel = ltid & 1 (0 -> limbs 0..3, 1 -> limbs 4..6).
-    tc_fp64_acc acc;
+    tc::acc acc;
     acc.clear();
     int word_shift = (ltid & 1) * 32;
     for (int blk = 0; blk < 4; ++blk) {
         int k_lo = blk * 4 + (ltid >> 1);
         int k_hi = blk * 4 + 2 + (ltid >> 1);
         uint64_t bal_r0_lo =
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(X[(base + g) * 16 + k_lo], ex));
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(X[(base + g) * 16 + k_lo], ex));
         uint64_t bal_r0_hi =
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(X[(base + g) * 16 + k_hi], ex));
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(X[(base + g) * 16 + k_hi], ex));
         uint64_t bal_r8_lo =
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(X[(base + g + 8) * 16 + k_lo], ex));
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(X[(base + g + 8) * 16 + k_lo], ex));
         uint64_t bal_r8_hi =
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(X[(base + g + 8) * 16 + k_hi], ex));
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(X[(base + g + 8) * 16 + k_hi], ex));
         auto a0 = static_cast<uint32_t>(bal_r0_lo >> word_shift);
         auto a1 = static_cast<uint32_t>(bal_r8_lo >> word_shift);
         auto a2 = static_cast<uint32_t>(bal_r0_hi >> word_shift);
         auto a3 = static_cast<uint32_t>(bal_r8_hi >> word_shift);
 
-        int64_t w0 = double_to_bfp64<kTcFracBits>(W[base * 16 + blk * 4 + 0], ew);
-        int64_t w1 = double_to_bfp64<kTcFracBits>(W[base * 16 + blk * 4 + 1], ew);
-        int64_t w2 = double_to_bfp64<kTcFracBits>(W[base * 16 + blk * 4 + 2], ew);
-        int64_t w3 = double_to_bfp64<kTcFracBits>(W[base * 16 + blk * 4 + 3], ew);
-        tc_b_frag bf = tc_make_b_frag(w0, w1, w2, w3, lane);
+        int64_t w0 = bfp64::from_double<tc::kFracBits>(W[base * 16 + blk * 4 + 0], ew);
+        int64_t w1 = bfp64::from_double<tc::kFracBits>(W[base * 16 + blk * 4 + 1], ew);
+        int64_t w2 = bfp64::from_double<tc::kFracBits>(W[base * 16 + blk * 4 + 2], ew);
+        int64_t w3 = bfp64::from_double<tc::kFracBits>(W[base * 16 + blk * 4 + 3], ew);
+        tc::b_frag bf = tc::make_b_frag(w0, w1, w2, w3, lane);
         acc.mma(a0, a1, a2, a3, bf);
     }
-    int64_t r_lo, r_hi;
-    acc.finalize_pair(r_lo, r_hi, lane);
+    auto [r_lo, r_hi] = acc.finalize_pair(lane);
     if (ltid == 0) {
-        out[base + g] = bfp64_to_double<kTcFracBits>(r_lo, ex + ew);
-        out[base + g + 8] = bfp64_to_double<kTcFracBits>(r_hi, ex + ew);
+        out[base + g] = bfp64::to_double<tc::kFracBits>(r_lo, ex + ew);
+        out[base + g + 8] = bfp64::to_double<tc::kFracBits>(r_hi, ex + ew);
     }
 }
 
 template <int P, bool PreMul>
 __device__ __forceinline__ int8_t oz2_mod_of_double(double v, int32_t e_sh) {
-    uint64_t bal = tc_to_bal7(double_to_bfp64<kOzFracBits>(v, e_sh));
-    return oz2_mod_s8<P, PreMul>(static_cast<uint32_t>(bal), static_cast<uint32_t>(bal >> 32));
+    uint64_t bal = tc::to_bal7(bfp64::from_double<ozaki2::kFracBits>(v, e_sh));
+    return ozaki2::mod_s8<P, PreMul>(static_cast<uint32_t>(bal), static_cast<uint32_t>(bal >> 32));
 }
 
 template <int P>
@@ -500,8 +502,8 @@ __device__ __forceinline__ void oz2_accum_mod64(
     int ltid,
     int32_t ex,
     int32_t ew,
-    oz2_crt_acc& crt_lo,
-    oz2_crt_acc& crt_hi
+    ozaki2::crt_acc& crt_lo,
+    ozaki2::crt_acc& crt_hi
 ) {
     int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
     for (int blk = 0; blk < 2; ++blk) {
@@ -552,9 +554,9 @@ __global__ void k_dot64_ozaki2(
         double xv0 = X[(base + g) * 64 + k];
         double xv1 = X[(base + g + 8) * 64 + k];
         double wv = W[warp_id * 64 + k];
-        if (xv0 != 0.0) ex = max(ex, ieee_double_exp(xv0));
-        if (xv1 != 0.0) ex = max(ex, ieee_double_exp(xv1));
-        if (wv != 0.0) ew = max(ew, ieee_double_exp(wv));
+        if (xv0 != 0.0) ex = max(ex, bfp64::ieee_double_exp(xv0));
+        if (xv1 != 0.0) ex = max(ex, bfp64::ieee_double_exp(xv1));
+        if (wv != 0.0) ew = max(ew, bfp64::ieee_double_exp(wv));
     }
     for (int off = 16; off > 0; off >>= 1) {
         ex = max(ex, __shfl_xor_sync(0xFFFFFFFFu, ex, off));
@@ -571,7 +573,7 @@ __global__ void k_dot64_ozaki2(
     ew += 1;
 
     // 15 Ozaki-II moduli with Q1.54 fixed-point inputs (64 terms fit strictly within [-M/2, M/2)).
-    oz2_crt_acc crt_lo, crt_hi;
+    ozaki2::crt_acc crt_lo, crt_hi;
     crt_lo.clear();
     crt_hi.clear();
 
@@ -592,8 +594,8 @@ __global__ void k_dot64_ozaki2(
     oz2_accum_mod64<14>(X, W, base, warp_id, g, ltid, ex, ew, crt_lo, crt_hi);
 
     if (ltid == 0) {
-        out[base + g] = crt_lo.finalize(ex + ew - 2 * kOzFracBits);
-        out[base + g + 8] = crt_hi.finalize(ex + ew - 2 * kOzFracBits);
+        out[base + g] = crt_lo.finalize(ex + ew - 2 * ozaki2::kFracBits);
+        out[base + g + 8] = crt_hi.finalize(ex + ew - 2 * ozaki2::kFracBits);
     }
 }
 
@@ -664,7 +666,7 @@ TEST(CcclVectors, SpecialValueMatrixAllOpsAndBfpGuard) {
         expect_ieee_close(h_out[i].fma, std::fma(a, b, c), 0, "fma", a, b);
     }
 
-    // Verify bfp64_warp_check rejects sNaN, payload qNaN, subnormals, and Inf in any lane.
+    // Verify bfp64::warp_check rejects sNaN, payload qNaN, subnormals, and Inf in any lane.
     const std::vector<double> bad_vals = {
         double_from_bits(0x7FF0000000000001ULL),  // +sNaN
         double_from_bits(0xFFF0000000000001ULL),  // -sNaN
@@ -703,7 +705,7 @@ TEST(CcclVectors, SpecialValueMatrixAllOpsAndBfpGuard) {
     );
     stream.sync();
     for (size_t w = 0; w < n_warps; ++w) {
-        EXPECT_EQ(h_ok[w], 0) << "bfp64_warp_check failed to reject bad_vals[" << w << "] (0x"
+        EXPECT_EQ(h_ok[w], 0) << "bfp64::warp_check failed to reject bad_vals[" << w << "] (0x"
                               << std::hex << double_to_bits(bad_vals[w]) << ")" << std::dec;
     }
 }
@@ -714,7 +716,7 @@ TEST(CcclVectors, RawBitPatternFuzzingAllOps) {
     auto pool = cuda::device_default_memory_pool(dev);
 
     const std::vector<double> specials = cccl_special_values();
-    std::minstd_rand rng(0xD1D1DEu);  // Same seed as NVIDIA CCCL fpemu/div.pass.cpp
+    std::minstd_rand rng(0xD1D1DEu);  // NOLINT(cert-msc51-cpp) -- CCCL fpemu/div.pass.cpp seed
     constexpr size_t n = 8192;
     std::vector<double> ha(n), hb(n), hc(n);
     for (size_t i = 0; i < n; ++i) {
@@ -794,7 +796,7 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
     hb.push_back(+2.7059454398538426e+33);
     hc.push_back(0.0);
 
-    // Exact shift-width boundaries (catches shift & 63 wraparound in ufp64_add/sub).
+    // Exact shift-width boundaries (catches shift & 63 wraparound in add/sub).
     const int shifts[] = {0, 1, 2, 51, 52, 53, 54, 60, 61, 62, 63, 64, 65, 96, 128, 1000};
     for (int s : shifts) {
         double eps = std::ldexp(1.0, -s);
@@ -869,7 +871,7 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
         expect_ieee_close(h_out[i].sub, ha[i] - hb[i], 0, "shift_sub", ha[i], hb[i]);
     }
 
-    // Check double_to_bfp64<58> shift boundaries (rshift = 0..1000).
+    // Check bfp64::from_double<58> shift boundaries (rshift = 0..1000).
     std::vector<double> bx;
     std::vector<int32_t> be;
     for (int s : {0, 1, 5, 57, 58, 59, 62, 63, 64, 65, 100, 1000}) {
@@ -907,10 +909,10 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
         int32_t s = be[i];
         int64_t expected = (s <= 58) ? (1LL << (58 - s)) : 0LL;
         if (bx[i] < 0.0) expected = -expected;
-        EXPECT_EQ(hbo[i], expected) << "double_to_bfp64<58>(" << bx[i] << ", " << s << ")";
+        EXPECT_EQ(hbo[i], expected) << "bfp64::from_double<58>(" << bx[i] << ", " << s << ")";
     }
 
-    // Verify ufp64_from_double_fast: bit-exact on normals/zero, documented FTZ on subnormals.
+    // Verify ufp64::from_double_ftz: bit-exact on normals/zero, documented FTZ on subnormals.
     const std::vector<double> fast_in = {
         0.0,
         -0.0,
@@ -935,7 +937,7 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
     cuda::launch(
         stream,
         cuda::distribute<256>(static_cast<int>(fn)),
-        k_ufp64_from_double_fast_test,
+        k_ufp64_from_double_ftz_test,
         dfi.data(),
         dfo.data(),
         static_cast<int>(fn)
@@ -949,7 +951,7 @@ TEST(CcclVectors, WideExponentAbsorptionAndShiftBoundaries) {
     for (size_t i = 0; i < fn; ++i) {
         double expected = (std::fpclassify(fast_in[i]) == FP_SUBNORMAL) ? 0.0 : fast_in[i];
         EXPECT_EQ(double_ulp_diff(hfo[i], expected), 0ULL)
-            << "ufp64_from_double_fast(" << fast_in[i] << ") got=" << hfo[i];
+            << "ufp64::from_double_ftz(" << fast_in[i] << ") got=" << hfo[i];
     }
 }
 
@@ -1065,7 +1067,7 @@ TEST(CcclVectors, EndToEndCancellingDotsAndAlgebraicInvariants) {
     constexpr int kWarps16 = 4;
     constexpr int kDots16 = kWarps16 * 16;
     std::vector<double> hX16(kDots16 * 16), hW16(kDots16 * 16);
-    std::mt19937_64 rng(20261209ULL);
+    std::mt19937_64 rng(20261209ULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> udist(-1.5, 1.5);
 
     for (int w_idx = 0; w_idx < 2; ++w_idx) {
@@ -1150,7 +1152,7 @@ TEST(CcclVectors, EndToEndCancellingDotsAndAlgebraicInvariants) {
             exact += term;
             cond += std::fabsl(term);
         }
-        double ref = static_cast<double>(exact);
+        auto ref = static_cast<double>(exact);
         double bw_bfp =
             static_cast<double>(std::fabsl(static_cast<long double>(hBfp[r]) - exact) / cond) /
             eps64;
@@ -1293,4 +1295,291 @@ TEST(CcclVectors, EndToEndCancellingDotsAndAlgebraicInvariants) {
     }
 }
 
+__global__ void k_cccl_matrix_exact_baselines(
+    const double* __restrict__ vals,
+    int nv,
+    double* __restrict__ out_pure,
+    double* __restrict__ out_sf,
+    double* __restrict__ out_ref
+) {
+    int idx = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    int total = nv * nv;
+    if (idx >= total) return;
+    double a = vals[idx / nv];
+    double b = vals[idx % nv];
+    ufp64_pure pa = ufp64_pure(a), pb = ufp64_pure(b);
+    uint64_t sa = softfloat::from_double(a), sb = softfloat::from_double(b);
+    int base = idx * 4;
+    out_pure[base + 0] = static_cast<double>(add(pa, pb));
+    out_pure[base + 1] = static_cast<double>(mul(pa, pb));
+    out_pure[base + 2] = static_cast<double>(div(pa, pb));
+    out_pure[base + 3] = static_cast<double>(sqrt(pa));
+    out_sf[base + 0] = softfloat::to_double(softfloat::add_inline(sa, sb));
+    out_sf[base + 1] = softfloat::to_double(softfloat::mul_inline(sa, sb));
+    out_sf[base + 2] = softfloat::to_double(softfloat::div_inline(sa, sb));
+    out_sf[base + 3] = softfloat::to_double(softfloat::sqrt_inline(sa));
+    out_ref[base + 0] = __dadd_rn(a, b);
+    out_ref[base + 1] = __dmul_rn(a, b);
+    out_ref[base + 2] = __ddiv_rn(a, b);
+    out_ref[base + 3] = __dsqrt_rn(a);
+}
+
+TEST(CcclVectors, Ufp64PureAndSoftFloatSpecialMatrix) {
+    const auto vals = cccl_special_values();
+    const int nv = static_cast<int>(vals.size());
+    const auto n_pairs = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
+    const std::size_t n_out = n_pairs * 4;
+
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_vals = cuda::make_buffer<double>(stream, pool, vals.size(), cuda::no_init);
+    auto d_pure = cuda::make_buffer<double>(stream, pool, n_out, cuda::no_init);
+    auto d_sf = cuda::make_buffer<double>(stream, pool, n_out, cuda::no_init);
+    auto d_ref = cuda::make_buffer<double>(stream, pool, n_out, cuda::no_init);
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const double>{vals},
+        cuda::std::span<double>{d_vals.data(), vals.size()}
+    );
+    cuda::launch(
+        stream,
+        cuda::distribute<128>(nv * nv),
+        k_cccl_matrix_exact_baselines,
+        d_vals.data(),
+        nv,
+        d_pure.data(),
+        d_sf.data(),
+        d_ref.data()
+    );
+    std::vector<double> hp(n_out), hs(n_out), hr(n_out);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_pure.data(), n_out}, cuda::std::span<double>{hp}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_sf.data(), n_out}, cuda::std::span<double>{hs}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_ref.data(), n_out}, cuda::std::span<double>{hr}
+    );
+    stream.sync();
+
+    static constexpr const char* kOpNames[4] = {"add", "mul", "div", "sqrt"};
+    for (int i = 0; i < nv; ++i) {
+        for (int j = 0; j < nv; ++j) {
+            std::size_t base = static_cast<std::size_t>(i * nv + j) * 4;
+            for (int op = 0; op < 4; ++op) {
+                expect_ieee_close(
+                    hp[base + op], hr[base + op], 0ULL, kOpNames[op], vals[i], vals[j]
+                );
+                expect_ieee_close(
+                    hs[base + op], hr[base + op], 0ULL, kOpNames[op], vals[i], vals[j]
+                );
+            }
+        }
+    }
+}
+
+static_assert(std::is_same_v<ufp64, basic_ufp64<ufp64_mode::exact>>);
+static_assert(std::is_same_v<ufp64_pure, basic_ufp64<ufp64_mode::pure>>);
+static_assert(std::is_same_v<ufp64_fast, basic_ufp64<ufp64_mode::fast>>);
+static_assert(sizeof(ufp64) == 16 && alignof(ufp64) == 8);
+static_assert(std::is_trivially_copyable_v<ufp64>);
+static_assert(std::is_trivially_default_constructible_v<ufp64>);
+static_assert(std::is_standard_layout_v<ufp64>);
+static_assert(sizeof(ufp64_pure) == 16 && alignof(ufp64_pure) == 8);
+static_assert(std::is_trivially_copyable_v<ufp64_pure>);
+static_assert(std::is_trivially_default_constructible_v<ufp64_pure>);
+static_assert(std::is_standard_layout_v<ufp64_pure>);
+static_assert(sizeof(ufp64_fast) == 16 && alignof(ufp64_fast) == 8);
+static_assert(std::is_trivially_copyable_v<ufp64_fast>);
+static_assert(std::is_trivially_default_constructible_v<ufp64_fast>);
+static_assert(std::is_standard_layout_v<ufp64_fast>);
+
+static_assert(std::numeric_limits<ufp64>::is_specialized);
+static_assert(std::numeric_limits<ufp64>::is_iec559);
+static_assert(std::numeric_limits<ufp64_pure>::is_iec559);
+static_assert(!std::numeric_limits<ufp64_fast>::is_iec559);
+static_assert(std::numeric_limits<ufp64>::digits == std::numeric_limits<double>::digits);
+static_assert(std::numeric_limits<ufp64_pure>::digits == std::numeric_limits<double>::digits);
+static_assert(std::numeric_limits<ufp64_fast>::digits == std::numeric_limits<double>::digits);
+static_assert(
+    std::numeric_limits<ufp64>::min_exponent == std::numeric_limits<double>::min_exponent
+);
+static_assert(
+    std::numeric_limits<ufp64>::max_exponent == std::numeric_limits<double>::max_exponent
+);
+static_assert(std::numeric_limits<ufp64>::has_infinity);
+static_assert(std::numeric_limits<ufp64>::has_quiet_NaN);
+static_assert(!std::numeric_limits<ufp64>::has_signaling_NaN);
+
+struct BasicUfp64ApiOut {
+    double lim_min;
+    double lim_max;
+    double lim_lowest;
+    double lim_eps;
+    double lim_round_err;
+    double lim_inf;
+    double lim_qnan;
+    double lim_denorm_min;
+    int32_t i32_zero;
+    int32_t i32_neg_zero;
+    int32_t i32_min;
+    int32_t i32_max;
+    uint32_t u32_max;
+    int64_t i64_min;
+    int64_t i64_max;
+    uint64_t u64_max;
+    int bool_pos_zero;
+    int bool_neg_zero;
+    int bool_one;
+    int bool_nan;
+    double rt_i32_min;
+    double rt_u32_max;
+    double rt_i64_min;
+    double rt_i64_max;
+    double rt_u64_max;
+    double rt_f32;
+    double cross_mode_exact;
+    double cross_mode_pure;
+    double cross_mode_fast;
+    double nan_to_i32;
+    double inf_to_u32;
+    double neg_to_u64;
+};
+
+template <typename T>
+__host__ __device__ void fill_basic_ufp64_api_out(BasicUfp64ApiOut& o) {
+    using Lim = std::numeric_limits<T>;
+    o.lim_min = static_cast<double>(Lim::min());
+    o.lim_max = static_cast<double>(Lim::max());
+    o.lim_lowest = static_cast<double>(Lim::lowest());
+    o.lim_eps = static_cast<double>(Lim::epsilon());
+    o.lim_round_err = static_cast<double>(Lim::round_error());
+    o.lim_inf = static_cast<double>(Lim::infinity());
+    o.lim_qnan = static_cast<double>(Lim::quiet_NaN());
+    o.lim_denorm_min = static_cast<double>(Lim::denorm_min());
+
+    o.i32_zero = static_cast<int32_t>(T{0.0});
+    o.i32_neg_zero = static_cast<int32_t>(T{-0.0});
+    o.i32_min = static_cast<int32_t>(T{INT32_MIN});
+    o.i32_max = static_cast<int32_t>(T{INT32_MAX});
+    o.u32_max = static_cast<uint32_t>(T{UINT32_MAX});
+    o.i64_min = static_cast<int64_t>(T{INT64_MIN});
+    o.i64_max = static_cast<int64_t>(T{static_cast<double>(1ULL << 62)});
+    o.u64_max = static_cast<uint64_t>(T{Lim::max()});
+
+    o.bool_pos_zero = static_cast<bool>(T{0.0}) ? 1 : 0;
+    o.bool_neg_zero = static_cast<bool>(T{-0.0}) ? 1 : 0;
+    o.bool_one = static_cast<bool>(T{1.5}) ? 1 : 0;
+    o.bool_nan = static_cast<bool>(Lim::quiet_NaN()) ? 1 : 0;
+
+    o.rt_i32_min = static_cast<double>(T{INT32_MIN});
+    o.rt_u32_max = static_cast<double>(T{UINT32_MAX});
+    o.rt_i64_min = static_cast<double>(T{INT64_MIN});
+    o.rt_i64_max = static_cast<double>(T{INT64_MAX});
+    o.rt_u64_max = static_cast<double>(T{UINT64_MAX});
+    o.rt_f32 = static_cast<double>(T{-3.25f});
+
+    ufp64 x_exact{T{-42.5}};
+    ufp64_pure x_pure{x_exact};
+    ufp64_fast x_fast{x_pure};
+    o.cross_mode_exact = static_cast<double>(ufp64{x_fast});
+    o.cross_mode_pure = static_cast<double>(ufp64_pure{x_fast});
+    o.cross_mode_fast = static_cast<double>(x_fast);
+
+    o.nan_to_i32 = static_cast<double>(static_cast<int32_t>(Lim::quiet_NaN()));
+    o.inf_to_u32 = static_cast<double>(static_cast<uint32_t>(Lim::infinity()));
+    o.neg_to_u64 = static_cast<double>(static_cast<uint64_t>(T{-5.0}));
+}
+
+template <typename T>
+__global__ void k_basic_ufp64_api(BasicUfp64ApiOut* out) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        fill_basic_ufp64_api_out<T>(*out);
+    }
+}
+
+void verify_basic_ufp64_api_out(const BasicUfp64ApiOut& o, bool is_fast, const char* label) {
+    using D = std::numeric_limits<double>;
+    EXPECT_EQ(double_to_bits(o.lim_min), double_to_bits(D::min())) << label;
+    EXPECT_EQ(double_to_bits(o.lim_max), double_to_bits(D::max())) << label;
+    EXPECT_EQ(double_to_bits(o.lim_lowest), double_to_bits(D::lowest())) << label;
+    EXPECT_EQ(double_to_bits(o.lim_eps), double_to_bits(D::epsilon())) << label;
+    EXPECT_EQ(double_to_bits(o.lim_round_err), double_to_bits(is_fast ? 1.0 : D::round_error()))
+        << label;
+    EXPECT_EQ(double_to_bits(o.lim_inf), double_to_bits(D::infinity())) << label;
+    EXPECT_TRUE(std::isnan(o.lim_qnan)) << label;
+    EXPECT_EQ(double_to_bits(o.lim_denorm_min), double_to_bits(D::denorm_min())) << label;
+
+    EXPECT_EQ(o.i32_zero, 0) << label;
+    EXPECT_EQ(o.i32_neg_zero, 0) << label;
+    EXPECT_EQ(o.i32_min, INT32_MIN) << label;
+    EXPECT_EQ(o.i32_max, INT32_MAX) << label;
+    EXPECT_EQ(o.u32_max, UINT32_MAX) << label;
+    EXPECT_EQ(o.i64_min, INT64_MIN) << label;
+    EXPECT_EQ(o.i64_max, static_cast<int64_t>(1ULL << 62)) << label;
+    EXPECT_EQ(o.u64_max, UINT64_MAX) << label;
+
+    EXPECT_EQ(o.bool_pos_zero, 0) << label;
+    EXPECT_EQ(o.bool_neg_zero, 0) << label;
+    EXPECT_EQ(o.bool_one, 1) << label;
+    EXPECT_EQ(o.bool_nan, 1) << label;
+
+    EXPECT_EQ(double_to_bits(o.rt_i32_min), double_to_bits(static_cast<double>(INT32_MIN)))
+        << label;
+    EXPECT_EQ(double_to_bits(o.rt_u32_max), double_to_bits(static_cast<double>(UINT32_MAX)))
+        << label;
+    EXPECT_EQ(double_to_bits(o.rt_i64_min), double_to_bits(static_cast<double>(INT64_MIN)))
+        << label;
+    EXPECT_EQ(double_to_bits(o.rt_i64_max), double_to_bits(static_cast<double>(INT64_MAX)))
+        << label;
+    EXPECT_EQ(double_to_bits(o.rt_u64_max), double_to_bits(static_cast<double>(UINT64_MAX)))
+        << label;
+    EXPECT_EQ(double_to_bits(o.rt_f32), double_to_bits(-3.25)) << label;
+
+    EXPECT_EQ(double_to_bits(o.cross_mode_exact), double_to_bits(-42.5)) << label;
+    EXPECT_EQ(double_to_bits(o.cross_mode_pure), double_to_bits(-42.5)) << label;
+    EXPECT_EQ(double_to_bits(o.cross_mode_fast), double_to_bits(-42.5)) << label;
+
+    EXPECT_EQ(o.nan_to_i32, 0.0) << label;
+    EXPECT_EQ(o.inf_to_u32, static_cast<double>(UINT32_MAX)) << label;
+    EXPECT_EQ(o.neg_to_u64, 0.0) << label;
+}
+
+template <typename T>
+void run_basic_ufp64_api_device(bool is_fast, const char* label) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<BasicUfp64ApiOut>(stream, pool, 1, cuda::no_init);
+    cuda::launch(stream, cuda::distribute<32>(1), k_basic_ufp64_api<T>, d_out.data());
+    BasicUfp64ApiOut h_out{};
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const BasicUfp64ApiOut>{d_out.data(), 1},
+        cuda::std::span<BasicUfp64ApiOut>{&h_out, 1}
+    );
+    stream.sync();
+    verify_basic_ufp64_api_out(h_out, is_fast, label);
+}
+
 }  // namespace
+
+TEST(CcclVectors, BasicUfp64ClassLimitsAndConversions) {
+    BasicUfp64ApiOut h_exact{};
+    fill_basic_ufp64_api_out<ufp64>(h_exact);
+    verify_basic_ufp64_api_out(h_exact, false, "host:ufp64");
+
+    BasicUfp64ApiOut h_pure{};
+    fill_basic_ufp64_api_out<ufp64_pure>(h_pure);
+    verify_basic_ufp64_api_out(h_pure, false, "host:ufp64_pure");
+
+    BasicUfp64ApiOut h_fast{};
+    fill_basic_ufp64_api_out<ufp64_fast>(h_fast);
+    verify_basic_ufp64_api_out(h_fast, true, "host:ufp64_fast");
+
+    run_basic_ufp64_api_device<ufp64>(false, "dev:ufp64");
+    run_basic_ufp64_api_device<ufp64_pure>(false, "dev:ufp64_pure");
+    run_basic_ufp64_api_device<ufp64_fast>(true, "dev:ufp64_fast");
+}

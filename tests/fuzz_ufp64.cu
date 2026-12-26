@@ -13,8 +13,11 @@
 //   fuzz-ufp64 [--seconds N] [--rounds N] [--seed S] [--target ufp64|ufp64_fast|cccl|all]
 //              [--blocks B] [--threads T]
 
+#include "../benchmarks/baselines/mesa_float64.cuh"
+#include "fp64_emu/detail/softfloat_f64.cuh"
 #include "fp64_emu/ufp64.cuh"
 #include "fp64_emu/ufp64_fast.cuh"
+#include "fp64_emu/ufp64_pure.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -56,19 +59,32 @@ enum OpKind : int {
 
 const char* op_name(int op) {
     switch (op) {
-        case kOpAdd: return "add";
-        case kOpSub: return "sub";
-        case kOpAddCancelling: return "add_cancelling";
-        case kOpMul: return "mul";
-        case kOpSqr: return "sqr";
-        case kOpFma: return "fma";
-        case kOpDiv: return "div";
-        case kOpRcp: return "rcp";
-        case kOpSqrt: return "sqrt";
-        case kOpRsqrt: return "rsqrt";
-        case 100: return "chain_step";
-        case 101: return "invariant";
-        default: return "unknown";
+        case kOpAdd:
+            return "add";
+        case kOpSub:
+            return "sub";
+        case kOpAddCancelling:
+            return "add_cancelling";
+        case kOpMul:
+            return "mul";
+        case kOpSqr:
+            return "sqr";
+        case kOpFma:
+            return "fma";
+        case kOpDiv:
+            return "div";
+        case kOpRcp:
+            return "rcp";
+        case kOpSqrt:
+            return "sqrt";
+        case kOpRsqrt:
+            return "rsqrt";
+        case 100:
+            return "chain_step";
+        case 101:
+            return "invariant";
+        default:
+            return "unknown";
     }
 }
 
@@ -89,8 +105,8 @@ enum CoverageBits : uint32_t {
 
 struct FuzzFailure {
     uint32_t found;
-    uint32_t kind;      // 0 = value mismatch, 1 = ufp64 representation invariant violation
-    uint32_t target_id; // 0 = ufp64, 1 = ufp64_fast, 2 = cccl
+    uint32_t kind;       // 0 = value mismatch, 1 = ufp64 representation invariant violation
+    uint32_t target_id;  // 0 = ufp64, 1 = ufp64_fast, 2 = cccl
     int32_t op;
     int32_t strategy;
     uint32_t tid;
@@ -108,10 +124,20 @@ struct FuzzFailure {
 
 const char* target_id_name(uint32_t id) {
     switch (id) {
-        case 0u: return "ufp64";
-        case 1u: return "ufp64_fast";
-        case 2u: return "cccl";
-        default: return "unknown";
+        case 0u:
+            return "ufp64";
+        case 1u:
+            return "ufp64_fast";
+        case 2u:
+            return "cccl";
+        case 3u:
+            return "ufp64_pure";
+        case 4u:
+            return "softfloat";
+        case 5u:
+            return "mesa";
+        default:
+            return "unknown";
     }
 }
 
@@ -138,11 +164,11 @@ __device__ uint32_t check_ufp64_invariant(ufp64 v) {
     if (v.exp != v.exp) return 0u;
 
     int64_t s64 = v.m >> 63;
-    uint64_t mag = static_cast<uint64_t>((v.m ^ s64) - s64);
+    auto mag = static_cast<uint64_t>((v.m ^ s64) - s64);
     if ((mag & 0xFFULL) != 0ULL) return 1u;
     if (mag < (1ULL << 60) || mag > (1ULL << 61)) return 2u;
 
-    if (v.exp == -kUfp64Inf || v.exp == kUfp64Inf) return 0u;
+    if (v.exp == -detail::unpacked::kInf || v.exp == detail::unpacked::kInf) return 0u;
 
     // Finite exponent must be an exact integer in [-1075, 1023] (e = -1075 with |m| = 2^61
     // represents +/-DBL_TRUE_MIN, matching Ufp64.Valid in Spec.lean).
@@ -248,25 +274,92 @@ __device__ double eval_native_op(int op, double a, double b, double c) {
 __device__ ufp64 eval_ufp64_op(int op, ufp64 a, ufp64 b, ufp64 c) {
     switch (op) {
         case kOpAdd:
-            return ufp64_add(a, b);
+            return add(a, b);
         case kOpSub:
-            return ufp64_sub(a, b);
+            return sub(a, b);
         case kOpAddCancelling:
-            return ufp64_add_cancelling(a, b);
+            return add_cancelling(a, b);
         case kOpMul:
-            return ufp64_mul(a, b);
+            return mul(a, b);
         case kOpSqr:
-            return ufp64_sqr(a);
+            return sqr(a);
         case kOpFma:
-            return ufp64_fma(a, b, c);
+            return fma(a, b, c);
         case kOpDiv:
-            return ufp64_div(a, b);
+            return div(a, b);
         case kOpRcp:
-            return ufp64_rcp(a);
+            return rcp(a);
         case kOpSqrt:
-            return ufp64_sqrt(a);
+            return sqrt(a);
         case kOpRsqrt:
-            return ufp64_rsqrt(a);
+            return rsqrt(a);
+        default:
+            return a;
+    }
+}
+
+__device__ ufp64_pure eval_ufp64_pure_op(int op, ufp64_pure a, ufp64_pure b, ufp64_pure c) {
+    switch (op) {
+        case kOpAdd:
+            return add(a, b);
+        case kOpSub:
+            return sub(a, b);
+        case kOpAddCancelling:
+            return add_cancelling(a, b);
+        case kOpMul:
+            return mul(a, b);
+        case kOpSqr:
+            return sqr(a);
+        case kOpFma:
+            return fma(a, b, c);
+        case kOpDiv:
+            return div(a, b);
+        case kOpRcp:
+            return rcp(a);
+        case kOpSqrt:
+            return sqrt(a);
+        case kOpRsqrt:
+            return rsqrt(a);
+        default:
+            return a;
+    }
+}
+
+__device__ uint64_t eval_softfloat_op(int op, uint64_t a, uint64_t b, uint64_t c) {
+    switch (op) {
+        case kOpAdd:
+            return softfloat::add_inline(a, b);
+        case kOpSub:
+            return softfloat::sub_inline(a, b);
+        case kOpMul:
+            return softfloat::mul_inline(a, b);
+        case kOpSqr:
+            return softfloat::mul_inline(a, a);
+        case kOpFma:
+            return softfloat::fma_inline(a, b, c);
+        case kOpDiv:
+            return softfloat::div_inline(a, b);
+        case kOpRcp:
+            return softfloat::div_inline(0x3FF0000000000000ULL, a);
+        case kOpSqrt:
+            return softfloat::sqrt_inline(a);
+        default:
+            return a;
+    }
+}
+
+__device__ uint64_t eval_mesa_op(int op, uint64_t a, uint64_t b) {
+    switch (op) {
+        case kOpAdd:
+            return mesa_f64::fadd64(a, b);
+        case kOpSub:
+            return mesa_f64::fsub64(a, b);
+        case kOpMul:
+            return mesa_f64::fmul64(a, b);
+        case kOpSqr:
+            return mesa_f64::fmul64(a, a);
+        case kOpSqrt:
+            return mesa_f64::fsqrt64(a);
         default:
             return a;
     }
@@ -276,23 +369,23 @@ __device__ ufp64_fast eval_ufp64_fast_op(int op, ufp64_fast a, ufp64_fast b, ufp
     switch (op) {
         case kOpAdd:
         case kOpAddCancelling:
-            return ufp64_add(a, b);
+            return add(a, b);
         case kOpSub:
-            return ufp64_sub(a, b);
+            return sub(a, b);
         case kOpMul:
-            return ufp64_mul(a, b);
+            return mul(a, b);
         case kOpSqr:
-            return ufp64_sqr(a);
+            return sqr(a);
         case kOpFma:
-            return ufp64_fma(a, b, c);
+            return fma(a, b, c);
         case kOpDiv:
-            return ufp64_div(a, b);
+            return div(a, b);
         case kOpRcp:
-            return ufp64_rcp(a);
+            return rcp(a);
         case kOpSqrt:
-            return ufp64_sqrt(a);
+            return sqrt(a);
         case kOpRsqrt:
-            return ufp64_rsqrt(a);
+            return rsqrt(a);
         default:
             return a;
     }
@@ -330,14 +423,14 @@ __device__ constexpr uint64_t kBoundarySeeds[] = {
     0xFFF8000000000001ULL,  // -qNaN with payload
     0x7FF0000000000001ULL,  // sNaN
 };
-static constexpr int kNumBoundarySeeds =
+constexpr int kNumBoundarySeeds =
     static_cast<int>(sizeof(kBoundarySeeds) / sizeof(kBoundarySeeds[0]));
 
 // Mutate a boundary seed or synthesize structured adversarial mantissa/exponent.
 __device__ double fuzz_boundary_double(uint64_t& rng) {
     uint64_t r = splitmix64(rng);
     uint64_t bits = kBoundarySeeds[r % kNumBoundarySeeds];
-    uint32_t mut = static_cast<uint32_t>((r >> 16) % 8);
+    auto mut = static_cast<uint32_t>((r >> 16) % 8);
     if (mut == 0) {
         return bits_to_f64(bits);
     } else if (mut == 1) {
@@ -389,11 +482,21 @@ __device__ double fuzz_normal_in_exp(uint64_t& rng, int exp_unbiased) {
     if (biased > 2046) biased = 2046;
     uint64_t frac;
     switch ((r >> 1) % 5) {
-        case 0: frac = 0ULL; break;
-        case 1: frac = 0x000FFFFFFFFFFFFFULL; break;
-        case 2: frac = 1ULL << ((r >> 8) % 52); break;
-        case 3: frac = (~(1ULL << ((r >> 8) % 52))) & 0x000FFFFFFFFFFFFFULL; break;
-        default: frac = splitmix64(rng) & 0x000FFFFFFFFFFFFFULL; break;
+        case 0:
+            frac = 0ULL;
+            break;
+        case 1:
+            frac = 0x000FFFFFFFFFFFFFULL;
+            break;
+        case 2:
+            frac = 1ULL << ((r >> 8) % 52);
+            break;
+        case 3:
+            frac = (~(1ULL << ((r >> 8) % 52))) & 0x000FFFFFFFFFFFFFULL;
+            break;
+        default:
+            frac = splitmix64(rng) & 0x000FFFFFFFFFFFFFULL;
+            break;
     }
     return bits_to_f64(sign | (static_cast<uint64_t>(biased) << 52) | frac);
 }
@@ -401,15 +504,23 @@ __device__ double fuzz_normal_in_exp(uint64_t& rng, int exp_unbiased) {
 // Synthesize targeted inputs designed to hit exact rounding ties, deep cancellations,
 // near-midpoints, and boundary normalizations for a given operation.
 __device__ void synth_triple_for_strategy(
-    int strategy, int op, uint64_t& rng, int lane, double& a, double& b, double& c, uint32_t& cov
+    int strategy,
+    int op,
+    uint64_t& rng,
+    int lane,
+    double& a,
+    double& b,
+    double& c,
+    uint32_t& cov
 ) {
     uint64_t r = splitmix64(rng);
     if (strategy == 0) {
         // Exact tie and near-midpoint synthesis tailored to each op.
         cov |= kCovExactTie;
         int e0 = static_cast<int>(r % 1900) - 950;
-        if ((r >> 16) % 5 == 0) e0 = -1022 + static_cast<int>((r >> 20) % 10) - 5;  // subnormal edge
-        if ((r >> 16) % 5 == 1) e0 = 1018 + static_cast<int>((r >> 20) % 6);        // overflow edge
+        if ((r >> 16) % 5 == 0)
+            e0 = -1022 + static_cast<int>((r >> 20) % 10) - 5;                // subnormal edge
+        if ((r >> 16) % 5 == 1) e0 = 1018 + static_cast<int>((r >> 20) % 6);  // overflow edge
 
         if (op == kOpAdd || op == kOpSub || op == kOpAddCancelling) {
             a = fuzz_normal_in_exp(rng, e0);
@@ -422,7 +533,8 @@ __device__ void synth_triple_for_strategy(
                 int bexp = aexp - n;
                 if (bexp >= -1022 && bexp <= 1023) {
                     // Exact half-ULP of a is 1.0 * 2^(aexp - 53) = 1.0 * 2^(bexp + n - 53).
-                    // Place leading 1 at bexp so b = (1 + eps) * 2^bexp lands right on a's half-ULP!
+                    // Place leading 1 at bexp so b = (1 + eps) * 2^bexp lands right on a's
+                    // half-ULP!
                     uint64_t sign_b = ((r >> 36) & 1ULL) << 63;
                     int64_t nudge = static_cast<int64_t>((r >> 37) % 5) - 2;
                     uint64_t bbits = sign_b | (static_cast<uint64_t>(bexp + 1023) << 52);
@@ -436,7 +548,9 @@ __device__ void synth_triple_for_strategy(
                 cov |= kCovDeepCancel;
                 double base = (op == kOpSub) ? a : -a;
                 int64_t nudge = static_cast<int64_t>((r >> 28) % 9) - 4;
-                b = bits_to_f64(static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(base)) + nudge));
+                b = bits_to_f64(
+                    static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(base)) + nudge)
+                );
             } else if (mode == 2) {
                 // Cancellation that lands in subnormal range.
                 cov |= kCovDeepCancel | kCovSubnormalOut;
@@ -445,15 +559,21 @@ __device__ void synth_triple_for_strategy(
                 uint64_t delta = (splitmix64(rng) & 0xFFFULL);
                 b = bits_to_f64(f64_to_bits(base) ^ delta);
             } else {
-                // Opposite-sign operands with exponent diff 1 and mantissa near power-of-two boundary.
-                a = bits_to_f64(((r & 1ULL) << 63) | (static_cast<uint64_t>(e0 + 1023) << 52) |
-                                (splitmix64(rng) & 0xFFULL));
-                b = bits_to_f64((((~r) & 1ULL) << 63) | (static_cast<uint64_t>(e0 + 1022) << 52) |
-                                (0x000FFFFFFFFFFFFFULL - (splitmix64(rng) & 0xFFULL)));
+                // Opposite-sign operands with exponent diff 1 and mantissa near power-of-two
+                // boundary.
+                a = bits_to_f64(
+                    ((r & 1ULL) << 63) | (static_cast<uint64_t>(e0 + 1023) << 52) |
+                    (splitmix64(rng) & 0xFFULL)
+                );
+                b = bits_to_f64(
+                    (((~r) & 1ULL) << 63) | (static_cast<uint64_t>(e0 + 1022) << 52) |
+                    (0x000FFFFFFFFFFFFFULL - (splitmix64(rng) & 0xFFULL))
+                );
             }
             c = fuzz_boundary_double(rng);
         } else if (op == kOpMul || op == kOpSqr) {
-            // Craft operands whose product hits exact half-ULP ties (low 52 bits == 0, bit 52 == 1).
+            // Craft operands whose product hits exact half-ULP ties (low 52 bits == 0, bit 52 ==
+            // 1).
             int e1 = static_cast<int>((r >> 8) % 900) - 450;
             int e2 = static_cast<int>((r >> 20) % 900) - 450;
             if ((r >> 32) % 4 == 0) {
@@ -477,10 +597,13 @@ __device__ void synth_triple_for_strategy(
             int64_t nudge = static_cast<int64_t>((r >> 48) % 3) - 1;
             uint64_t sa = (r & 1ULL) << 63;
             uint64_t sb = ((r >> 1) & 1ULL) << 63;
-            a = bits_to_f64(sa | (static_cast<uint64_t>(e1 + 1023) << 52) |
-                            ((ma + nudge) & 0x000FFFFFFFFFFFFFULL));
-            b = bits_to_f64(sb | (static_cast<uint64_t>(e2 + 1023) << 52) |
-                            (mb & 0x000FFFFFFFFFFFFFULL));
+            a = bits_to_f64(
+                sa | (static_cast<uint64_t>(e1 + 1023) << 52) |
+                ((ma + nudge) & 0x000FFFFFFFFFFFFFULL)
+            );
+            b = bits_to_f64(
+                sb | (static_cast<uint64_t>(e2 + 1023) << 52) | (mb & 0x000FFFFFFFFFFFFFULL)
+            );
             c = 0.0;
         } else if (op == kOpFma) {
             // FMA cancellation and exponent-delta sweep: exact -(a*b) perturbed at bit depth d!
@@ -498,7 +621,9 @@ __device__ void synth_triple_for_strategy(
             if (mode == 0) {
                 // Near-exact cancellation of a*b + c (the exact pattern that breaks CCCL fma!).
                 int64_t nudge = static_cast<int64_t>((r >> 44) % 9) - 4;
-                c = bits_to_f64(static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(-p)) + nudge));
+                c = bits_to_f64(
+                    static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(-p)) + nudge)
+                );
             } else if (mode == 1) {
                 // Cancellation leaving residual at depth d in [1, 108] below a*b.
                 int d = 1 + static_cast<int>((r >> 44) % 108);
@@ -531,7 +656,8 @@ __device__ void synth_triple_for_strategy(
             a = bits_to_f64(static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(prod)) + nudge));
             if (op == kOpRcp) {
                 // For rcp, also test values near 1/k and subnormal-producing large exponents.
-                if ((r >> 44) & 1ULL) a = fuzz_normal_in_exp(rng, 1020 + static_cast<int>((r >> 45) % 4));
+                if ((r >> 44) & 1ULL)
+                    a = fuzz_normal_in_exp(rng, 1020 + static_cast<int>((r >> 45) % 4));
             }
             c = 0.0;
         } else {
@@ -546,7 +672,9 @@ __device__ void synth_triple_for_strategy(
                 // Exact subnormal or near-2^61 mantissa (1.0 - 1 ULP, 2.0 - 1 ULP, min_subnormal).
                 a = fuzz_boundary_double(rng);
             } else {
-                a = bits_to_f64(static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(exact_sq)) + nudge));
+                a = bits_to_f64(
+                    static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(exact_sq)) + nudge)
+                );
             }
             b = 0.0;
             c = 0.0;
@@ -559,7 +687,8 @@ __device__ void synth_triple_for_strategy(
     } else if (strategy == 2) {
         // Heterogeneous warp divergence: mix 1..3 cold/special lanes with normal hot lanes!
         cov |= kCovHeteroWarp;
-        uint32_t warp_pattern = static_cast<uint32_t>(__shfl_sync(0xFFFFFFFFu, static_cast<uint32_t>(r), 0));
+        auto warp_pattern =
+            static_cast<uint32_t>(__shfl_sync(0xFFFFFFFFu, static_cast<uint32_t>(r), 0));
         uint32_t hot_lane_mask = 1u << (warp_pattern & 31u);
         if ((warp_pattern >> 5) & 1u) hot_lane_mask |= 1u << ((warp_pattern >> 6) & 31u);
         if ((warp_pattern >> 11) & 1u) hot_lane_mask |= 1u << ((warp_pattern >> 12) & 31u);
@@ -590,9 +719,9 @@ __device__ void synth_triple_for_strategy(
 
 __device__ void record_coverage(uint32_t& cov, double a, double b, double got, ufp64 raw) {
     uint64_t ab = f64_to_bits(a), bb = f64_to_bits(b), gb = f64_to_bits(got);
-    uint32_t ae = static_cast<uint32_t>((ab >> 52) & 0x7FFu);
-    uint32_t be = static_cast<uint32_t>((bb >> 52) & 0x7FFu);
-    uint32_t ge = static_cast<uint32_t>((gb >> 52) & 0x7FFu);
+    auto ae = static_cast<uint32_t>((ab >> 52) & 0x7FFu);
+    auto be = static_cast<uint32_t>((bb >> 52) & 0x7FFu);
+    auto ge = static_cast<uint32_t>((gb >> 52) & 0x7FFu);
     if ((ae == 0u && (ab & 0x000FFFFFFFFFFFFFULL) != 0ULL) ||
         (be == 0u && (bb & 0x000FFFFFFFFFFFFFULL) != 0ULL)) {
         cov |= kCovSubnormalIn;
@@ -615,7 +744,7 @@ __device__ void record_coverage(uint32_t& cov, double a, double b, double got, u
         cov |= kCovNormal;
     }
     int64_t s64 = raw.m >> 63;
-    uint64_t mag = static_cast<uint64_t>((raw.m ^ s64) - s64);
+    auto mag = static_cast<uint64_t>((raw.m ^ s64) - s64);
     if (mag == (1ULL << 61)) cov |= kCovBoundary2p61;
 }
 
@@ -657,7 +786,11 @@ __device__ void record_failure(
 
 // Kernel 1: Fuzz all 10 ufp64 operations across all 4 strategies + invariant checking.
 __global__ void k_fuzz_ufp64_ops(
-    uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail, uint32_t* cov_out
+    uint64_t seed,
+    uint64_t round_idx,
+    int iters_per_thread,
+    FuzzFailure* fail,
+    uint32_t* cov_out
 ) {
     uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     int lane = static_cast<int>(threadIdx.x & 31u);
@@ -674,13 +807,13 @@ __global__ void k_fuzz_ufp64_ops(
         double a = 0.0, b = 0.0, c = 0.0;
         synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, local_cov);
 
-        ufp64 ua = ufp64_from_double(a);
-        ufp64 ub = ufp64_from_double(b);
-        ufp64 uc = ufp64_from_double(c);
+        ufp64 ua = ufp64(a);
+        ufp64 ub = ufp64(b);
+        ufp64 uc = ufp64(c);
         ufp64 res = eval_ufp64_op(op, ua, ub, uc);
 
         uint32_t inv = check_ufp64_invariant(res);
-        double got = ufp64_to_double(res);
+        double got = static_cast<double>(res);
         double ref = eval_native_op(op, a, b, c);
         record_coverage(local_cov, a, b, got, res);
 
@@ -695,9 +828,14 @@ __global__ void k_fuzz_ufp64_ops(
     atomicOr(cov_out, local_cov);
 }
 
-// Kernel 2: Fuzz 64-step unpacked register-program chains (checking invariant & bit-exactness at every step).
+// Kernel 2: Fuzz 64-step unpacked register-program chains (checking invariant & bit-exactness at
+// every step).
 __global__ void k_fuzz_ufp64_chains(
-    uint64_t seed, uint64_t round_idx, int chains_per_thread, FuzzFailure* fail, uint32_t* cov_out
+    uint64_t seed,
+    uint64_t round_idx,
+    int chains_per_thread,
+    FuzzFailure* fail,
+    uint32_t* cov_out
 ) {
     uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     int lane = static_cast<int>(threadIdx.x & 31u);
@@ -714,7 +852,7 @@ __global__ void k_fuzz_ufp64_chains(
             double x = 0.0, dummy1 = 0.0, dummy2 = 0.0;
             synth_triple_for_strategy(strategy, kOpAdd, rng, lane, x, dummy1, dummy2, local_cov);
             nat[j] = x;
-            emu[j] = ufp64_from_double(x);
+            emu[j] = ufp64(x);
         }
 
         // Warp-uniform op schedule with per-lane data so __any_sync mixes heterogeneous lanes!
@@ -736,23 +874,27 @@ __global__ void k_fuzz_ufp64_chains(
                     static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(-nat[ix])) + nudge)
                 );
                 nat[iy] = neg;
-                emu[iy] = ufp64_from_double(neg);
+                emu[iy] = ufp64(neg);
                 local_cov |= kCovDeepCancel;
             }
 
             double a = nat[ix], b = nat[iy], c = nat[iz];
             ufp64 res = eval_ufp64_op(op, emu[ix], emu[iy], emu[iz]);
             double ref = eval_native_op(op, a, b, c);
-            double got = ufp64_to_double(res);
+            double got = static_cast<double>(res);
             uint32_t inv = check_ufp64_invariant(res);
             record_coverage(local_cov, a, b, got, res);
 
             if (inv != 0u) {
-                record_failure(fail, 1u, 0u, op, strategy, tid, lane, step, a, b, c, got, ref, res, inv);
+                record_failure(
+                    fail, 1u, 0u, op, strategy, tid, lane, step, a, b, c, got, ref, res, inv
+                );
                 break;
             }
             if (!bits_match_exact(got, ref)) {
-                record_failure(fail, 0u, 0u, op, strategy, tid, lane, step, a, b, c, got, ref, res, 0u);
+                record_failure(
+                    fail, 0u, 0u, op, strategy, tid, lane, step, a, b, c, got, ref, res, 0u
+                );
                 break;
             }
             nat[id] = ref;
@@ -764,7 +906,11 @@ __global__ void k_fuzz_ufp64_chains(
 
 // Kernel 3: Fuzz ufp64_fast against its documented ULP contract (1 ULP, 2 ULP for fma).
 __global__ void k_fuzz_ufp64_fast(
-    uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail, uint32_t* cov_out
+    uint64_t seed,
+    uint64_t round_idx,
+    int iters_per_thread,
+    FuzzFailure* fail,
+    uint32_t* cov_out
 ) {
     uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     int lane = static_cast<int>(threadIdx.x & 31u);
@@ -779,27 +925,220 @@ __global__ void k_fuzz_ufp64_fast(
         double a = 0.0, b = 0.0, c = 0.0;
         synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, local_cov);
 
-        ufp64_fast ua = ufp64_unpack<ufp64_fast>(a);
-        ufp64_fast ub = ufp64_unpack<ufp64_fast>(b);
-        ufp64_fast uc = ufp64_unpack<ufp64_fast>(c);
+        auto ua = ufp64_fast(a);
+        auto ub = ufp64_fast(b);
+        auto uc = ufp64_fast(c);
         ufp64_fast res = eval_ufp64_fast_op(op, ua, ub, uc);
-        double got = ufp64_to_double(res);
+        double got = static_cast<double>(res);
         double ref = eval_native_op(op, a, b, c);
         uint64_t tol = (op == kOpFma) ? 2ULL : 1ULL;
-        bool ok = (op == kOpRsqrt) ? rsqrt_within_ulp(a, got, 1ULL) : bits_within_ulp(got, ref, tol);
+        bool ok =
+            (op == kOpRsqrt) ? rsqrt_within_ulp(a, got, 1ULL) : bits_within_ulp(got, ref, tol);
         if (!ok) {
-            ufp64 dummy{res.m, res.exp};
+            ufp64 dummy = ufp64::from_raw(res.m, res.exp);
             record_failure(fail, 0u, 1u, op, strategy, tid, lane, it, a, b, c, got, ref, dummy, 0u);
         }
     }
     atomicOr(cov_out, local_cov);
 }
 
-// Kernel 4 (optional): Differential fuzzing of CCCL fp64emu_high against native double.
-__global__ void k_fuzz_cccl_high(
-    uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail
+// Kernel 5: Fuzz ufp64_pure (zero hardware FP64) across all 10 ops + invariants.
+__global__ void k_fuzz_ufp64_pure_ops(
+    uint64_t seed,
+    uint64_t round_idx,
+    int iters_per_thread,
+    FuzzFailure* fail,
+    uint32_t* cov_out
 ) {
-    using Emu = cuda::experimental::fpemu<double, cuda::experimental::fpemu_accuracy::high>;
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int lane = static_cast<int>(threadIdx.x & 31u);
+    uint32_t warp_id = tid >> 5;
+    uint64_t rng = seed ^ (round_idx * 0xD1B54A32D192ED03ULL) ^
+                   (static_cast<uint64_t>(tid) * 0x9E3779B97F4A7C15ULL);
+    uint32_t local_cov = 0u;
+    int strategy = static_cast<int>((warp_id + round_idx) & 3u);
+
+    for (int it = 0; it < iters_per_thread; ++it) {
+        int op = static_cast<int>((it + warp_id + round_idx) % kNumOps);
+        double a = 0.0, b = 0.0, c = 0.0;
+        synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, local_cov);
+
+        ufp64_pure res = eval_ufp64_pure_op(op, ufp64_pure(a), ufp64_pure(b), ufp64_pure(c));
+        ufp64 raw = ufp64::from_raw(res.m, res.exp);
+        uint32_t inv = check_ufp64_invariant(raw);
+        double got = static_cast<double>(res);
+        double ref = eval_native_op(op, a, b, c);
+        record_coverage(local_cov, a, b, got, raw);
+
+        if (inv != 0u) {
+            record_failure(fail, 1u, 3u, op, strategy, tid, lane, it, a, b, c, got, ref, raw, inv);
+        }
+        bool ok = (op == kOpRsqrt) ? rsqrt_within_ulp(a, got, 1ULL) : bits_match_exact(got, ref);
+        if (!ok) {
+            record_failure(fail, 0u, 3u, op, strategy, tid, lane, it, a, b, c, got, ref, raw, 0u);
+        }
+    }
+    atomicOr(cov_out, local_cov);
+}
+
+// Kernel 6: Fuzz 64-step unpacked ufp64_pure register-program chains.
+__global__ void k_fuzz_ufp64_pure_chains(
+    uint64_t seed,
+    uint64_t round_idx,
+    int chains_per_thread,
+    FuzzFailure* fail,
+    uint32_t* cov_out
+) {
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int lane = static_cast<int>(threadIdx.x & 31u);
+    uint32_t warp_id = tid >> 5;
+    uint64_t rng = (seed + 0x5555555555555555ULL) ^ (round_idx * 0xBF58476D1CE4E5B9ULL) ^
+                   (static_cast<uint64_t>(tid) * 0x94D049BB133111EBULL);
+    uint32_t local_cov = 0u;
+    int strategy = static_cast<int>((warp_id + round_idx) & 3u);
+
+    for (int ch = 0; ch < chains_per_thread; ++ch) {
+        double nat[8];
+        ufp64_pure emu[8];
+        for (int j = 0; j < 8; ++j) {
+            double x = 0.0, dummy1 = 0.0, dummy2 = 0.0;
+            synth_triple_for_strategy(strategy, kOpAdd, rng, lane, x, dummy1, dummy2, local_cov);
+            nat[j] = x;
+            emu[j] = ufp64_pure(x);
+        }
+        uint64_t sched_rng = seed ^ (round_idx * 0x100000001B3ULL) ^
+                             (static_cast<uint64_t>(warp_id) * 0x9E3779B97F4A7C15ULL) ^
+                             static_cast<uint64_t>(ch);
+        for (int step = 0; step < 64; ++step) {
+            uint64_t sr = splitmix64(sched_rng);
+            int op = static_cast<int>(sr % kNumExactOps);
+            int ix = static_cast<int>((sr >> 8) & 7u);
+            int iy = static_cast<int>((sr >> 11) & 7u);
+            int iz = static_cast<int>((sr >> 14) & 7u);
+            int id = static_cast<int>((sr >> 17) & 7u);
+            if (((sr >> 20) & 7u) == 0u) {
+                int64_t nudge = static_cast<int64_t>((splitmix64(rng) % 5)) - 2;
+                double neg = bits_to_f64(
+                    static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(-nat[ix])) + nudge)
+                );
+                nat[iy] = neg;
+                emu[iy] = ufp64_pure(neg);
+                local_cov |= kCovDeepCancel;
+            }
+            double a = nat[ix], b = nat[iy], c = nat[iz];
+            ufp64_pure res = eval_ufp64_pure_op(op, emu[ix], emu[iy], emu[iz]);
+            ufp64 raw = ufp64::from_raw(res.m, res.exp);
+            double ref = eval_native_op(op, a, b, c);
+            double got = static_cast<double>(res);
+            uint32_t inv = check_ufp64_invariant(raw);
+            record_coverage(local_cov, a, b, got, raw);
+            if (inv != 0u) {
+                record_failure(
+                    fail, 1u, 3u, op, strategy, tid, lane, step, a, b, c, got, ref, raw, inv
+                );
+                break;
+            }
+            if (!bits_match_exact(got, ref)) {
+                record_failure(
+                    fail, 0u, 3u, op, strategy, tid, lane, step, a, b, c, got, ref, raw, 0u
+                );
+                break;
+            }
+            nat[id] = ref;
+            emu[id] = res;
+        }
+    }
+    atomicOr(cov_out, local_cov);
+}
+
+// Kernel 7: Fuzz Berkeley SoftFloat 3e exact ops (add, sub, mul, sqr, fma, div, rcp, sqrt).
+__global__ void
+k_fuzz_softfloat_ops(uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail) {
+    static constexpr int kSfOps[8] = {
+        kOpAdd, kOpSub, kOpMul, kOpSqr, kOpFma, kOpDiv, kOpRcp, kOpSqrt
+    };
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int lane = static_cast<int>(threadIdx.x & 31u);
+    uint32_t warp_id = tid >> 5;
+    uint64_t rng = seed ^ (round_idx * 0xD1B54A32D192ED03ULL) ^
+                   (static_cast<uint64_t>(tid) * 0x9E3779B97F4A7C15ULL);
+    uint32_t dummy_cov = 0u;
+    int strategy = static_cast<int>((warp_id + round_idx) & 3u);
+
+    for (int it = 0; it < iters_per_thread; ++it) {
+        int op = kSfOps[(it + warp_id + round_idx) % 8];
+        double a = 0.0, b = 0.0, c = 0.0;
+        synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, dummy_cov);
+        uint64_t res = eval_softfloat_op(op, f64_to_bits(a), f64_to_bits(b), f64_to_bits(c));
+        double got = bits_to_f64(res);
+        double ref = eval_native_op(op, a, b, c);
+        if (!bits_match_exact(got, ref)) {
+            record_failure(
+                fail,
+                0u,
+                4u,
+                op,
+                strategy,
+                tid,
+                lane,
+                it,
+                a,
+                b,
+                c,
+                got,
+                ref,
+                ufp64::from_raw(0, 0.0f),
+                0u
+            );
+        }
+    }
+}
+
+// Kernel 8: Fuzz Mesa float64.glsl exact ops (add, sub, mul, sqr, sqrt).
+__global__ void
+k_fuzz_mesa_ops(uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail) {
+    static constexpr int kMesaOps[5] = {kOpAdd, kOpSub, kOpMul, kOpSqr, kOpSqrt};
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int lane = static_cast<int>(threadIdx.x & 31u);
+    uint32_t warp_id = tid >> 5;
+    uint64_t rng = seed ^ (round_idx * 0xD1B54A32D192ED03ULL) ^
+                   (static_cast<uint64_t>(tid) * 0x9E3779B97F4A7C15ULL);
+    uint32_t dummy_cov = 0u;
+    int strategy = static_cast<int>((warp_id + round_idx) & 3u);
+
+    for (int it = 0; it < iters_per_thread; ++it) {
+        int op = kMesaOps[(it + warp_id + round_idx) % 5];
+        double a = 0.0, b = 0.0, c = 0.0;
+        synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, dummy_cov);
+        uint64_t res = eval_mesa_op(op, f64_to_bits(a), f64_to_bits(b));
+        double got = bits_to_f64(res);
+        double ref = eval_native_op(op, a, b, c);
+        if (!bits_match_exact(got, ref)) {
+            record_failure(
+                fail,
+                0u,
+                5u,
+                op,
+                strategy,
+                tid,
+                lane,
+                it,
+                a,
+                b,
+                c,
+                got,
+                ref,
+                ufp64::from_raw(0, 0.0f),
+                0u
+            );
+        }
+    }
+}
+
+// Kernel 4 (optional): Differential fuzzing of CCCL fp64emu_high against native double.
+__global__ void
+k_fuzz_cccl_high(uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail) {
+    using Emu = cuda::fpemu<double, cuda::fpemu_accuracy::high>;
     uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     int lane = static_cast<int>(threadIdx.x & 31u);
     uint32_t warp_id = tid >> 5;
@@ -816,20 +1155,38 @@ __global__ void k_fuzz_cccl_high(
 
         Emu ea(a), eb(b), ec(c), er;
         switch (op) {
-            case kOpAdd: er = ea + eb; break;
-            case kOpSub: er = ea - eb; break;
-            case kOpMul: er = ea * eb; break;
-            case kOpSqr: er = ea * ea; break;
-            case kOpFma: er = cuda::experimental::fma(ea, eb, ec); break;
-            case kOpDiv: er = ea / eb; break;
-            case kOpRcp: er = Emu(1.0) / ea; break;
-            case kOpSqrt: er = cuda::experimental::sqrt(ea); break;
-            default: er = ea; break;
+            case kOpAdd:
+                er = ea + eb;
+                break;
+            case kOpSub:
+                er = ea - eb;
+                break;
+            case kOpMul:
+                er = ea * eb;
+                break;
+            case kOpSqr:
+                er = ea * ea;
+                break;
+            case kOpFma:
+                er = cuda::fma(ea, eb, ec);
+                break;
+            case kOpDiv:
+                er = ea / eb;
+                break;
+            case kOpRcp:
+                er = Emu(1.0) / ea;
+                break;
+            case kOpSqrt:
+                er = cuda::sqrt(ea);
+                break;
+            default:
+                er = ea;
+                break;
         }
-        double got = static_cast<double>(er);
+        auto got = static_cast<double>(er);
         double ref = eval_native_op(op, a, b, c);
         if (!bits_match_exact(got, ref)) {
-            ufp64 empty{0, 0.0f};
+            ufp64 empty = ufp64::from_raw(0, 0.0f);
             record_failure(fail, 0u, 2u, op, strategy, tid, lane, it, a, b, c, got, ref, empty, 0u);
         }
     }
@@ -861,17 +1218,22 @@ void print_failure(const char* target, uint64_t seed, uint64_t round_idx, const 
         f.tid,
         f.lane,
         f.step,
-        static_cast<unsigned long long>(f.a_bits), a,
-        static_cast<unsigned long long>(f.b_bits), b,
-        static_cast<unsigned long long>(f.c_bits), c,
-        static_cast<unsigned long long>(f.got_bits), got,
-        static_cast<unsigned long long>(f.ref_bits), ref,
+        static_cast<unsigned long long>(f.a_bits),
+        a,
+        static_cast<unsigned long long>(f.b_bits),
+        b,
+        static_cast<unsigned long long>(f.c_bits),
+        c,
+        static_cast<unsigned long long>(f.got_bits),
+        got,
+        static_cast<unsigned long long>(f.ref_bits),
+        ref,
         static_cast<unsigned long long>(static_cast<uint64_t>(f.raw_m)),
         f.raw_exp_bits,
         f.inv_reason,
         target,
         static_cast<unsigned long long>(seed),
-        static_cast<unsigned long long>(round_idx + 1)
+        static_cast<unsigned long long>(round_idx) + 1ULL
     );
 }
 
@@ -902,7 +1264,7 @@ int main(int argc, char** argv) {
     uint64_t max_rounds = 0;  // 0 => bounded by seconds
     bool has_seed = false;
     uint64_t seed = 0;
-    std::string target = "all";  // ufp64 | ufp64_fast | cccl | all
+    std::string target = "all";  // ufp64 | ufp64_fast | ufp64_pure | softfloat | mesa | cccl | all
     int blocks = 280;            // 4 blocks/SM on 70-SM RTX 5070 Ti
     int threads = 256;
     int op_iters = 256;
@@ -927,13 +1289,14 @@ int main(int argc, char** argv) {
         } else if (arg == "--target") {
             target = need_val("--target");
         } else if (arg == "--blocks") {
-            blocks = std::atoi(need_val("--blocks"));
+            blocks = static_cast<int>(std::strtol(need_val("--blocks"), nullptr, 10));
         } else if (arg == "--threads") {
-            threads = std::atoi(need_val("--threads"));
+            threads = static_cast<int>(std::strtol(need_val("--threads"), nullptr, 10));
         } else if (arg == "--help" || arg == "-h") {
             std::printf(
                 "Usage: fuzz-ufp64 [--seconds N] [--rounds N] [--seed S] "
-                "[--target ufp64|ufp64_fast|cccl|all] [--blocks B] [--threads T]\n"
+                "[--target ufp64|ufp64_fast|ufp64_pure|softfloat|mesa|cccl|all] [--blocks B] "
+                "[--threads T]\n"
             );
             return 0;
         } else {
@@ -949,9 +1312,16 @@ int main(int argc, char** argv) {
 
     const bool run_ufp64 = (target == "ufp64" || target == "all");
     const bool run_fast = (target == "ufp64_fast" || target == "all");
+    const bool run_pure = (target == "ufp64_pure" || target == "all");
+    const bool run_sf = (target == "softfloat" || target == "all");
+    const bool run_mesa = (target == "mesa" || target == "all");
     const bool run_cccl = (target == "cccl");
-    if (!run_ufp64 && !run_fast && !run_cccl) {
-        std::fprintf(stderr, "Unknown target '%s' (expected ufp64|ufp64_fast|cccl|all)\n", target.c_str());
+    if (!run_ufp64 && !run_fast && !run_pure && !run_sf && !run_mesa && !run_cccl) {
+        std::fprintf(
+            stderr,
+            "Unknown target '%s' (expected ufp64|ufp64_fast|ufp64_pure|softfloat|mesa|cccl|all)\n",
+            target.c_str()
+        );
         return 2;
     }
 
@@ -963,10 +1333,16 @@ int main(int argc, char** argv) {
     auto d_cov = cuda::make_buffer<uint32_t>(stream, pool, 1, cuda::no_init);
     FuzzFailure zero_fail{};
     uint32_t zero_cov = 0u;
-    cuda::copy_bytes(stream, cuda::std::span<const FuzzFailure>{&zero_fail, 1},
-                     cuda::std::span<FuzzFailure>{d_fail.data(), 1});
-    cuda::copy_bytes(stream, cuda::std::span<const uint32_t>{&zero_cov, 1},
-                     cuda::std::span<uint32_t>{d_cov.data(), 1});
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const FuzzFailure>{&zero_fail, 1},
+        cuda::std::span<FuzzFailure>{d_fail.data(), 1}
+    );
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const uint32_t>{&zero_cov, 1},
+        cuda::std::span<uint32_t>{d_cov.data(), 1}
+    );
     stream.sync();
 
     auto cfg = cuda::make_config(cuda::grid_dims(blocks), cuda::block_dims(threads));
@@ -991,18 +1367,64 @@ int main(int argc, char** argv) {
         if (max_rounds > 0) {
             if (round >= max_rounds) break;
         } else {
-            double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            double elapsed =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (elapsed >= seconds && round > 0) break;
         }
 
         if (run_ufp64) {
-            cuda::launch(stream, cfg, k_fuzz_ufp64_ops, seed, round, op_iters, d_fail.data(), d_cov.data());
+            cuda::launch(
+                stream, cfg, k_fuzz_ufp64_ops, seed, round, op_iters, d_fail.data(), d_cov.data()
+            );
             total_ops += n_threads * static_cast<uint64_t>(op_iters);
-            cuda::launch(stream, cfg, k_fuzz_ufp64_chains, seed, round, chain_iters, d_fail.data(), d_cov.data());
+            cuda::launch(
+                stream,
+                cfg,
+                k_fuzz_ufp64_chains,
+                seed,
+                round,
+                chain_iters,
+                d_fail.data(),
+                d_cov.data()
+            );
             total_chain_ops += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
         }
         if (run_fast) {
-            cuda::launch(stream, cfg, k_fuzz_ufp64_fast, seed, round, op_iters, d_fail.data(), d_cov.data());
+            cuda::launch(
+                stream, cfg, k_fuzz_ufp64_fast, seed, round, op_iters, d_fail.data(), d_cov.data()
+            );
+            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+        }
+        if (run_pure) {
+            cuda::launch(
+                stream,
+                cfg,
+                k_fuzz_ufp64_pure_ops,
+                seed,
+                round,
+                op_iters,
+                d_fail.data(),
+                d_cov.data()
+            );
+            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+            cuda::launch(
+                stream,
+                cfg,
+                k_fuzz_ufp64_pure_chains,
+                seed,
+                round,
+                chain_iters,
+                d_fail.data(),
+                d_cov.data()
+            );
+            total_chain_ops += n_threads * static_cast<uint64_t>(chain_iters) * 64ULL;
+        }
+        if (run_sf) {
+            cuda::launch(stream, cfg, k_fuzz_softfloat_ops, seed, round, op_iters, d_fail.data());
+            total_ops += n_threads * static_cast<uint64_t>(op_iters);
+        }
+        if (run_mesa) {
+            cuda::launch(stream, cfg, k_fuzz_mesa_ops, seed, round, op_iters, d_fail.data());
             total_ops += n_threads * static_cast<uint64_t>(op_iters);
         }
         if (run_cccl) {
@@ -1011,8 +1433,11 @@ int main(int argc, char** argv) {
         }
 
         FuzzFailure h_fail{};
-        cuda::copy_bytes(stream, cuda::std::span<const FuzzFailure>{d_fail.data(), 1},
-                         cuda::std::span<FuzzFailure>{&h_fail, 1});
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const FuzzFailure>{d_fail.data(), 1},
+            cuda::std::span<FuzzFailure>{&h_fail, 1}
+        );
         stream.sync();
 
         if (h_fail.found != 0u) {
@@ -1023,14 +1448,18 @@ int main(int argc, char** argv) {
     }
 
     uint32_t h_cov = 0u;
-    cuda::copy_bytes(stream, cuda::std::span<const uint32_t>{d_cov.data(), 1},
-                     cuda::std::span<uint32_t>{&h_cov, 1});
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const uint32_t>{d_cov.data(), 1},
+        cuda::std::span<uint32_t>{&h_cov, 1}
+    );
     stream.sync();
 
     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     uint64_t grand_total = total_ops + total_chain_ops;
     std::printf(
-        "PASS: %llu rounds in %.2fs | %.3fB total fuzzed ops (%.3fB single + %.3fB chain steps) | %.2f Gop/s\n",
+        "PASS: %llu rounds in %.2fs | %.3fB total fuzzed ops (%.3fB single + %.3fB chain steps) | "
+        "%.2f Gop/s\n",
         static_cast<unsigned long long>(round),
         elapsed,
         static_cast<double>(grand_total) / 1e9,
