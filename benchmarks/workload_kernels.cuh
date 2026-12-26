@@ -22,14 +22,26 @@ namespace fp64_emu::workloads {
 // ============================================================================
 
 __constant__ double c_poly_d[16];
+__constant__ int64_t c_poly_q58[16];
 __constant__ int64_t c_poly_seed_hi[5];
 __constant__ int64_t c_poly_seed_mid[5];
 __constant__ int32_t c_poly_b1[16];
 __constant__ int32_t c_poly_b0[16];
-__constant__ tc_b_frag c_poly_tc_b[4][32];
+__constant__ tc::b_frag c_poly_tc_b[4][32];
 
 static constexpr int kPolyRepeats = 32;
 static constexpr double kPolyStep = 1.0 / 1048576.0;  // 2^-20
+
+__device__ __forceinline__ double native_eval_poly15_ps(double x) {
+    double x2 = x * x;
+    double x4 = x2 * x2;
+    double p0 = ::fma(::fma(::fma(c_poly_d[3], x, c_poly_d[2]), x, c_poly_d[1]), x, c_poly_d[0]);
+    double p1 = ::fma(::fma(::fma(c_poly_d[7], x, c_poly_d[6]), x, c_poly_d[5]), x, c_poly_d[4]);
+    double p2 = ::fma(::fma(::fma(c_poly_d[11], x, c_poly_d[10]), x, c_poly_d[9]), x, c_poly_d[8]);
+    double p3 =
+        ::fma(::fma(::fma(c_poly_d[15], x, c_poly_d[14]), x, c_poly_d[13]), x, c_poly_d[12]);
+    return ::fma(::fma(::fma(p3, x4, p2), x4, p1), x4, p0);
+}
 
 __global__ void k_poly_native(const double* in, double* out, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -40,12 +52,115 @@ __global__ void k_poly_native(const double* in, double* out, int n) {
         double p = c_poly_d[15];
         _Pragma("unroll")
         for (int k = 14; k >= 0; --k) {
-            p = fma(p, x, c_poly_d[k]);
+            p = ::fma(p, x, c_poly_d[k]);
         }
         acc_sum += p;
-        x = fma(p, kPolyStep, x);
+        x = ::fma(p, kPolyStep, x);
     }
     out[i] = acc_sum;
+}
+
+__global__ void k_poly_native_ps(const double* in, double* out, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    double x = in[i];
+    double acc_sum = 0.0;
+    for (int r = 0; r < kPolyRepeats; ++r) {
+        double p = native_eval_poly15_ps(x);
+        acc_sum += p;
+        x = ::fma(p, kPolyStep, x);
+    }
+    out[i] = acc_sum;
+}
+
+__device__ __noinline__ void
+poly15_ufp64_fallback_pair(const double* in, double* out, int i0, int n) {
+    auto eval_one = [](double x_in) -> double {
+        ufp64 x = ufp64(x_in);
+        ufp64 step = ufp64(kPolyStep);
+        ufp64 acc_sum = ufp64(0.0);
+        for (int r = 0; r < kPolyRepeats; ++r) {
+            ufp64 p = ufp64(c_poly_d[15]);
+            _Pragma("unroll 4")
+            for (int k = 14; k >= 0; --k) {
+                p = fma(p, x, ufp64(c_poly_d[k]));
+            }
+            acc_sum = add(acc_sum, p);
+            x = fma(p, step, x);
+        }
+        return static_cast<double>(acc_sum);
+    };
+    if (i0 < n) out[i0] = eval_one(in[i0]);
+    if (i0 + 1 < n) out[i0 + 1] = eval_one(in[i0 + 1]);
+}
+
+__global__ void k_poly_ufp64_horner(const double* in, double* out, int n) {
+    __shared__ ufp64 s_coeffs[16];
+    if (threadIdx.x < 16) s_coeffs[threadIdx.x] = ufp64(c_poly_d[threadIdx.x]);
+    __syncthreads();
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    ufp64 x = ufp64(in[i]);
+    ufp64 step = ufp64(kPolyStep);
+    ufp64 acc_sum = ufp64(0.0);
+    for (int r = 0; r < kPolyRepeats; ++r) {
+        auto x0 = static_cast<int32_t>(x.m);
+        auto x1 = static_cast<int32_t>((x.m + 0x80000000LL) >> 32);
+        float x_exp4 = __fadd_rn(x.exp, 4.0f);
+        ufp64 p = s_coeffs[15];
+        _Pragma("unroll 4")
+        for (int k = 14; k >= 0; --k) {
+            auto p0 = static_cast<int32_t>(p.m);
+            auto p1 = static_cast<int32_t>((p.m + 0x80000000LL) >> 32);
+            p = fma_presplit(x0, x1, x_exp4, p0, p1, p.exp, s_coeffs[k]);
+        }
+        acc_sum = add(acc_sum, p);
+        x = fma(p, step, x);
+    }
+    out[i] = static_cast<double>(acc_sum);
+}
+
+// Bit-exact warp-specialized dual-pipe Horner polynomial: 4 native FP64 warps + 4 uFP64 warps
+// per 256-thread CTA, zero atomics and zero cross-stream overhead.
+__global__ void k_poly_ufp64_dual(const double* in, double* out, int n) {
+    __shared__ ufp64 s_coeffs[16];
+    if (threadIdx.x < 16) s_coeffs[threadIdx.x] = ufp64(c_poly_d[threadIdx.x]);
+    __syncthreads();
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    if (threadIdx.x < 128) {
+        double x = in[i];
+        double acc_sum = 0.0;
+        for (int r = 0; r < kPolyRepeats; ++r) {
+            double p = c_poly_d[15];
+            _Pragma("unroll")
+            for (int k = 14; k >= 0; --k) {
+                p = ::fma(p, x, c_poly_d[k]);
+            }
+            acc_sum += p;
+            x = ::fma(p, kPolyStep, x);
+        }
+        out[i] = acc_sum;
+    } else {
+        ufp64 x = ufp64(in[i]);
+        ufp64 step = ufp64(kPolyStep);
+        ufp64 acc_sum = ufp64(0.0);
+        for (int r = 0; r < kPolyRepeats; ++r) {
+            int32_t x0 = static_cast<int32_t>(x.m);
+            int32_t x1 = static_cast<int32_t>((x.m + 0x80000000LL) >> 32);
+            float x_exp4 = __fadd_rn(x.exp, 4.0f);
+            ufp64 p = s_coeffs[15];
+            _Pragma("unroll 4")
+            for (int k = 14; k >= 0; --k) {
+                int32_t p0 = static_cast<int32_t>(p.m);
+                int32_t p1 = static_cast<int32_t>((p.m + 0x80000000LL) >> 32);
+                p = fma_presplit(x0, x1, x_exp4, p0, p1, p.exp, s_coeffs[k]);
+            }
+            acc_sum = add(acc_sum, p);
+            x = fma(p, step, x);
+        }
+        out[i] = static_cast<double>(acc_sum);
+    }
 }
 
 __global__ void k_poly_tf72(const double* in, double* out, int n) {
@@ -53,18 +168,18 @@ __global__ void k_poly_tf72(const double* in, double* out, int n) {
     if (i >= n) return;
     tf72 coeffs[16];
     _Pragma("unroll")
-    for (int k = 0; k < 16; ++k) coeffs[k] = tf72_from_double(c_poly_d[k]);
-    tf72 x = tf72_from_double(in[i]);
+    for (int k = 0; k < 16; ++k) coeffs[k] = tf72(c_poly_d[k]);
+    tf72 x = tf72(in[i]);
     double acc_sum = 0.0;
     for (int r = 0; r < kPolyRepeats; ++r) {
         tf72 p = coeffs[15];
         _Pragma("unroll")
         for (int k = 14; k >= 0; --k) {
-            p = tf72_fma_kouya2026(p, x, coeffs[k]);
+            p = fma(p, x, coeffs[k]);
         }
-        double pd = tf72_to_double(p);
+        double pd = static_cast<double>(p);
         acc_sum += pd;
-        x = tf72_add_sota(x, tf72_from_double(pd * kPolyStep));
+        x = add(x, tf72(pd * kPolyStep));
     }
     out[i] = acc_sum;
 }
@@ -74,18 +189,18 @@ __global__ void k_poly_df64_opt(const double* in, double* out, int n) {
     if (i >= n) return;
     df64 coeffs[16];
     _Pragma("unroll")
-    for (int k = 0; k < 16; ++k) coeffs[k] = df64_from_double(c_poly_d[k]);
-    df64 x = df64_from_double(in[i]);
+    for (int k = 0; k < 16; ++k) coeffs[k] = df64(c_poly_d[k]);
+    df64 x = df64(in[i]);
     double acc_sum = 0.0;
     for (int r = 0; r < kPolyRepeats; ++r) {
         df64 p = coeffs[15];
         _Pragma("unroll")
         for (int k = 14; k >= 0; --k) {
-            p = df64_fma_opt(p, x, coeffs[k]);
+            p = fma(p, x, coeffs[k]);
         }
-        double pd = df64_to_double(p);
+        double pd = static_cast<double>(p);
         acc_sum += pd;
-        x = df64_add_sloppy(x, df64_from_double(pd * kPolyStep));
+        x = add_sloppy(x, df64(pd * kPolyStep));
     }
     out[i] = acc_sum;
 }
@@ -110,8 +225,7 @@ __device__ __forceinline__ int64_t bfp58_s1_sqr_limbs(int32_t a1, int32_t a0) {
 
 // Q1.54 exact squaring at shared exponent e = 0 (unit 2^-54).
 __device__ __forceinline__ int64_t bfp54_s0_sqr(int64_t a) {
-    int32_t a1, a0;
-    bfp64_split(a, a1, a0);
+    auto [a1, a0] = bfp64::split(a);
     int64_t lo, mid, hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(lo) : "r"(a0), "r"(a0));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(a0));
@@ -121,9 +235,8 @@ __device__ __forceinline__ int64_t bfp54_s0_sqr(int64_t a) {
 
 // Q1.54 exact multiply at shared exponent e = 0 (unit 2^-54).
 __device__ __forceinline__ int64_t bfp54_s0_mul(int64_t a, int64_t b) {
-    int32_t a1, a0, b1, b0;
-    bfp64_split(a, a1, a0);
-    bfp64_split(b, b1, b0);
+    auto [a1, a0] = bfp64::split(a);
+    auto [b1, b0] = bfp64::split(b);
     int64_t lo, mid, hi;
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(lo) : "r"(a0), "r"(b0));
     asm("mul.wide.s32 %0, %1, %2;" : "=l"(mid) : "r"(a1), "r"(b0));
@@ -136,15 +249,14 @@ __device__ __forceinline__ int64_t bfp54_s0_mul(int64_t a, int64_t b) {
 // Uses only {x, x^2, x^3} (5 IMAD.WIDE) and 5 fused blocks (45 IMAD.WIDE) = 50 IMAD.WIDE total
 // (down from 52 for degree-4), with c_0/c_3/c_6/c_9/c_12 pre-seeded into acc.hi/acc.mid.
 __device__ __forceinline__ int64_t bfp58_eval_poly15_ps(int64_t x) {
-    int32_t x_1, x_0, x2_1, x2_0, x3_1, x3_0;
-    bfp64_split(x, x_1, x_0);
+    auto [x_1, x_0] = bfp64::split(x);
     int64_t x2 = bfp58_s1_sqr_limbs(x_1, x_0);
-    bfp64_split(x2, x2_1, x2_0);
+    auto [x2_1, x2_0] = bfp64::split(x2);
     int64_t x3 = bfp58_s1_mul_limbs(x2_1, x2_0, x_1, x_0);
-    bfp64_split(x3, x3_1, x3_0);
+    auto [x3_1, x3_0] = bfp64::split(x3);
 
     // Top block: c_12 + c_13*x + c_14*x^2 + c_15*x^3
-    bfp64_split_acc top;
+    bfp64::split_acc top;
     top.hi = c_poly_seed_hi[4];
     top.mid = c_poly_seed_mid[4];
     top.mac_limbs(x_1, x_0, c_poly_b1[13], c_poly_b0[13]);
@@ -154,7 +266,7 @@ __device__ __forceinline__ int64_t bfp58_eval_poly15_ps(int64_t x) {
 
     auto eval_step = [&](int blk, int64_t prev) -> int64_t {
         int base_k = blk * 3;
-        bfp64_split_acc acc;
+        bfp64::split_acc acc;
         acc.hi = c_poly_seed_hi[blk];
         acc.mid = c_poly_seed_mid[blk];
         acc.mac_presplit(prev, x3_1, x3_0);
@@ -170,26 +282,77 @@ __device__ __forceinline__ int64_t bfp58_eval_poly15_ps(int64_t x) {
     return p;
 }
 
+__device__ __forceinline__ int64_t bfp58_eval_poly15_horner(int64_t x) {
+    auto [x_1, x_0] = bfp64::split(x);
+    int64_t p = c_poly_q58[15];
+    _Pragma("unroll")
+    for (int k = 14; k >= 0; --k) {
+        auto [p_1, p_0] = bfp64::split(p);
+        p = bfp58_s1_mul_limbs(p_1, p_0, x_1, x_0) + c_poly_q58[k];
+    }
+    return p;
+}
+
+__global__ void k_poly_bfp64_horner(const double* in, double* out, int n) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int i0 = tid * 2;
+    int i1 = min(i0 + 1, n - 1);
+    double dxa = (i0 < n) ? in[i0] : 0.0;
+    double dxb = (i0 + 1 < n) ? in[i1] : 0.0;
+
+    auto [ea_shared, ok_a] = bfp64::warp_check(dxa, 64);
+    auto [eb_shared, ok_b] = bfp64::warp_check(dxb, 64);
+    bool fast_ok = ok_a && ok_b && ea_shared <= -2 && eb_shared <= -2;
+
+    if (fast_ok) {
+        int64_t xa = bfp64::from_double<58>(dxa, 1);
+        int64_t xb = bfp64::from_double<58>(dxb, 1);
+        int64_t acc_a = 0LL, acc_b = 0LL;
+
+        for (int r = 0; r < kPolyRepeats; ++r) {
+            int64_t pa = bfp58_eval_poly15_horner(xa);
+            int64_t pb = bfp58_eval_poly15_horner(xb);
+            acc_a += pa;
+            acc_b += pb;
+            xa += (pa >> 20);
+            xb += (pb >> 20);
+        }
+        if (i0 < n) out[i0] = bfp64::to_double<58>(acc_a, 1);
+        if (i0 + 1 < n) out[i1] = bfp64::to_double<58>(acc_b, 1);
+    } else {
+        poly15_ufp64_fallback_pair(in, out, i0, n);
+    }
+}
+
 __global__ void k_poly_bfp64_ps(const double* in, double* out, int n) {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
     int i0 = tid * 2;
-    if (i0 >= n) return;
     int i1 = min(i0 + 1, n - 1);
+    double dxa = (i0 < n) ? in[i0] : 0.0;
+    double dxb = (i0 + 1 < n) ? in[i1] : 0.0;
 
-    int64_t xa = double_to_bfp64<58>(in[i0], 1);
-    int64_t xb = double_to_bfp64<58>(in[i1], 1);
-    int64_t acc_a = 0LL, acc_b = 0LL;
+    auto [ea_shared, ok_a] = bfp64::warp_check(dxa, 64);
+    auto [eb_shared, ok_b] = bfp64::warp_check(dxb, 64);
+    bool fast_ok = ok_a && ok_b && ea_shared <= -2 && eb_shared <= -2;
 
-    for (int r = 0; r < kPolyRepeats; ++r) {
-        int64_t pa = bfp58_eval_poly15_ps(xa);
-        int64_t pb = bfp58_eval_poly15_ps(xb);
-        acc_a += pa;
-        acc_b += pb;
-        xa += (pa >> 20);
-        xb += (pb >> 20);
+    if (fast_ok) {
+        int64_t xa = bfp64::from_double<58>(dxa, 1);
+        int64_t xb = bfp64::from_double<58>(dxb, 1);
+        int64_t acc_a = 0LL, acc_b = 0LL;
+
+        for (int r = 0; r < kPolyRepeats; ++r) {
+            int64_t pa = bfp58_eval_poly15_ps(xa);
+            int64_t pb = bfp58_eval_poly15_ps(xb);
+            acc_a += pa;
+            acc_b += pb;
+            xa += (pa >> 20);
+            xb += (pb >> 20);
+        }
+        if (i0 < n) out[i0] = bfp64::to_double<58>(acc_a, 1);
+        if (i0 + 1 < n) out[i1] = bfp64::to_double<58>(acc_b, 1);
+    } else {
+        poly15_ufp64_fallback_pair(in, out, i0, n);
     }
-    out[i0] = bfp64_to_double<58>(acc_a, 1);
-    if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(acc_b, 1);
 }
 
 // Coprime-SMSP dual-pipe polynomial (416 threads = 13 warps, 3 blocks/SM = 39 warps/SM,
@@ -206,21 +369,31 @@ __launch_bounds__(416, 3) void k_poly_bfp64_dualpipe(const double* in, double* o
 
     if (warp_id < 11) {
         int i0 = block_base + warp_id * 64 + lane * 2;
-        if (i0 >= n) return;
         int i1 = min(i0 + 1, n - 1);
-        int64_t xa = double_to_bfp64<58>(in[i0], 1);
-        int64_t xb = double_to_bfp64<58>(in[i1], 1);
-        int64_t sa = 0LL, sb = 0LL;
-        for (int r = 0; r < kPolyRepeats; ++r) {
-            int64_t pa = bfp58_eval_poly15_ps(xa);
-            int64_t pb = bfp58_eval_poly15_ps(xb);
-            sa += pa;
-            sb += pb;
-            xa += (pa >> 20);
-            xb += (pb >> 20);
+        double dxa = (i0 < n) ? in[i0] : 0.0;
+        double dxb = (i0 + 1 < n) ? in[i1] : 0.0;
+
+        auto [ea_shared, ok_a] = bfp64::warp_check(dxa, 64);
+        auto [eb_shared, ok_b] = bfp64::warp_check(dxb, 64);
+        bool fast_ok = ok_a && ok_b && ea_shared <= -2 && eb_shared <= -2;
+
+        if (fast_ok) {
+            int64_t xa = bfp64::from_double<58>(dxa, 1);
+            int64_t xb = bfp64::from_double<58>(dxb, 1);
+            int64_t sa = 0LL, sb = 0LL;
+            for (int r = 0; r < kPolyRepeats; ++r) {
+                int64_t pa = bfp58_eval_poly15_ps(xa);
+                int64_t pb = bfp58_eval_poly15_ps(xb);
+                sa += pa;
+                sb += pb;
+                xa += (pa >> 20);
+                xb += (pb >> 20);
+            }
+            if (i0 < n) out[i0] = bfp64::to_double<58>(sa, 1);
+            if (i0 + 1 < n) out[i1] = bfp64::to_double<58>(sb, 1);
+        } else {
+            poly15_ufp64_fallback_pair(in, out, i0, n);
         }
-        out[i0] = bfp64_to_double<58>(sa, 1);
-        if (i0 + 1 < n) out[i1] = bfp64_to_double<58>(sb, 1);
     } else {
         int i0 = block_base + 704 + (warp_id - 11) * 64 + lane * 2;
         if (i0 >= n) return;
@@ -234,13 +407,13 @@ __launch_bounds__(416, 3) void k_poly_bfp64_dualpipe(const double* in, double* o
             _Pragma("unroll")
             for (int k = 14; k >= 0; --k) {
                 double ck = c_poly_d[k];
-                pa = fma(pa, xa, ck);
-                pb = fma(pb, xb, ck);
+                pa = ::fma(pa, xa, ck);
+                pb = ::fma(pb, xb, ck);
             }
             sa += pa;
             sb += pb;
-            xa = fma(pa, kPolyStep, xa);
-            xb = fma(pb, kPolyStep, xb);
+            xa = ::fma(pa, kPolyStep, xa);
+            xb = ::fma(pb, kPolyStep, xb);
         }
         out[i0] = sa;
         if (i0 + 1 < n) out[i1] = sb;
@@ -250,7 +423,7 @@ __launch_bounds__(416, 3) void k_poly_bfp64_dualpipe(const double* in, double* o
 // 32-lane TC-FP64 Paterson-Stockmeyer (two 16-row MMA tiles per warp):
 // - Computes powers x^2, x^3, x^4 in Q5.58 (e=1) via 7 IMAD.WIDE (2+3+2) instead of 10.
 // - Stores only {x, x^2, x^3} in bank-conflict-free stride-7 smem (kOneBal is constant).
-// - Uses tc_finalize_quad4 (12 shuffles vs 32) + 4-shuffle 4x4 in-register transpose
+// - Uses tc::finalize_quad4 (12 shuffles vs 32) + 4-shuffle 4x4 in-register transpose
 //   (zero post-MMA smem traffic) and 3-IMAD Q5.58 Horner combines (9 IMAD.WIDE vs 12).
 __global__ void
 k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, int n) {
@@ -269,32 +442,31 @@ k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, i
     int item_local = tid * 8 + g;
     int item_global = base_item + item_local;
 
-    tc_b_frag b0 = c_poly_tc_b[0][lane];
-    tc_b_frag b1 = c_poly_tc_b[1][lane];
-    tc_b_frag b2 = c_poly_tc_b[2][lane];
-    tc_b_frag b3 = c_poly_tc_b[3][lane];
+    tc::b_frag b0 = c_poly_tc_b[0][lane];
+    tc::b_frag b1 = c_poly_tc_b[1][lane];
+    tc::b_frag b2 = c_poly_tc_b[2][lane];
+    tc::b_frag b3 = c_poly_tc_b[3][lane];
 
-    int64_t x = double_to_bfp64<58>(in[min(item_global, n - 1)], 1);
+    int64_t x = bfp64::from_double<58>(in[min(item_global, n - 1)], 1);
     int64_t acc_sum = 0LL;
 
-    constexpr uint64_t kOneBal = tc_to_bal7(1LL << kTcFracBits);
+    constexpr uint64_t kOneBal = tc::to_bal7(1LL << tc::kFracBits);
     const uint32_t kOneWord =
         word_hi ? static_cast<uint32_t>(kOneBal >> 32) : static_cast<uint32_t>(kOneBal);
     const bool t_hi = (tid >= 2);
 
     for (int r = 0; r < kPolyRepeats; ++r) {
-        int32_t x_1, x_0, x2_1, x2_0, x4_1, x4_0;
-        bfp64_split(x, x_1, x_0);
+        auto [x_1, x_0] = bfp64::split(x);
         int64_t x2 = bfp58_s1_sqr_limbs(x_1, x_0);
-        bfp64_split(x2, x2_1, x2_0);
+        auto [x2_1, x2_0] = bfp64::split(x2);
         int64_t x3 = bfp58_s1_mul_limbs(x2_1, x2_0, x_1, x_0);
         int64_t x4 = bfp58_s1_sqr_limbs(x2_1, x2_0);
-        bfp64_split(x4, x4_1, x4_0);
+        auto [x4_1, x4_0] = bfp64::split(x4);
 
         // Convert Q5.58 (unit 2^-57 at e=1) -> Q1.54 (unit 2^-54 at e=0) via >> 3.
-        uint64_t bx1 = tc_to_bal7((x + 4LL) >> 3);
-        uint64_t bx2 = tc_to_bal7((x2 + 4LL) >> 3);
-        uint64_t bx3 = tc_to_bal7((x3 + 4LL) >> 3);
+        uint64_t bx1 = tc::to_bal7((x + 4LL) >> 3);
+        uint64_t bx2 = tc::to_bal7((x2 + 4LL) >> 3);
+        uint64_t bx3 = tc::to_bal7((x3 + 4LL) >> 3);
 
         uint32_t* row_ptr = &smem_u32[warp_in_block][item_local][0];
         row_ptr[0] = static_cast<uint32_t>(bx1);
@@ -313,7 +485,7 @@ k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, i
             uint32_t a2 = r0[(t_hi ? 4 : 2) + word_hi];
             uint32_t a3 = r1[(t_hi ? 4 : 2) + word_hi];
 
-            tc_fp64_acc p0, p1, p2, p3;
+            tc::acc p0, p1, p2, p3;
             p0.clear();
             p1.clear();
             p2.clear();
@@ -322,7 +494,9 @@ k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, i
             p1.mma(a0, a1, a2, a3, b1);
             p2.mma(a0, a1, a2, a3, b2);
             p3.mma(a0, a1, a2, a3, b3);
-            tc_finalize_quad4(p0, p1, p2, p3, o_lo, o_hi, lane);
+            auto [q_lo, q_hi] = tc::finalize_quad4(p0, p1, p2, p3, lane);
+            o_lo = q_lo;
+            o_hi = q_hi;
         };
 
         int64_t r0, r1, r2, r3;
@@ -352,20 +526,19 @@ k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, i
         int64_t v2 = (hi_half ? own0 : rem0) << 3;
         int64_t v3 = (hi_half ? own1 : rem1) << 3;
 
-        int32_t s1, s0;
-        bfp64_split(v3, s1, s0);
-        int64_t res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v2;
-        bfp64_split(res, s1, s0);
-        res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v1;
-        bfp64_split(res, s1, s0);
-        res = bfp58_s1_mul_limbs(s1, s0, x4_1, x4_0) + v0;
+        auto s = bfp64::split(v3);
+        int64_t res = bfp58_s1_mul_limbs(s.hi, s.lo, x4_1, x4_0) + v2;
+        s = bfp64::split(res);
+        res = bfp58_s1_mul_limbs(s.hi, s.lo, x4_1, x4_0) + v1;
+        s = bfp64::split(res);
+        res = bfp58_s1_mul_limbs(s.hi, s.lo, x4_1, x4_0) + v0;
 
         acc_sum += res;
         x += (res >> 20);
     }
 
     if (item_global < n) {
-        out[item_global] = bfp64_to_double<58>(acc_sum, 1);
+        out[item_global] = bfp64::to_double<58>(acc_sum, 1);
     }
 }
 
@@ -376,7 +549,7 @@ k_poly_tc_fp64_32lane(const double* __restrict__ in, double* __restrict__ out, i
 __constant__ double c_st_d[28];
 __constant__ int32_t c_st_b1[28];
 __constant__ int32_t c_st_b0[28];
-__constant__ tc_b_frag c_st_tc_b[7][32];
+__constant__ tc::b_frag c_st_tc_b[7][32];
 
 static constexpr int kZChunk = 32;
 static constexpr int kZChunkBfp =
@@ -432,7 +605,7 @@ __global__ void k_stencil27_native_zstream(
                 for (int dy = 0; dy < 3; ++dy) {
                     _Pragma("unroll")
                     for (int dx = 0; dx < 3; ++dx) {
-                        acc = fma(tile[s][ty + dy][tx + dx], c_st_d[tap++], acc);
+                        acc = ::fma(tile[s][ty + dy][tx + dx], c_st_d[tap++], acc);
                     }
                 }
             }
@@ -446,21 +619,285 @@ __global__ void k_stencil27_native_zstream(
     }
 }
 
-// 2.5D Z-streaming BFP64 stencil: BX=64, BY=8 (256 threads, 4 blocks/SM = 32 warps/SM),
-// 16-byte aligned LDG.128 + STS.128 plane loads, packed int2 LDS.128, 4-plane circular
-// buffer with 1 barrier/slice, and 1-shuffle coalesced STG.128 output stores.
-__global__ void k_stencil27_bfp64_zstream(
+static constexpr int kStencilMaxSpread = 5;
+
+__device__ __forceinline__ void
+bfp64_check_sample(double x, int32_t& lane_emax, int32_t& lane_emin, bool& lane_bad) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    bool special = (raw_exp == 0x7FFu);
+    bool subnormal = (raw_exp == 0u) && ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL);
+    bool nonzero = (raw_exp != 0u) && !special;
+    int32_t e = static_cast<int32_t>(raw_exp) - 1023;
+    if (special || subnormal || (nonzero && ::abs(e) > 1000)) {
+        lane_bad = true;
+    } else if (nonzero) {
+        lane_emax = max(lane_emax, e);
+        lane_emin = min(lane_emin, e);
+    }
+}
+
+__device__ __forceinline__ bool bfp64_fits_ex(double x, int32_t ex_slab, int max_spread) {
+    auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+    auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    bool special = (raw_exp == 0x7FFu);
+    bool subnormal = (raw_exp == 0u) && ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL);
+    if (special || subnormal) return false;
+    if (raw_exp == 0u) return true;
+    int32_t e = static_cast<int32_t>(raw_exp) - 1023;
+    return (e <= ex_slab - 1) && ((ex_slab - 1) - e <= max_spread);
+}
+
+__device__ __noinline__ void stencil27_ufp64_slice_fallback(
     const double* __restrict__ in,
     double* __restrict__ out,
     int nx,
     int ny,
-    int nz,
-    int32_t ex
+    int gx0,
+    int gx1,
+    int gy,
+    int gz,
+    bool valid0,
+    bool valid1
+) {
+    int stride_y = nx, stride_z = nx * ny;
+    int row_base = gz * stride_z + gy * stride_y;
+    auto eval_pt = [&](int gx) -> double {
+        ufp64 acc = ufp64(0.0);
+        int tap = 0;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    double v = in[(gz + dz) * stride_z + (gy + dy) * stride_y + (gx + dx)];
+                    acc = fma(ufp64(v), ufp64(c_st_d[tap++]), acc);
+                }
+            }
+        }
+        return static_cast<double>(acc);
+    };
+    if (valid0) out[row_base + gx0] = eval_pt(gx0);
+    if (valid1) out[row_base + gx1] = eval_pt(gx1);
+}
+
+__global__ void k_stencil27_ufp64_zstream(
+    const double* __restrict__ in,
+    double* __restrict__ out,
+    int nx,
+    int ny,
+    int nz
+) {
+    constexpr int BX = 16, BY = 8;
+    __shared__ int2 tile_m[3][BY + 2][BX + 2];
+    __shared__ float tile_e4[3][BY + 2][BX + 2];
+    __shared__ int2 s_wm[27];
+    __shared__ float s_we[27];
+
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int tid = ty * BX + tx;
+    if (tid < 27) {
+        ufp64 w(c_st_d[tid]);
+        s_wm[tid] =
+            make_int2(static_cast<int32_t>(w.m), static_cast<int32_t>((w.m + 0x80000000LL) >> 32));
+        s_we[tid] = w.exp;
+    }
+    int base_x = blockIdx.x * BX;
+    int base_y = blockIdx.y * BY;
+    int z_start = blockIdx.z * kZChunk + 1;
+    int z_end = min(z_start + kZChunk, nz - 1);
+
+    int stride_y = nx, stride_z = nx * ny;
+    constexpr int kPlaneElems = (BY + 2) * (BX + 2);
+
+    auto load_plane = [&](int slot, int iz) {
+        for (int idx = tid; idx < kPlaneElems; idx += BX * BY) {
+            int lx = idx % (BX + 2), ly = idx / (BX + 2);
+            ufp64 u(
+                in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)]
+            );
+            tile_m[slot][ly][lx] = make_int2(
+                static_cast<int32_t>(u.m), static_cast<int32_t>((u.m + 0x80000000LL) >> 32)
+            );
+            tile_e4[slot][ly][lx] = __fadd_rn(u.exp, 4.0f);
+        }
+    };
+
+    load_plane(0, z_start - 1);
+    load_plane(1, z_start);
+    __syncthreads();
+
+    int p0 = 0, p1 = 1, p2 = 2;
+    int gx = base_x + tx + 1, gy = base_y + ty + 1;
+    bool valid = (gx < nx - 1 && gy < ny - 1);
+
+    for (int gz = z_start; gz < z_end; ++gz) {
+        load_plane(p2, gz + 1);
+        __syncthreads();
+
+        if (valid) {
+            ufp64 acc = ufp64(0.0);
+            auto eval_plane = [&](int s, int tap_base) {
+                int tap = tap_base;
+                _Pragma("unroll 1")
+                for (int dy = 0; dy < 3; ++dy) {
+                    _Pragma("unroll")
+                    for (int dx = 0; dx < 3; ++dx) {
+                        int2 vm = tile_m[s][ty + dy][tx + dx];
+                        float ve4 = tile_e4[s][ty + dy][tx + dx];
+                        int2 wm = s_wm[tap];
+                        float we = s_we[tap];
+                        acc = fma_presplit(vm.x, vm.y, ve4, wm.x, wm.y, we, acc);
+                        ++tap;
+                    }
+                }
+            };
+            eval_plane(p0, 0);
+            eval_plane(p1, 9);
+            eval_plane(p2, 18);
+            out[gz * stride_z + gy * stride_y + gx] = static_cast<double>(acc);
+        }
+        __syncthreads();
+        int tmp = p0;
+        p0 = p1;
+        p1 = p2;
+        p2 = tmp;
+    }
+}
+
+// Bit-exact warp-specialized dual-pipe 27-point Z-streaming stencil: 4 native FP64 warps + 4
+// pre-split uFP64 warps per 32x8 CTA, unpacking each stencil input once per plane load.
+__global__ void k_stencil27_ufp64_dual(
+    const double* __restrict__ in,
+    double* __restrict__ out,
+    int nx,
+    int ny,
+    int nz
+) {
+    constexpr int BX = 32, BY = 8;
+    constexpr int kNatRows = 4;
+    constexpr int kEmuRows = BY - kNatRows;
+    __shared__ double tile_d[3][kNatRows + 2][BX + 2];
+    __shared__ int2 tile_m[3][kEmuRows + 2][BX + 2];
+    __shared__ float tile_e4[3][kEmuRows + 2][BX + 2];
+    __shared__ int2 s_wm[27];
+    __shared__ float s_we[27];
+
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int tid = ty * BX + tx;
+    if (tid < 27) {
+        ufp64 w(c_st_d[tid]);
+        s_wm[tid] =
+            make_int2(static_cast<int32_t>(w.m), static_cast<int32_t>((w.m + 0x80000000LL) >> 32));
+        s_we[tid] = w.exp;
+    }
+    int base_x = blockIdx.x * BX;
+    int base_y = blockIdx.y * BY;
+    int z_start = blockIdx.z * kZChunk + 1;
+    int z_end = min(z_start + kZChunk, nz - 1);
+
+    int stride_y = nx, stride_z = nx * ny;
+    constexpr int kPlaneElems = (BY + 2) * (BX + 2);
+
+    auto load_plane = [&](int slot, int iz) {
+        for (int idx = tid; idx < kPlaneElems; idx += BX * BY) {
+            int lx = idx % (BX + 2), ly = idx / (BX + 2);
+            double val =
+                in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)];
+            if (ly < kNatRows + 2) {
+                tile_d[slot][ly][lx] = val;
+            }
+            if (ly >= kNatRows) {
+                ufp64 u(val);
+                int ely = ly - kNatRows;
+                tile_m[slot][ely][lx] = make_int2(
+                    static_cast<int32_t>(u.m), static_cast<int32_t>((u.m + 0x80000000LL) >> 32)
+                );
+                tile_e4[slot][ely][lx] = __fadd_rn(u.exp, 4.0f);
+            }
+        }
+    };
+
+    load_plane(0, z_start - 1);
+    load_plane(1, z_start);
+    __syncthreads();
+
+    int p0 = 0, p1 = 1, p2 = 2;
+    int gx = base_x + tx + 1, gy = base_y + ty + 1;
+    bool valid = (gx < nx - 1 && gy < ny - 1);
+
+    for (int gz = z_start; gz < z_end; ++gz) {
+        load_plane(p2, gz + 1);
+        __syncthreads();
+
+        if (valid) {
+            if (ty < kNatRows) {
+                double acc = 0.0;
+                int tap = 0;
+                int slots[3] = {p0, p1, p2};
+                _Pragma("unroll")
+                for (int s : slots) {
+                    _Pragma("unroll")
+                    for (int dy = 0; dy < 3; ++dy) {
+                        _Pragma("unroll")
+                        for (int dx = 0; dx < 3; ++dx) {
+                            acc = ::fma(tile_d[s][ty + dy][tx + dx], c_st_d[tap++], acc);
+                        }
+                    }
+                }
+                out[gz * stride_z + gy * stride_y + gx] = acc;
+            } else {
+                int ey = ty - kNatRows;
+                ufp64 acc = ufp64(0.0);
+                auto eval_plane = [&](int s, int tap_base) {
+                    int tap = tap_base;
+                    _Pragma("unroll 1")
+                    for (int dy = 0; dy < 3; ++dy) {
+                        _Pragma("unroll")
+                        for (int dx = 0; dx < 3; ++dx) {
+                            int2 vm = tile_m[s][ey + dy][tx + dx];
+                            float ve4 = tile_e4[s][ey + dy][tx + dx];
+                            int2 wm = s_wm[tap];
+                            float we = s_we[tap];
+                            acc = fma_presplit(vm.x, vm.y, ve4, wm.x, wm.y, we, acc);
+                            ++tap;
+                        }
+                    }
+                };
+                eval_plane(p0, 0);
+                eval_plane(p1, 9);
+                eval_plane(p2, 18);
+                out[gz * stride_z + gy * stride_y + gx] = static_cast<double>(acc);
+            }
+        }
+        __syncthreads();
+        int tmp = p0;
+        p0 = p1;
+        p1 = p2;
+        p2 = tmp;
+    }
+}
+
+// 2.5D Z-streaming BFP64 stencil: BX=64, BY=8 (256 threads, 4 blocks/SM = 32 warps/SM),
+// 16-byte aligned LDG.128 + STS.128 plane loads, packed int2 LDS.128, 4-plane circular
+// buffer with runtime exponent discovery (bfp64::warp_check) and uFP64 fallback.
+__global__ __launch_bounds__(256, 4) void k_stencil27_bfp64_zstream(
+    const double* __restrict__ in,
+    double* __restrict__ out,
+    int nx,
+    int ny,
+    int nz
 ) {
     constexpr int BX = 64, BY = 8, STRIDE_X = BX + 4;
     constexpr int PAIRS_X = (BX + 2) / 2;            // 33 double2 pairs per row
     constexpr int kPlanePairs = (BY + 2) * PAIRS_X;  // 10 * 33 = 330 <= 2 * 256
-    __shared__ alignas(16) int2 tile[4][BY + 2][STRIDE_X];
+    union __align__(16) StencilTile {
+        int2 bfp[4][BY + 2][STRIDE_X];
+        double raw[4][BY + 2][STRIDE_X];
+    };
+    __shared__ StencilTile tile;
+    __shared__ int32_t s_emax[3][8];
+    __shared__ int32_t s_emin[3][8];
+    __shared__ uint8_t s_bad[3][8];
+    __shared__ uint8_t s_plane_bad[4][8];
 
     int tid = threadIdx.x;
     int ty = tid >> 5;
@@ -496,33 +933,98 @@ __global__ void k_stencil27_bfp64_zstream(
         }
     }
 
-    auto quant_pair = [&](double2 v) -> int4 {
-        int64_t q0 = double_to_bfp64<58>(v.x, ex);
-        int64_t q1 = double_to_bfp64<58>(v.y, ex);
-        int32_t a1, a0, b1, b0;
-        bfp64_split(q0, a1, a0);
-        bfp64_split(q1, b1, b0);
+    auto quant_pair = [&](double2 v, int32_t ex) -> int4 {
+        int64_t q0 = bfp64::from_double<58>(v.x, ex);
+        int64_t q1 = bfp64::from_double<58>(v.y, ex);
+        auto [a1, a0] = bfp64::split(q0);
+        auto [b1, b0] = bfp64::split(q1);
         return make_int4(a1, a0, b1, b0);
     };
 
-    auto load_plane_sync = [&](int slot, int iz) {
+    auto load_raw = [&](int iz, double2 out_v[2]) {
         int z_off = iz * stride_z;
-        auto* dst_v4 = reinterpret_cast<int4*>(&tile[slot][0][0]);
         _Pragma("unroll")
         for (int iter = 0; iter < 2; ++iter) {
             if (pref_fast[iter]) {
-                double2 v = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
-                dst_v4[pref_tile[iter]] = quant_pair(v);
+                out_v[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
             } else if (pref_tile[iter] >= 0) {
-                double2 v = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
-                dst_v4[pref_tile[iter]] = quant_pair(v);
+                out_v[iter] = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
+            } else {
+                out_v[iter] = make_double2(0.0, 0.0);
             }
         }
     };
 
-    load_plane_sync(0, z_start - 1);
-    load_plane_sync(1, z_start);
-    load_plane_sync(2, min(z_start + 1, nz - 1));
+    // Prologue: stage initial 3 raw planes in the tile union, discover ex with bfp64::warp_check.
+    const int init_z[3] = {z_start - 1, z_start, min(z_start + 1, nz - 1)};
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        double2 v[2];
+        load_raw(init_z[s], v);
+        auto* raw_v2 = reinterpret_cast<double2*>(&tile.raw[s][0][0]);
+        _Pragma("unroll")
+        for (int iter = 0; iter < 2; ++iter) {
+            if (pref_tile[iter] >= 0) raw_v2[pref_tile[iter]] = v[iter];
+        }
+        int32_t lemax = -2000, lemin = 2000;
+        bool lbad = false;
+        auto [e0, ok0] = bfp64::warp_check(v[0].x, kStencilMaxSpread);
+        auto [e1, ok1] = bfp64::warp_check(v[0].y, kStencilMaxSpread);
+        auto [e2, ok2] = bfp64::warp_check(v[1].x, kStencilMaxSpread);
+        auto [e3, ok3] = bfp64::warp_check(v[1].y, kStencilMaxSpread);
+        bfp64_check_sample(v[0].x, lemax, lemin, lbad);
+        bfp64_check_sample(v[0].y, lemax, lemin, lbad);
+        bfp64_check_sample(v[1].x, lemax, lemin, lbad);
+        bfp64_check_sample(v[1].y, lemax, lemin, lbad);
+        int32_t wemax = max(max(e0, e1), max(e2, e3));
+        int32_t wemin = __reduce_min_sync(0xFFFFFFFFu, lemin);
+        bool wbad = !(ok0 && ok1 && ok2 && ok3) || __any_sync(0xFFFFFFFFu, lbad);
+        if (tx == 0) {
+            s_emax[s][ty] = wemax;
+            s_emin[s][ty] = wemin;
+            s_bad[s][ty] = wbad ? 1 : 0;
+        }
+    }
+    __syncthreads();
+
+    int32_t p_emax[3], p_emin[3];
+    bool p_ok[3];
+    int32_t slab_emax = -2000;
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        int32_t emax = -2000, emin = 2000;
+        bool bad = false;
+        _Pragma("unroll")
+        for (int w = 0; w < 8; ++w) {
+            emax = max(emax, s_emax[s][w]);
+            emin = min(emin, s_emin[s][w]);
+            bad |= (s_bad[s][w] != 0);
+        }
+        p_emax[s] = emax;
+        p_emin[s] = emin;
+        p_ok[s] =
+            !bad && (emax == -2000 || (emax - emin <= kStencilMaxSpread && ::abs(emax) <= 1000));
+        if (p_ok[s] && emax > -2000) slab_emax = max(slab_emax, emax);
+    }
+    int32_t ex = (slab_emax > -2000) ? (slab_emax + 1) : 0;
+
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        bool valid_plane =
+            p_ok[s] && (p_emax[s] == -2000 || (slab_emax > -2000 && p_emax[s] <= slab_emax &&
+                                               slab_emax - p_emin[s] <= kStencilMaxSpread));
+        if (tx == 0) s_plane_bad[s][ty] = valid_plane ? 0 : 1;
+        if (valid_plane) {
+            auto* raw_v2 = reinterpret_cast<const double2*>(&tile.raw[s][0][0]);
+            auto* dst_v4 = reinterpret_cast<int4*>(&tile.bfp[s][0][0]);
+            _Pragma("unroll")
+            for (int pt : pref_tile) {
+                if (pt >= 0) {
+                    dst_v4[pt] = quant_pair(raw_v2[pt], ex);
+                }
+            }
+        }
+    }
     __syncthreads();
 
     int p0 = 0, p1 = 1, p2 = 2, p3 = 3;
@@ -535,73 +1037,85 @@ __global__ void k_stencil27_bfp64_zstream(
     bool full_row_stg128 = even_nx && valid_y && (base_x + BX < nx - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        double2 pref[2];
+        double2 pref[2] = {make_double2(0.0, 0.0), make_double2(0.0, 0.0)};
         int iz_next = gz + 2;
+        bool next_bad = false;
         if (iz_next < nz) {
-            int z_off = iz_next * stride_z;
-            _Pragma("unroll")
-            for (int iter = 0; iter < 2; ++iter) {
-                if (pref_fast[iter]) {
-                    pref[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
-                } else if (pref_tile[iter] >= 0) {
-                    pref[iter] =
-                        make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
-                }
-            }
-        }
-
-        if (valid_y) {
-            bfp64_split_acc acc0, acc1;
-            acc0.clear();
-            acc1.clear();
-            int tap = 0;
-            int slots[3] = {p0, p1, p2};
-            _Pragma("unroll")
-            for (int s : slots) {
-                _Pragma("unroll")
-                for (int dy = 0; dy < 3; ++dy) {
-                    const auto* row_v4 = reinterpret_cast<const int4*>(&tile[s][ty + dy][0]);
-                    int4 v0 = row_v4[tx];
-                    int4 v1 = row_v4[tx + 1];
-
-                    int32_t b1_0 = c_st_b1[tap], b0_0 = c_st_b0[tap];
-                    acc0.mac_limbs(v0.x, v0.y, b1_0, b0_0);
-                    acc1.mac_limbs(v0.z, v0.w, b1_0, b0_0);
-
-                    int32_t b1_1 = c_st_b1[tap + 1], b0_1 = c_st_b0[tap + 1];
-                    acc0.mac_limbs(v0.z, v0.w, b1_1, b0_1);
-                    acc1.mac_limbs(v1.x, v1.y, b1_1, b0_1);
-
-                    int32_t b1_2 = c_st_b1[tap + 2], b0_2 = c_st_b0[tap + 2];
-                    acc0.mac_limbs(v1.x, v1.y, b1_2, b0_2);
-                    acc1.mac_limbs(v1.z, v1.w, b1_2, b0_2);
-                    tap += 3;
-                }
-            }
-            double out0 = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-            double out1 = bfp64_to_double<58>(acc1.finalize<58>(), ex);
-            int row_base = gz * stride_z + gy * stride_y;
-            if (full_row_stg128) {
-                double next_out0 = __shfl_down_sync(0xFFFFFFFFu, out0, 1);
-                if (tx == 0) out[row_base + base_x + 1] = out0;
-                if (tx < 31) {
-                    reinterpret_cast<double2*>(&out[row_base + base_x + 2])[tx] =
-                        make_double2(out1, next_out0);
-                } else {
-                    out[row_base + base_x + BX] = out1;
-                }
-            } else {
-                if (valid0) out[row_base + gx0] = out0;
-                if (valid1) out[row_base + gx1] = out1;
-            }
-        }
-
-        if (iz_next < nz) {
-            auto* dst_v4 = reinterpret_cast<int4*>(&tile[p3][0][0]);
+            load_raw(iz_next, pref);
             _Pragma("unroll")
             for (int iter = 0; iter < 2; ++iter) {
                 if (pref_tile[iter] >= 0) {
-                    dst_v4[pref_tile[iter]] = quant_pair(pref[iter]);
+                    next_bad |= !bfp64_fits_ex(pref[iter].x, ex, kStencilMaxSpread) ||
+                                !bfp64_fits_ex(pref[iter].y, ex, kStencilMaxSpread);
+                }
+            }
+        }
+        bool warp_next_bad = __any_sync(0xFFFFFFFFu, next_bad);
+        if (tx == 0) s_plane_bad[p3][ty] = warp_next_bad ? 1 : 0;
+
+        bool cur_bad = false;
+        _Pragma("unroll")
+        for (int w = 0; w < 8; ++w) {
+            cur_bad |= (s_plane_bad[p0][w] | s_plane_bad[p1][w] | s_plane_bad[p2][w]) != 0;
+        }
+
+        if (!cur_bad) {
+            if (valid_y) {
+                bfp64::split_acc acc0, acc1;
+                acc0.clear();
+                acc1.clear();
+                int tap = 0;
+                int slots[3] = {p0, p1, p2};
+                _Pragma("unroll")
+                for (int s : slots) {
+                    _Pragma("unroll")
+                    for (int dy = 0; dy < 3; ++dy) {
+                        const auto* row_v4 =
+                            reinterpret_cast<const int4*>(&tile.bfp[s][ty + dy][0]);
+                        int4 v0 = row_v4[tx];
+                        int4 v1 = row_v4[tx + 1];
+
+                        int32_t b1_0 = c_st_b1[tap], b0_0 = c_st_b0[tap];
+                        acc0.mac_limbs(v0.x, v0.y, b1_0, b0_0);
+                        acc1.mac_limbs(v0.z, v0.w, b1_0, b0_0);
+
+                        int32_t b1_1 = c_st_b1[tap + 1], b0_1 = c_st_b0[tap + 1];
+                        acc0.mac_limbs(v0.z, v0.w, b1_1, b0_1);
+                        acc1.mac_limbs(v1.x, v1.y, b1_1, b0_1);
+
+                        int32_t b1_2 = c_st_b1[tap + 2], b0_2 = c_st_b0[tap + 2];
+                        acc0.mac_limbs(v1.x, v1.y, b1_2, b0_2);
+                        acc1.mac_limbs(v1.z, v1.w, b1_2, b0_2);
+                        tap += 3;
+                    }
+                }
+                double out0 = bfp64::to_double<58>(acc0.finalize<58>(), ex);
+                double out1 = bfp64::to_double<58>(acc1.finalize<58>(), ex);
+                int row_base = gz * stride_z + gy * stride_y;
+                if (full_row_stg128) {
+                    double next_out0 = __shfl_down_sync(0xFFFFFFFFu, out0, 1);
+                    if (tx == 0) out[row_base + base_x + 1] = out0;
+                    if (tx < 31) {
+                        reinterpret_cast<double2*>(&out[row_base + base_x + 2])[tx] =
+                            make_double2(out1, next_out0);
+                    } else {
+                        out[row_base + base_x + BX] = out1;
+                    }
+                } else {
+                    if (valid0) out[row_base + gx0] = out0;
+                    if (valid1) out[row_base + gx1] = out1;
+                }
+            }
+        } else if (valid_y) {
+            stencil27_ufp64_slice_fallback(in, out, nx, ny, gx0, gx1, gy, gz, valid0, valid1);
+        }
+
+        if (iz_next < nz) {
+            auto* dst_v4 = reinterpret_cast<int4*>(&tile.bfp[p3][0][0]);
+            _Pragma("unroll")
+            for (int iter = 0; iter < 2; ++iter) {
+                if (pref_tile[iter] >= 0) {
+                    dst_v4[pref_tile[iter]] = quant_pair(pref[iter], ex);
                 }
             }
         }
@@ -616,21 +1130,28 @@ __global__ void k_stencil27_bfp64_zstream(
 }
 
 // Warp-specialised dual-pipe 3D stencil (320 threads = 10 warps, 64x10 tile, 3 blocks/SM = 30
-// warps/SM, 832 blocks = 99.0% balance at kZChunk=32). Warps 0..7 run BFP64 on rows 0..7; warps
-// 8..9 run native FP64 on rows 8..9, sharing LDG.128/STS.128 loads and STG.128 stores.
-__global__ void k_stencil27_dualpipe(
+// warps/SM, 832 blocks = 99.0% balance at kZChunk=32). Warps 0..7 run BFP64 on rows 0..7 with
+// runtime exponent checking and uFP64 fallback; warps 8..9 run native FP64 on rows 8..9.
+__global__ __launch_bounds__(320, 3) void k_stencil27_dualpipe(
     const double* __restrict__ in,
     double* __restrict__ out,
     int nx,
     int ny,
-    int nz,
-    int32_t ex
+    int nz
 ) {
     constexpr int BX = 64, BY_BFP = 8, BY_NAT = 2, BY = BY_BFP + BY_NAT, STRIDE_X = BX + 4;
     constexpr int PAIRS_X = (BX + 2) / 2;
     constexpr int kPlanePairs = (BY + 2) * PAIRS_X;  // 12 * 33 = 396 <= 2 * 320
-    __shared__ alignas(16) int2 tile_bfp[4][BY_BFP + 2][STRIDE_X];
+    union __align__(16) StencilBfpTile {
+        int2 bfp[4][BY_BFP + 2][STRIDE_X];
+        double raw[4][BY_BFP + 2][STRIDE_X];
+    };
+    __shared__ StencilBfpTile tile_bfp;
     __shared__ alignas(16) double tile_d[4][BY_NAT + 2][STRIDE_X];
+    __shared__ int32_t s_emax[3][10];
+    __shared__ int32_t s_emin[3][10];
+    __shared__ uint8_t s_bad[3][10];
+    __shared__ uint8_t s_plane_bad[4][10];
 
     int tid = threadIdx.x;
     int warp_id = tid >> 5;
@@ -667,37 +1188,121 @@ __global__ void k_stencil27_dualpipe(
         }
     }
 
-    auto store_pair = [&](int slot, int ly, int lp, double2 v) {
+    auto quant_pair = [&](double2 v, int32_t ex) -> int4 {
+        int64_t q0 = bfp64::from_double<58>(v.x, ex);
+        int64_t q1 = bfp64::from_double<58>(v.y, ex);
+        auto [a1, a0] = bfp64::split(q0);
+        auto [b1, b0] = bfp64::split(q1);
+        return make_int4(a1, a0, b1, b0);
+    };
+
+    auto store_pair = [&](int slot, int ly, int lp, double2 v, int32_t ex) {
         if (ly < BY_BFP + 2) {
-            int64_t q0 = double_to_bfp64<58>(v.x, ex);
-            int64_t q1 = double_to_bfp64<58>(v.y, ex);
-            int32_t a1, a0, b1, b0;
-            bfp64_split(q0, a1, a0);
-            bfp64_split(q1, b1, b0);
-            reinterpret_cast<int4*>(&tile_bfp[slot][ly][0])[lp] = make_int4(a1, a0, b1, b0);
+            reinterpret_cast<int4*>(&tile_bfp.bfp[slot][ly][0])[lp] = quant_pair(v, ex);
         }
         if (ly >= BY_BFP) {
             reinterpret_cast<double2*>(&tile_d[slot][ly - BY_BFP][0])[lp] = v;
         }
     };
 
-    auto load_plane_sync = [&](int slot, int iz) {
+    auto load_raw = [&](int iz, double2 out_v[2]) {
         int z_off = iz * stride_z;
         _Pragma("unroll")
         for (int iter = 0; iter < 2; ++iter) {
             if (pref_fast[iter]) {
-                double2 v = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
-                store_pair(slot, pref_ly[iter], pref_lp[iter], v);
+                out_v[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
             } else if (pref_ly[iter] >= 0) {
-                double2 v = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
-                store_pair(slot, pref_ly[iter], pref_lp[iter], v);
+                out_v[iter] = make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
+            } else {
+                out_v[iter] = make_double2(0.0, 0.0);
             }
         }
     };
 
-    load_plane_sync(0, z_start - 1);
-    load_plane_sync(1, z_start);
-    load_plane_sync(2, min(z_start + 1, nz - 1));
+    const int init_z[3] = {z_start - 1, z_start, min(z_start + 1, nz - 1)};
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        double2 v[2];
+        load_raw(init_z[s], v);
+        _Pragma("unroll")
+        for (int iter = 0; iter < 2; ++iter) {
+            if (pref_ly[iter] >= 0) {
+                if (pref_ly[iter] < BY_BFP + 2) {
+                    reinterpret_cast<double2*>(&tile_bfp.raw[s][pref_ly[iter]][0])[pref_lp[iter]] =
+                        v[iter];
+                }
+                if (pref_ly[iter] >= BY_BFP) {
+                    reinterpret_cast<double2*>(
+                        &tile_d[s][pref_ly[iter] - BY_BFP][0]
+                    )[pref_lp[iter]] = v[iter];
+                }
+            }
+        }
+        int32_t lemax = -2000, lemin = 2000;
+        bool lbad = false;
+        double c0x = (pref_ly[0] >= 0 && pref_ly[0] < BY_BFP + 2) ? v[0].x : 0.0;
+        double c0y = (pref_ly[0] >= 0 && pref_ly[0] < BY_BFP + 2) ? v[0].y : 0.0;
+        double c1x = (pref_ly[1] >= 0 && pref_ly[1] < BY_BFP + 2) ? v[1].x : 0.0;
+        double c1y = (pref_ly[1] >= 0 && pref_ly[1] < BY_BFP + 2) ? v[1].y : 0.0;
+        auto [e0, ok0] = bfp64::warp_check(c0x, kStencilMaxSpread);
+        auto [e1, ok1] = bfp64::warp_check(c0y, kStencilMaxSpread);
+        auto [e2, ok2] = bfp64::warp_check(c1x, kStencilMaxSpread);
+        auto [e3, ok3] = bfp64::warp_check(c1y, kStencilMaxSpread);
+        bfp64_check_sample(c0x, lemax, lemin, lbad);
+        bfp64_check_sample(c0y, lemax, lemin, lbad);
+        bfp64_check_sample(c1x, lemax, lemin, lbad);
+        bfp64_check_sample(c1y, lemax, lemin, lbad);
+        int32_t wemax = max(max(e0, e1), max(e2, e3));
+        int32_t wemin = __reduce_min_sync(0xFFFFFFFFu, lemin);
+        bool wbad = !(ok0 && ok1 && ok2 && ok3) || __any_sync(0xFFFFFFFFu, lbad);
+        if (tx == 0) {
+            s_emax[s][warp_id] = wemax;
+            s_emin[s][warp_id] = wemin;
+            s_bad[s][warp_id] = wbad ? 1 : 0;
+        }
+    }
+    __syncthreads();
+
+    int32_t p_emax[3], p_emin[3];
+    bool p_ok[3];
+    int32_t slab_emax = -2000;
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        int32_t emax = -2000, emin = 2000;
+        bool bad = false;
+        _Pragma("unroll")
+        for (int w = 0; w < 10; ++w) {
+            emax = max(emax, s_emax[s][w]);
+            emin = min(emin, s_emin[s][w]);
+            bad |= (s_bad[s][w] != 0);
+        }
+        p_emax[s] = emax;
+        p_emin[s] = emin;
+        p_ok[s] =
+            !bad && (emax == -2000 || (emax - emin <= kStencilMaxSpread && ::abs(emax) <= 1000));
+        if (p_ok[s] && emax > -2000) slab_emax = max(slab_emax, emax);
+    }
+    int32_t ex = (slab_emax > -2000) ? (slab_emax + 1) : 0;
+
+    _Pragma("unroll")
+    for (int s = 0; s < 3; ++s) {
+        bool valid_plane =
+            p_ok[s] && (p_emax[s] == -2000 || (slab_emax > -2000 && p_emax[s] <= slab_emax &&
+                                               slab_emax - p_emin[s] <= kStencilMaxSpread));
+        if (tx == 0) s_plane_bad[s][warp_id] = valid_plane ? 0 : 1;
+        if (valid_plane) {
+            _Pragma("unroll")
+            for (int iter = 0; iter < 2; ++iter) {
+                if (pref_ly[iter] >= 0 && pref_ly[iter] < BY_BFP + 2) {
+                    double2 raw_val = reinterpret_cast<const double2*>(
+                        &tile_bfp.raw[s][pref_ly[iter]][0]
+                    )[pref_lp[iter]];
+                    reinterpret_cast<int4*>(&tile_bfp.bfp[s][pref_ly[iter]][0])[pref_lp[iter]] =
+                        quant_pair(raw_val, ex);
+                }
+            }
+        }
+    }
     __syncthreads();
 
     int p0 = 0, p1 = 1, p2 = 2, p3 = 3;
@@ -711,27 +1316,39 @@ __global__ void k_stencil27_dualpipe(
     bool full_row_stg128 = even_nx && valid_y && (base_x + BX < nx - 1);
 
     for (int gz = z_start; gz < z_end; ++gz) {
-        double2 pref[2];
+        double2 pref[2] = {make_double2(0.0, 0.0), make_double2(0.0, 0.0)};
         int iz_next = gz + 2;
+        bool next_bad = false;
         if (iz_next < nz) {
-            int z_off = iz_next * stride_z;
+            load_raw(iz_next, pref);
             _Pragma("unroll")
             for (int iter = 0; iter < 2; ++iter) {
-                if (pref_fast[iter]) {
-                    pref[iter] = *reinterpret_cast<const double2*>(&in[z_off + pref_xy0[iter]]);
-                } else if (pref_ly[iter] >= 0) {
-                    pref[iter] =
-                        make_double2(in[z_off + pref_xy0[iter]], in[z_off + pref_xy1[iter]]);
+                if (pref_ly[iter] >= 0 && pref_ly[iter] < BY_BFP + 2) {
+                    next_bad |= !bfp64_fits_ex(pref[iter].x, ex, kStencilMaxSpread) ||
+                                !bfp64_fits_ex(pref[iter].y, ex, kStencilMaxSpread);
                 }
             }
         }
+        bool warp_next_bad = __any_sync(0xFFFFFFFFu, next_bad);
+        if (tx == 0) s_plane_bad[p3][warp_id] = warp_next_bad ? 1 : 0;
 
         if (valid_y) {
             int slots[3] = {p0, p1, p2};
             int row_base = gz * stride_z + gy * stride_y;
             double out0, out1;
             if (is_bfp) {
-                bfp64_split_acc acc0, acc1;
+                bool cur_bad = false;
+                _Pragma("unroll")
+                for (int w = 0; w < 10; ++w) {
+                    cur_bad |= (s_plane_bad[p0][w] | s_plane_bad[p1][w] | s_plane_bad[p2][w]) != 0;
+                }
+                if (cur_bad) {
+                    stencil27_ufp64_slice_fallback(
+                        in, out, nx, ny, gx0, gx1, gy, gz, valid0, valid1
+                    );
+                    goto after_store;
+                }
+                bfp64::split_acc acc0, acc1;
                 acc0.clear();
                 acc1.clear();
                 int tap = 0;
@@ -740,7 +1357,7 @@ __global__ void k_stencil27_dualpipe(
                     _Pragma("unroll")
                     for (int dy = 0; dy < 3; ++dy) {
                         const auto* row_v4 =
-                            reinterpret_cast<const int4*>(&tile_bfp[s][warp_id + dy][0]);
+                            reinterpret_cast<const int4*>(&tile_bfp.bfp[s][warp_id + dy][0]);
                         int4 v0 = row_v4[tx];
                         int4 v1 = row_v4[tx + 1];
 
@@ -758,8 +1375,8 @@ __global__ void k_stencil27_dualpipe(
                         tap += 3;
                     }
                 }
-                out0 = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-                out1 = bfp64_to_double<58>(acc1.finalize<58>(), ex);
+                out0 = bfp64::to_double<58>(acc0.finalize<58>(), ex);
+                out1 = bfp64::to_double<58>(acc1.finalize<58>(), ex);
             } else {
                 int nat_row = warp_id - BY_BFP;
                 double acc0 = 0.0, acc1 = 0.0;
@@ -774,16 +1391,16 @@ __global__ void k_stencil27_dualpipe(
                         double2 v1 = row_d2[tx + 1];
 
                         double w0 = c_st_d[tap];
-                        acc0 = fma(v0.x, w0, acc0);
-                        acc1 = fma(v0.y, w0, acc1);
+                        acc0 = ::fma(v0.x, w0, acc0);
+                        acc1 = ::fma(v0.y, w0, acc1);
 
                         double w1 = c_st_d[tap + 1];
-                        acc0 = fma(v0.y, w1, acc0);
-                        acc1 = fma(v1.x, w1, acc1);
+                        acc0 = ::fma(v0.y, w1, acc0);
+                        acc1 = ::fma(v1.x, w1, acc1);
 
                         double w2 = c_st_d[tap + 2];
-                        acc0 = fma(v1.x, w2, acc0);
-                        acc1 = fma(v1.y, w2, acc1);
+                        acc0 = ::fma(v1.x, w2, acc0);
+                        acc1 = ::fma(v1.y, w2, acc1);
                         tap += 3;
                     }
                 }
@@ -804,12 +1421,13 @@ __global__ void k_stencil27_dualpipe(
                 if (valid1) out[row_base + gx1] = out1;
             }
         }
+    after_store:
 
         if (iz_next < nz) {
             _Pragma("unroll")
             for (int iter = 0; iter < 2; ++iter) {
                 if (pref_ly[iter] >= 0) {
-                    store_pair(p3, pref_ly[iter], pref_lp[iter], pref[iter]);
+                    store_pair(p3, pref_ly[iter], pref_lp[iter], pref[iter], ex);
                 }
             }
         }
@@ -849,7 +1467,7 @@ __global__ void k_stencil27_tc_zstream(
 
     _Pragma("unroll")
     for (int blk = warp_id; blk < 7; blk += 4) {
-        tc_b_frag bf = c_st_tc_b[blk][lane];
+        tc::b_frag bf = c_st_tc_b[blk][lane];
         smem_b0[blk][lane] = bf.b0;
         smem_b1[blk][lane] = bf.b1;
     }
@@ -863,7 +1481,7 @@ __global__ void k_stencil27_tc_zstream(
             int lx = idx - ly * (TILE_X + 2);
             double v =
                 in[iz * stride_z + min(base_y + ly, ny - 1) * stride_y + min(base_x + lx, nx - 1)];
-            tile_bal[slot][ly][lx] = tc_to_bal7(double_to_bfp64<kTcFracBits>(v, ex));
+            tile_bal[slot][ly][lx] = tc::to_bal7(bfp64::from_double<tc::kFracBits>(v, ex));
         }
     };
 
@@ -896,7 +1514,7 @@ __global__ void k_stencil27_tc_zstream(
         __syncthreads();
 
         if (valid_y) {
-            tc_fp64_acc accA, accB;
+            tc::acc accA, accB;
             accA.clear();
             accB.clear();
 
@@ -904,7 +1522,7 @@ __global__ void k_stencil27_tc_zstream(
             for (int blk = 0; blk < 7; ++blk) {
                 int t0 = blk * 4 + t_off;
                 int t2 = blk * 4 + 2 + t_off;
-                tc_b_frag bf = {smem_b0[blk][lane], smem_b1[blk][lane]};
+                tc::b_frag bf = {smem_b0[blk][lane], smem_b1[blk][lane]};
                 accA.mma(
                     tap_word(p0, p1, p2, t0, g),
                     tap_word(p0, p1, p2, t0, g + 8),
@@ -921,14 +1539,13 @@ __global__ void k_stencil27_tc_zstream(
                 );
             }
 
-            int64_t rA0, rA1, rB0, rB1;
-            accA.finalize_pair(rA0, rA1, lane);
-            accB.finalize_pair(rB0, rB1, lane);
+            auto [rA0, rA1] = accA.finalize_pair(lane);
+            auto [rB0, rB1] = accB.finalize_pair(lane);
             int64_t my_val = (ltid == 0) ? rA0 : ((ltid == 1) ? rA1 : ((ltid == 2) ? rB0 : rB1));
             int col_x = base_x + ltid * 8 + g + 1;
             if (col_x < nx - 1) {
                 out[gz * stride_z + gy * stride_y + col_x] =
-                    bfp64_to_double<kTcFracBits>(my_val, ex);
+                    bfp64::to_double<tc::kFracBits>(my_val, ex);
             }
         }
         __syncthreads();
@@ -965,12 +1582,12 @@ k_nbody_native_tiled(const BodyD* __restrict__ bodies, double* __restrict__ acc_
                 double dx = sb[k].x - bi.x;
                 double dy = sb[k].y - bi.y;
                 double dz = sb[k].z - bi.z;
-                double r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
-                double inv_r = rsqrt(r2);
+                double r2 = ::fma(dx, dx, ::fma(dy, dy, ::fma(dz, dz, eps2)));
+                double inv_r = ::rsqrt(r2);
                 double s = inv_r * inv_r * inv_r * sb[k].m;
-                ax = fma(dx, s, ax);
-                ay = fma(dy, s, ay);
-                az = fma(dz, s, az);
+                ax = ::fma(dx, s, ax);
+                ay = ::fma(dy, s, ay);
+                az = ::fma(dz, s, az);
             }
         }
         __syncthreads();
@@ -987,41 +1604,41 @@ k_nbody_df64_tiled(const BodyD* __restrict__ bodies, double* __restrict__ acc_ou
     constexpr int TILE = 128;
     __shared__ df64 sx[TILE], sy[TILE], sz[TILE], sm[TILE];
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    df64 xi = (i < n) ? df64_from_double(bodies[i].x) : df64{0, 0};
-    df64 yi = (i < n) ? df64_from_double(bodies[i].y) : df64{0, 0};
-    df64 zi = (i < n) ? df64_from_double(bodies[i].z) : df64{0, 0};
+    df64 xi = (i < n) ? df64(bodies[i].x) : df64{0, 0};
+    df64 yi = (i < n) ? df64(bodies[i].y) : df64{0, 0};
+    df64 zi = (i < n) ? df64(bodies[i].z) : df64{0, 0};
     df64 ax = {0, 0}, ay = {0, 0}, az = {0, 0};
-    df64 eps2 = df64_from_double(1e-2);
+    df64 eps2 = df64(1e-2);
     for (int base = 0; base < n; base += TILE) {
         if (base + threadIdx.x < n) {
             BodyD bj = bodies[base + threadIdx.x];
-            sx[threadIdx.x] = df64_from_double(bj.x);
-            sy[threadIdx.x] = df64_from_double(bj.y);
-            sz[threadIdx.x] = df64_from_double(bj.z);
-            sm[threadIdx.x] = df64_from_double(bj.m);
+            sx[threadIdx.x] = df64(bj.x);
+            sy[threadIdx.x] = df64(bj.y);
+            sz[threadIdx.x] = df64(bj.z);
+            sm[threadIdx.x] = df64(bj.m);
         }
         __syncthreads();
         if (i < n) {
             int count = min(TILE, n - base);
             _Pragma("unroll 4")
             for (int k = 0; k < count; ++k) {
-                df64 dx = df64_add_sloppy(sx[k], {-xi.hi, -xi.lo});
-                df64 dy = df64_add_sloppy(sy[k], {-yi.hi, -yi.lo});
-                df64 dz = df64_add_sloppy(sz[k], {-zi.hi, -zi.lo});
-                df64 r2 = df64_fma_opt(dx, dx, df64_fma_opt(dy, dy, df64_fma_opt(dz, dz, eps2)));
-                df64 inv_r = df64_rsqrt_opt(r2);
-                df64 s = df64_mul_sota(df64_mul_sota(inv_r, inv_r), df64_mul_sota(inv_r, sm[k]));
-                ax = df64_fma_lazy(dx, s, ax);
-                ay = df64_fma_lazy(dy, s, ay);
-                az = df64_fma_lazy(dz, s, az);
+                df64 dx = add_sloppy(sx[k], {-xi.hi, -xi.lo});
+                df64 dy = add_sloppy(sy[k], {-yi.hi, -yi.lo});
+                df64 dz = add_sloppy(sz[k], {-zi.hi, -zi.lo});
+                df64 r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
+                df64 inv_r = rsqrt(r2);
+                df64 s = mul(mul(inv_r, inv_r), mul(inv_r, sm[k]));
+                ax = fma_lazy(dx, s, ax);
+                ay = fma_lazy(dy, s, ay);
+                az = fma_lazy(dz, s, az);
             }
         }
         __syncthreads();
     }
     if (i < n) {
-        acc_out[i * 3 + 0] = df64_to_double(ax);
-        acc_out[i * 3 + 1] = df64_to_double(ay);
-        acc_out[i * 3 + 2] = df64_to_double(az);
+        acc_out[i * 3 + 0] = static_cast<double>(ax);
+        acc_out[i * 3 + 1] = static_cast<double>(ay);
+        acc_out[i * 3 + 2] = static_cast<double>(az);
     }
 }
 
@@ -1033,16 +1650,16 @@ struct alignas(16) BfpBody {
 // Branchless direct r^(-3/2) cubic Halley interaction in normalized fixed-point.
 // Positions live in Q8.55, masses in U6.58, r^2 in Q9.54; even-CLZ normalization maps
 // r^2 = R * 2^(2k) with R in [1, 4). Positive intermediates use unsigned mul.wide.u32
-// directly on raw 32-bit halves (zero bfp64_split on R, y0^2, y0^3, and m) and exact
+// directly on raw 32-bit halves (zero bfp64::split on R, y0^2, y0^3, and m) and exact
 // >>32 high-word reduction for y0^3.
 __device__ __forceinline__ void nbody_bfp64_pair(
     int64_t xi,
     int64_t yi,
     int64_t zi,
     const BfpBody& bj,
-    bfp64_split_acc& ax,
-    bfp64_split_acc& ay,
-    bfp64_split_acc& az
+    bfp64::split_acc& ax,
+    bfp64::split_acc& ay,
+    bfp64::split_acc& az
 ) {
     constexpr int64_t kEps2Q54 = 180143985094819LL;  // llround(1e-2 * 2^54)
     constexpr int64_t kEps2Hi = kEps2Q54 >> 8;
@@ -1052,10 +1669,9 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     int64_t dy = bj.y - yi;
     int64_t dz = bj.z - zi;
 
-    int32_t dx1, dx0, dy1, dy0, dz1, dz0;
-    bfp64_split(dx, dx1, dx0);
-    bfp64_split(dy, dy1, dy0);
-    bfp64_split(dz, dz1, dz0);
+    auto [dx1, dx0] = bfp64::split(dx);
+    auto [dy1, dy0] = bfp64::split(dy);
+    auto [dz1, dz0] = bfp64::split(dz);
 
     int64_t r2_mid = kEps2Mid;
     int64_t r2_hi = kEps2Hi;
@@ -1074,7 +1690,7 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     auto r2_hi32 = static_cast<uint32_t>(r2_u64 >> 32);
     int lz = __clz(r2_hi32);
     int lz_even = lz & ~1;
-    uint32_t odd = static_cast<uint32_t>(lz & 1);
+    auto odd = static_cast<uint32_t>(lz & 1);
 
     uint64_t r2_norm = (r2_u64 << lz_even) >> 2;  // R * 2^60, R in [1, 4)
     auto r2_n1 = static_cast<uint32_t>(r2_norm >> 32);
@@ -1098,7 +1714,7 @@ __device__ __forceinline__ void nbody_bfp64_pair(
 
     uint32_t y3_lo_hi;
     asm("mul.hi.u32 %0, %1, %2;" : "=r"(y3_lo_hi) : "r"(y2_0), "r"(y0_q30));
-    uint64_t y3_q58 = static_cast<uint64_t>(y3_lo_hi);
+    auto y3_q58 = static_cast<uint64_t>(y3_lo_hi);
     asm("mad.wide.u32 %0, %1, %2, %0;" : "+l"(y3_q58) : "r"(y2_1), "r"(y0_q30));
 
     auto e_32 = static_cast<int32_t>(e_q60 >> 8);
@@ -1123,8 +1739,7 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     int32_t rsh = 24 - 3 * (lz_even >> 1);
     auto s_q51 = static_cast<int64_t>((s_norm_q63 + ((1ULL << rsh) >> 1)) >> rsh);
 
-    int32_t s1, s0_i;
-    bfp64_split(s_q51, s1, s0_i);
+    auto [s1, s0_i] = bfp64::split(s_q51);
     uint32_t mx, my, mz;
     asm("mad.hi.s32 %0, %1, %2, 0x40000000;" : "=r"(mx) : "r"(dx0), "r"(s0_i));
     asm("mad.hi.s32 %0, %1, %2, 0x40000000;" : "=r"(my) : "r"(dy0), "r"(s0_i));
@@ -1143,111 +1758,206 @@ __device__ __forceinline__ void nbody_bfp64_pair(
     asm volatile("mad.wide.s32 %0, %1, %2, %0;" : "+l"(az.hi) : "r"(dz1), "r"(s1));
 }
 
-// 2D Split-K BFP64 N-Body (128 threads/block x Split-K=12 = 1,536 blocks = 99.7% SM balance on
-// 70 SMs at 75% occupancy, TILE=128 packed BfpBody LDS.128).
+// Domain check for BFP64 N-Body fixed-point formats:
+// positions in (-9, 9) guarantee r^2 = |dx|^2+|dy|^2+|dz|^2+0.01 < 3*18^2 = 972 < 1024 (Q10.54),
+// masses in [0, 2) fit U1.63 without overflow, and no special/subnormal values appear.
+__device__ __forceinline__ bool nbody_body_ok(const BodyD& b) {
+    auto is_bad = [](double x) {
+        auto bits = static_cast<uint64_t>(__double_as_longlong(x));
+        auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+        bool special = (raw_exp == 0x7FFu);
+        bool subnormal = (raw_exp == 0u) && ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL);
+        return special || subnormal;
+    };
+    if (is_bad(b.x) || is_bad(b.y) || is_bad(b.z) || is_bad(b.m)) return false;
+    return ::fabs(b.x) < 9.0 && ::fabs(b.y) < 9.0 && ::fabs(b.z) < 9.0 && b.m >= 0.0 && b.m < 2.0;
+}
+
+__device__ __forceinline__ void
+nbody_native_cubic_pair(BodyD bi, BodyD bj, double& ax, double& ay, double& az) {
+    constexpr double eps2 = 1e-2;
+    double dx = bj.x - bi.x;
+    double dy = bj.y - bi.y;
+    double dz = bj.z - bi.z;
+    double r2 = ::fma(dx, dx, ::fma(dy, dy, ::fma(dz, dz, eps2)));
+    double y0;
+    asm("rsqrt.approx.ftz.f64 %0, %1;" : "=d"(y0) : "d"(r2));
+    double y2 = y0 * y0;
+    double e = ::fma(-r2, y2, 1.0);
+    double y3m = (y0 * bj.m) * y2;
+    double c1 = ::fma(1.875, e, 1.5);
+    double c2 = ::fma(c1, e, 1.0);
+    double s = y3m * c2;
+    ax = ::fma(dx, s, ax);
+    ay = ::fma(dy, s, ay);
+    az = ::fma(dz, s, az);
+}
+
+// 2D Split-K tuned Native FP64 N-Body using hardware MUFU rsqrt.approx.ftz.f64 + direct cubic
+// Halley r^(-3/2) refinement, matching BFP64's Split-K = 12 SM-balancing launch geometry.
 static constexpr int kNBodyBfpSplitK = 12;
 static constexpr int kNBodyBfpThreads = 128;
 
 __global__ void
-k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+k_nbody_native_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
     constexpr int TILE = kNBodyBfpThreads;
-    __shared__ BfpBody sb[TILE];
-
+    __shared__ BodyD sb[TILE];
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     int chunk = (n + kNBodyBfpSplitK - 1) / kNBodyBfpSplitK;
     int k_start = blockIdx.y * chunk;
     int k_end = min(k_start + chunk, n);
 
-    int64_t xi = (i < n) ? double_to_bfp64<55>(bodies[i].x, 0) : 0LL;
-    int64_t yi = (i < n) ? double_to_bfp64<55>(bodies[i].y, 0) : 0LL;
-    int64_t zi = (i < n) ? double_to_bfp64<55>(bodies[i].z, 0) : 0LL;
+    BodyD bi = (i < n) ? bodies[i] : BodyD{0, 0, 0, 0};
+    double ax = 0.0, ay = 0.0, az = 0.0;
+    for (int base = k_start; base < k_end; base += TILE) {
+        if (base + threadIdx.x < k_end) sb[threadIdx.x] = bodies[base + threadIdx.x];
+        __syncthreads();
+        if (i < n) {
+            int count = min(TILE, k_end - base);
+            _Pragma("unroll 4")
+            for (int k = 0; k < count; ++k) {
+                nbody_native_cubic_pair(bi, sb[k], ax, ay, az);
+            }
+        }
+        __syncthreads();
+    }
+    if (i < n) {
+        atomicAdd(&acc_out[i * 3 + 0], ax);
+        atomicAdd(&acc_out[i * 3 + 1], ay);
+        atomicAdd(&acc_out[i * 3 + 2], az);
+    }
+}
+
+__device__ __noinline__ void nbody_ufp64_tile_fallback(
+    const BodyD* __restrict__ bodies,
+    double* __restrict__ acc_out,
+    int i,
+    int base,
+    int count
+) {
+    BodyD bi = bodies[i];
+    ufp64 xi = ufp64(bi.x);
+    ufp64 yi = ufp64(bi.y);
+    ufp64 zi = ufp64(bi.z);
+    ufp64 ax = ufp64(0.0);
+    ufp64 ay = ufp64(0.0);
+    ufp64 az = ufp64(0.0);
+    ufp64 eps2 = ufp64(1e-2);
+    for (int k = 0; k < count; ++k) {
+        BodyD bj = bodies[base + k];
+        ufp64 dx = sub(ufp64(bj.x), xi);
+        ufp64 dy = sub(ufp64(bj.y), yi);
+        ufp64 dz = sub(ufp64(bj.z), zi);
+        ufp64 r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
+        ufp64 inv_r = rsqrt(r2);
+        ufp64 s = mul(mul(inv_r, inv_r), mul(inv_r, ufp64(bj.m)));
+        ax = fma(dx, s, ax);
+        ay = fma(dy, s, ay);
+        az = fma(dz, s, az);
+    }
+    atomicAdd(&acc_out[i * 3 + 0], static_cast<double>(ax));
+    atomicAdd(&acc_out[i * 3 + 1], static_cast<double>(ay));
+    atomicAdd(&acc_out[i * 3 + 2], static_cast<double>(az));
+}
+
+__global__ void
+k_nbody_ufp64_tiled(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+    constexpr int TILE = kNBodyBfpThreads;
+    __shared__ BodyD sb[TILE];
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int chunk = (n + kNBodyBfpSplitK - 1) / kNBodyBfpSplitK;
+    int k_start = blockIdx.y * chunk;
+    int k_end = min(k_start + chunk, n);
+
+    ufp64 xi = (i < n) ? ufp64(bodies[i].x) : ufp64(0.0);
+    ufp64 yi = (i < n) ? ufp64(bodies[i].y) : ufp64(0.0);
+    ufp64 zi = (i < n) ? ufp64(bodies[i].z) : ufp64(0.0);
+    ufp64 ax = ufp64(0.0);
+    ufp64 ay = ufp64(0.0);
+    ufp64 az = ufp64(0.0);
+    ufp64 eps2 = ufp64(1e-2);
+
+    for (int base = k_start; base < k_end; base += TILE) {
+        if (base + threadIdx.x < k_end) sb[threadIdx.x] = bodies[base + threadIdx.x];
+        __syncthreads();
+        if (i < n) {
+            int count = min(TILE, k_end - base);
+            for (int k = 0; k < count; ++k) {
+                BodyD bj = sb[k];
+                ufp64 dx = sub(ufp64(bj.x), xi);
+                ufp64 dy = sub(ufp64(bj.y), yi);
+                ufp64 dz = sub(ufp64(bj.z), zi);
+                ufp64 r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
+                ufp64 inv_r = rsqrt(r2);
+                ufp64 s = mul(mul(inv_r, inv_r), mul(inv_r, ufp64(bj.m)));
+                ax = fma(dx, s, ax);
+                ay = fma(dy, s, ay);
+                az = fma(dz, s, az);
+            }
+        }
+        __syncthreads();
+    }
+    if (i < n) {
+        atomicAdd(&acc_out[i * 3 + 0], static_cast<double>(ax));
+        atomicAdd(&acc_out[i * 3 + 1], static_cast<double>(ay));
+        atomicAdd(&acc_out[i * 3 + 2], static_cast<double>(az));
+    }
+}
+
+// 2D Split-K BFP64 N-Body (128 threads/block x Split-K=12 = 1,536 blocks = 99.7% SM balance on
+// 70 SMs at 75% occupancy, TILE=128 packed BfpBody LDS.128), with runtime range checks and uFP64
+// fallback on out-of-range tiles or target bodies.
+__global__ void
+k_nbody_bfp64_cubic(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+    constexpr int TILE = kNBodyBfpThreads;
+    __shared__ BfpBody sb[TILE];
+    __shared__ uint8_t s_warp_bad[4];
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int warp_in_block = threadIdx.x >> 5;
+    int lane = threadIdx.x & 31;
+    int chunk = (n + kNBodyBfpSplitK - 1) / kNBodyBfpSplitK;
+    int k_start = blockIdx.y * chunk;
+    int k_end = min(k_start + chunk, n);
+
+    int64_t xi = 0LL, yi = 0LL, zi = 0LL;
+    bool i_bad = false;
+    if (i < n) {
+        BodyD bi = bodies[i];
+        i_bad = !nbody_body_ok(bi);
+        if (!i_bad) {
+            xi = bfp64::from_double<55>(bi.x, 0);
+            yi = bfp64::from_double<55>(bi.y, 0);
+            zi = bfp64::from_double<55>(bi.z, 0);
+        }
+    }
+    bool i_ok = !__any_sync(0xFFFFFFFFu, i_bad);
 
     int64_t fx = 0LL, fy = 0LL, fz = 0LL;
 
     for (int base = k_start; base < k_end; base += TILE) {
+        bool lane_bad = false;
         if (base + threadIdx.x < k_end) {
             BodyD bj = bodies[base + threadIdx.x];
-            auto mq = static_cast<uint64_t>(double_to_bfp64<58>(bj.m, 0));
+            lane_bad = !nbody_body_ok(bj);
+            auto mq = static_cast<uint64_t>(bfp64::from_double<58>(bj.m, 0));
             sb[threadIdx.x] = {
-                double_to_bfp64<55>(bj.x, 0),
-                double_to_bfp64<55>(bj.y, 0),
-                double_to_bfp64<55>(bj.z, 0),
+                bfp64::from_double<55>(bj.x, 0),
+                bfp64::from_double<55>(bj.y, 0),
+                bfp64::from_double<55>(bj.z, 0),
                 static_cast<uint32_t>(mq >> 32),
                 static_cast<uint32_t>(mq),
             };
         }
+        bool warp_bad = __any_sync(0xFFFFFFFFu, lane_bad);
+        if (lane == 0) s_warp_bad[warp_in_block] = warp_bad ? 1 : 0;
         __syncthreads();
 
-        if (i < n) {
-            int count = min(TILE, k_end - base);
-            bfp64_split_acc ax, ay, az;
-            ax.hi = 0LL;
-            ay.hi = 0LL;
-            az.hi = 0LL;
-            int64_t mid_bias = -static_cast<int64_t>(count) * 0x40000000LL;
-            ax.mid = mid_bias;
-            ay.mid = mid_bias;
-            az.mid = mid_bias;
-            _Pragma("unroll 2")
-            for (int k = 0; k < count; ++k) {
-                nbody_bfp64_pair(xi, yi, zi, sb[k], ax, ay, az);
-            }
-            fx += (ax.hi << 6) + ((ax.mid + (1LL << 25)) >> 26);
-            fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
-            fz += (az.hi << 6) + ((az.mid + (1LL << 25)) >> 26);
-        }
-        __syncthreads();
-    }
-
-    if (i < n) {
-        atomicAdd(&acc_out[i * 3 + 0], bfp64_to_double<48>(fx, 0));
-        atomicAdd(&acc_out[i * 3 + 1], bfp64_to_double<48>(fy, 0));
-        atomicAdd(&acc_out[i * 3 + 2], bfp64_to_double<48>(fz, 0));
-    }
-}
-
-// Decoupled 2D Split-K dual-pipe N-Body (224 threads = 6 BFP64 warps + 1 Native warp,
-// coprime to 4 SMSPs so Native warps balance across all sub-partitions at 85.7%:14.3%).
-// BFP64 warps sync only among themselves via bar.sync 1, 192; the Native warp streams
-// bodies[k] from L1/L2 with zero shared memory and zero CTA-wide barriers.
-static constexpr int kNBodyDualSplitK = 17;
-static constexpr int kNBodyDualThreads = 224;
-
-__global__ void
-k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
-    constexpr int TILE = 192;
-    __shared__ BfpBody sb[TILE];
-
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    int warp_id = threadIdx.x >> 5;
-    bool is_bfp = (warp_id < 6);
-
-    int chunk = (n + kNBodyDualSplitK - 1) / kNBodyDualSplitK;
-    int k_start = blockIdx.y * chunk;
-    int k_end = min(k_start + chunk, n);
-
-    if (is_bfp) {
-        int64_t xi = (i < n) ? double_to_bfp64<55>(bodies[i].x, 0) : 0LL;
-        int64_t yi = (i < n) ? double_to_bfp64<55>(bodies[i].y, 0) : 0LL;
-        int64_t zi = (i < n) ? double_to_bfp64<55>(bodies[i].z, 0) : 0LL;
-        int64_t fx = 0LL, fy = 0LL, fz = 0LL;
-
-        for (int base = k_start; base < k_end; base += TILE) {
-            if (base + threadIdx.x < k_end) {
-                BodyD bj = bodies[base + threadIdx.x];
-                auto mq = static_cast<uint64_t>(double_to_bfp64<58>(bj.m, 0));
-                sb[threadIdx.x] = {
-                    double_to_bfp64<55>(bj.x, 0),
-                    double_to_bfp64<55>(bj.y, 0),
-                    double_to_bfp64<55>(bj.z, 0),
-                    static_cast<uint32_t>(mq >> 32),
-                    static_cast<uint32_t>(mq),
-                };
-            }
-            asm volatile("bar.sync 1, 192;" ::: "memory");
+        bool tile_bad = (s_warp_bad[0] | s_warp_bad[1] | s_warp_bad[2] | s_warp_bad[3]) != 0;
+        int count = min(TILE, k_end - base);
+        if (i_ok && !tile_bad) {
             if (i < n) {
-                int count = min(TILE, k_end - base);
-                bfp64_split_acc ax, ay, az;
+                bfp64::split_acc ax, ay, az;
                 ax.hi = 0LL;
                 ay.hi = 0LL;
                 az.hi = 0LL;
@@ -1263,30 +1973,114 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
                 fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
                 fz += (az.hi << 6) + ((az.mid + (1LL << 25)) >> 26);
             }
+        } else if (i < n) {
+            nbody_ufp64_tile_fallback(bodies, acc_out, i, base, count);
+        }
+        __syncthreads();
+    }
+
+    if (i < n) {
+        atomicAdd(&acc_out[i * 3 + 0], bfp64::to_double<48>(fx, 0));
+        atomicAdd(&acc_out[i * 3 + 1], bfp64::to_double<48>(fy, 0));
+        atomicAdd(&acc_out[i * 3 + 2], bfp64::to_double<48>(fz, 0));
+    }
+}
+
+// Decoupled 2D Split-K dual-pipe N-Body (224 threads = 6 BFP64 warps + 1 Native warp,
+// coprime to 4 SMSPs so Native warps balance across all sub-partitions at 85.7%:14.3%).
+// BFP64 warps check tile bounds and sync via bar.sync 1, 192; the Native warp uses hardware
+// rsqrt.approx.ftz.f64 + cubic Halley refinement with zero CTA-wide barriers.
+static constexpr int kNBodyDualSplitK = 17;
+static constexpr int kNBodyDualThreads = 224;
+
+__global__ __launch_bounds__(
+    224,
+    3
+) void k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
+    constexpr int TILE = 192;
+    __shared__ BfpBody sb[TILE];
+    __shared__ uint8_t s_warp_bad[6];
+
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int warp_id = threadIdx.x >> 5;
+    int lane = threadIdx.x & 31;
+    bool is_bfp = (warp_id < 6);
+
+    int chunk = (n + kNBodyDualSplitK - 1) / kNBodyDualSplitK;
+    int k_start = blockIdx.y * chunk;
+    int k_end = min(k_start + chunk, n);
+
+    if (is_bfp) {
+        int64_t xi = 0LL, yi = 0LL, zi = 0LL;
+        bool i_bad = false;
+        if (i < n) {
+            BodyD bi = bodies[i];
+            i_bad = !nbody_body_ok(bi);
+            if (!i_bad) {
+                xi = bfp64::from_double<55>(bi.x, 0);
+                yi = bfp64::from_double<55>(bi.y, 0);
+                zi = bfp64::from_double<55>(bi.z, 0);
+            }
+        }
+        bool i_ok = !__any_sync(0xFFFFFFFFu, i_bad);
+        int64_t fx = 0LL, fy = 0LL, fz = 0LL;
+
+        for (int base = k_start; base < k_end; base += TILE) {
+            bool lane_bad = false;
+            if (base + threadIdx.x < k_end) {
+                BodyD bj = bodies[base + threadIdx.x];
+                lane_bad = !nbody_body_ok(bj);
+                auto mq = static_cast<uint64_t>(bfp64::from_double<58>(bj.m, 0));
+                sb[threadIdx.x] = {
+                    bfp64::from_double<55>(bj.x, 0),
+                    bfp64::from_double<55>(bj.y, 0),
+                    bfp64::from_double<55>(bj.z, 0),
+                    static_cast<uint32_t>(mq >> 32),
+                    static_cast<uint32_t>(mq),
+                };
+            }
+            bool warp_bad = __any_sync(0xFFFFFFFFu, lane_bad);
+            if (lane == 0) s_warp_bad[warp_id] = warp_bad ? 1 : 0;
+            asm volatile("bar.sync 1, 192;" ::: "memory");
+
+            bool tile_bad = (s_warp_bad[0] | s_warp_bad[1] | s_warp_bad[2] | s_warp_bad[3] |
+                             s_warp_bad[4] | s_warp_bad[5]) != 0;
+            int count = min(TILE, k_end - base);
+            if (i_ok && !tile_bad) {
+                if (i < n) {
+                    bfp64::split_acc ax, ay, az;
+                    ax.hi = 0LL;
+                    ay.hi = 0LL;
+                    az.hi = 0LL;
+                    int64_t mid_bias = -static_cast<int64_t>(count) * 0x40000000LL;
+                    ax.mid = mid_bias;
+                    ay.mid = mid_bias;
+                    az.mid = mid_bias;
+                    _Pragma("unroll 2")
+                    for (int k = 0; k < count; ++k) {
+                        nbody_bfp64_pair(xi, yi, zi, sb[k], ax, ay, az);
+                    }
+                    fx += (ax.hi << 6) + ((ax.mid + (1LL << 25)) >> 26);
+                    fy += (ay.hi << 6) + ((ay.mid + (1LL << 25)) >> 26);
+                    fz += (az.hi << 6) + ((az.mid + (1LL << 25)) >> 26);
+                }
+            } else if (i < n) {
+                nbody_ufp64_tile_fallback(bodies, acc_out, i, base, count);
+            }
             asm volatile("bar.sync 1, 192;" ::: "memory");
         }
         if (i < n) {
-            atomicAdd(&acc_out[i * 3 + 0], bfp64_to_double<48>(fx, 0));
-            atomicAdd(&acc_out[i * 3 + 1], bfp64_to_double<48>(fy, 0));
-            atomicAdd(&acc_out[i * 3 + 2], bfp64_to_double<48>(fz, 0));
+            atomicAdd(&acc_out[i * 3 + 0], bfp64::to_double<48>(fx, 0));
+            atomicAdd(&acc_out[i * 3 + 1], bfp64::to_double<48>(fy, 0));
+            atomicAdd(&acc_out[i * 3 + 2], bfp64::to_double<48>(fz, 0));
         }
     } else {
         if (i >= n) return;
         BodyD bi = bodies[i];
         double ax = 0.0, ay = 0.0, az = 0.0;
-        constexpr double eps2 = 1e-2;
         _Pragma("unroll 4")
         for (int k = k_start; k < k_end; ++k) {
-            BodyD bj = bodies[k];
-            double dx = bj.x - bi.x;
-            double dy = bj.y - bi.y;
-            double dz = bj.z - bi.z;
-            double r2 = fma(dx, dx, fma(dy, dy, fma(dz, dz, eps2)));
-            double inv_r = rsqrt(r2);
-            double s = inv_r * inv_r * inv_r * bj.m;
-            ax = fma(dx, s, ax);
-            ay = fma(dy, s, ay);
-            az = fma(dz, s, az);
+            nbody_native_cubic_pair(bi, bodies[k], ax, ay, az);
         }
         atomicAdd(&acc_out[i * 3 + 0], ax);
         atomicAdd(&acc_out[i * 3 + 1], ay);
@@ -1301,8 +2095,8 @@ k_nbody_dualpipe(const BodyD* __restrict__ bodies, double* __restrict__ acc_out,
 __constant__ double c_fir_d[64];
 __constant__ int32_t c_fir_b1[64];
 __constant__ int32_t c_fir_b0[64];
-__constant__ tc_b_frag c_fir_tc_b[16][32];
-__device__ uint2 g_fir_oz2_b[kOzNumModuli][3][32];
+__constant__ tc::b_frag c_fir_tc_b[16][32];
+__device__ uint2 g_fir_oz2_b[ozaki2::kNumModuli][3][32];
 
 __global__ void k_fir64_native(const double* __restrict__ in, double* __restrict__ out, int n) {
     constexpr int BLOCK = 256;
@@ -1316,7 +2110,7 @@ __global__ void k_fir64_native(const double* __restrict__ in, double* __restrict
     double acc = 0.0;
     _Pragma("unroll 8")
     for (int k = 0; k < 64; ++k) {
-        acc = fma(smem[tid + k], c_fir_d[k], acc);
+        acc = ::fma(smem[tid + k], c_fir_d[k], acc);
     }
     out[base + tid] = acc;
 }
@@ -1332,81 +2126,258 @@ __global__ void k_fir64_tf72(const double* __restrict__ in, double* __restrict__
     if (base + tid >= n) return;
     tf72 acc = {0.0f, 0.0f, 0.0f};
     for (int k = 0; k < 64; ++k) {
-        acc =
-            tf72_fma_kouya2026(tf72_from_double(smem[tid + k]), tf72_from_double(c_fir_d[k]), acc);
+        acc = fma(tf72(smem[tid + k]), tf72(c_fir_d[k]), acc);
     }
-    out[base + tid] = tf72_to_double(acc);
+    out[base + tid] = static_cast<double>(acc);
 }
 
-// Pre-split LDS.128 sliding-window BFP64 FIR (4 consecutive outputs/thread = 1024/block).
-__global__ void
-k_fir64_bfp64(const double* __restrict__ in, double* __restrict__ out, int n, int32_t ex) {
+__device__ __noinline__ void
+fir64_ufp64_fallback(const double* smem_d, double* out, int base, int tid, int n) {
+    for (int j = 0; j < 4; ++j) {
+        int out_idx = base + tid * 4 + j;
+        if (out_idx >= n) return;
+        ufp64 acc = ufp64(0.0);
+        for (int k = 0; k < 64; ++k) {
+            acc = fma(ufp64(smem_d[tid * 4 + j + k]), ufp64(c_fir_d[k]), acc);
+        }
+        out[out_idx] = static_cast<double>(acc);
+    }
+}
+
+__global__ void k_fir64_ufp64(const double* __restrict__ in, double* __restrict__ out, int n) {
     constexpr int BLOCK = 256;
-    constexpr int BLOCK_OUT = BLOCK * 4;
-    __shared__ alignas(16) int32_t smem_a1[BLOCK_OUT + 68];
-    __shared__ alignas(16) int32_t smem_a0[BLOCK_OUT + 68];
-    int base = blockIdx.x * BLOCK_OUT;
+    __shared__ int2 smem_m[BLOCK + 64];
+    __shared__ float smem_e4[BLOCK + 64];
+    __shared__ int2 s_tm[64];
+    __shared__ float s_te[64];
+    int base = blockIdx.x * BLOCK;
     int tid = threadIdx.x;
-    for (int idx = tid; idx < BLOCK_OUT + 64; idx += BLOCK) {
-        int64_t q = double_to_bfp64<58>(in[min(base + idx, n + 63)], ex);
-        int32_t a1, a0;
-        bfp64_split(q, a1, a0);
-        smem_a1[idx] = a1;
-        smem_a0[idx] = a0;
+
+    auto store_sample = [&](int idx) {
+        ufp64 u(in[min(base + idx, n + 63)]);
+        smem_m[idx] =
+            make_int2(static_cast<int32_t>(u.m), static_cast<int32_t>((u.m + 0x80000000LL) >> 32));
+        smem_e4[idx] = __fadd_rn(u.exp, 4.0f);
+    };
+    store_sample(tid);
+    if (tid < 64) {
+        store_sample(BLOCK + tid);
+        ufp64 t(c_fir_d[tid]);
+        s_tm[tid] =
+            make_int2(static_cast<int32_t>(t.m), static_cast<int32_t>((t.m + 0x80000000LL) >> 32));
+        s_te[tid] = t.exp;
     }
     __syncthreads();
-    int out_base = base + tid * 4;
-    if (out_base >= n) return;
-
-    const auto* v1 = reinterpret_cast<const int4*>(smem_a1);
-    const auto* v0 = reinterpret_cast<const int4*>(smem_a0);
-    int4 c1 = v1[tid];
-    int4 c0 = v0[tid];
-
-    bfp64_split_acc acc0, acc1, acc2, acc3;
-    acc0.clear();
-    acc1.clear();
-    acc2.clear();
-    acc3.clear();
-
+    if (base + tid >= n) return;
+    ufp64 acc = ufp64(0.0);
     _Pragma("unroll 4")
-    for (int blk = 0; blk < 16; ++blk) {
-        int4 n1 = v1[tid + blk + 1];
-        int4 n0 = v0[tid + blk + 1];
-        int k = blk * 4;
-
-        int32_t b1_0 = c_fir_b1[k + 0], b0_0 = c_fir_b0[k + 0];
-        acc0.mac_limbs(c1.x, c0.x, b1_0, b0_0);
-        acc1.mac_limbs(c1.y, c0.y, b1_0, b0_0);
-        acc2.mac_limbs(c1.z, c0.z, b1_0, b0_0);
-        acc3.mac_limbs(c1.w, c0.w, b1_0, b0_0);
-
-        int32_t b1_1 = c_fir_b1[k + 1], b0_1 = c_fir_b0[k + 1];
-        acc0.mac_limbs(c1.y, c0.y, b1_1, b0_1);
-        acc1.mac_limbs(c1.z, c0.z, b1_1, b0_1);
-        acc2.mac_limbs(c1.w, c0.w, b1_1, b0_1);
-        acc3.mac_limbs(n1.x, n0.x, b1_1, b0_1);
-
-        int32_t b1_2 = c_fir_b1[k + 2], b0_2 = c_fir_b0[k + 2];
-        acc0.mac_limbs(c1.z, c0.z, b1_2, b0_2);
-        acc1.mac_limbs(c1.w, c0.w, b1_2, b0_2);
-        acc2.mac_limbs(n1.x, n0.x, b1_2, b0_2);
-        acc3.mac_limbs(n1.y, n0.y, b1_2, b0_2);
-
-        int32_t b1_3 = c_fir_b1[k + 3], b0_3 = c_fir_b0[k + 3];
-        acc0.mac_limbs(c1.w, c0.w, b1_3, b0_3);
-        acc1.mac_limbs(n1.x, n0.x, b1_3, b0_3);
-        acc2.mac_limbs(n1.y, n0.y, b1_3, b0_3);
-        acc3.mac_limbs(n1.z, n0.z, b1_3, b0_3);
-
-        c1 = n1;
-        c0 = n0;
+    for (int k = 0; k < 64; ++k) {
+        int2 vm = smem_m[tid + k];
+        float ve4 = smem_e4[tid + k];
+        int2 tm = s_tm[k];
+        float te = s_te[k];
+        acc = fma_presplit(vm.x, vm.y, ve4, tm.x, tm.y, te, acc);
     }
+    out[base + tid] = static_cast<double>(acc);
+}
 
-    out[out_base + 0] = bfp64_to_double<58>(acc0.finalize<58>(), ex);
-    if (out_base + 1 < n) out[out_base + 1] = bfp64_to_double<58>(acc1.finalize<58>(), ex);
-    if (out_base + 2 < n) out[out_base + 2] = bfp64_to_double<58>(acc2.finalize<58>(), ex);
-    if (out_base + 3 < n) out[out_base + 3] = bfp64_to_double<58>(acc3.finalize<58>(), ex);
+// Bit-exact warp-specialized dual-pipe 64-tap FIR: 4 native FP64 warps + 4 pre-split uFP64 warps
+// per 256-thread CTA, unpacking each emulated input sample once into SMEM.
+__global__ void k_fir64_ufp64_dual(const double* __restrict__ in, double* __restrict__ out, int n) {
+    constexpr int BLOCK = 256;
+    constexpr int kNatElems = 128;
+    constexpr int kEmuElems = BLOCK - kNatElems;
+    __shared__ double smem_d[kNatElems + 64];
+    __shared__ int2 smem_m[kEmuElems + 64];
+    __shared__ float smem_e4[kEmuElems + 64];
+    __shared__ int2 s_tm[64];
+    __shared__ float s_te[64];
+
+    int base = blockIdx.x * BLOCK;
+    int tid = threadIdx.x;
+
+    auto load_sample = [&](int idx) {
+        double val = in[min(base + idx, n + 63)];
+        if (idx < kNatElems + 64) {
+            smem_d[idx] = val;
+        }
+        if (idx >= kNatElems) {
+            ufp64 u(val);
+            int eidx = idx - kNatElems;
+            smem_m[eidx] = make_int2(
+                static_cast<int32_t>(u.m), static_cast<int32_t>((u.m + 0x80000000LL) >> 32)
+            );
+            smem_e4[eidx] = __fadd_rn(u.exp, 4.0f);
+        }
+    };
+    load_sample(tid);
+    if (tid < 64) {
+        load_sample(BLOCK + tid);
+        ufp64 t(c_fir_d[tid]);
+        s_tm[tid] =
+            make_int2(static_cast<int32_t>(t.m), static_cast<int32_t>((t.m + 0x80000000LL) >> 32));
+        s_te[tid] = t.exp;
+    }
+    __syncthreads();
+    if (base + tid >= n) return;
+    if (tid < kNatElems) {
+        double acc = 0.0;
+        _Pragma("unroll 8")
+        for (int k = 0; k < 64; ++k) {
+            acc = ::fma(smem_d[tid + k], c_fir_d[k], acc);
+        }
+        out[base + tid] = acc;
+    } else {
+        int etid = tid - kNatElems;
+        ufp64 acc = ufp64(0.0);
+        _Pragma("unroll 4")
+        for (int k = 0; k < 64; ++k) {
+            int2 vm = smem_m[etid + k];
+            float ve4 = smem_e4[etid + k];
+            int2 tm = s_tm[k];
+            float te = s_te[k];
+            acc = fma_presplit(vm.x, vm.y, ve4, tm.x, tm.y, te, acc);
+        }
+        out[base + tid] = static_cast<double>(acc);
+    }
+}
+
+// Pre-split LDS.128 sliding-window BFP64 FIR (4 consecutive outputs/thread = 1024/block),
+// with runtime 32-sample chunk exponent checking and uFP64 fallback via a shared union.
+__global__ void k_fir64_bfp64(const double* __restrict__ in, double* __restrict__ out, int n) {
+    constexpr int BLOCK = 256;
+    constexpr int BLOCK_OUT = BLOCK * 4;
+    union __align__(16) FirSmem {
+        struct {
+            int32_t a1[BLOCK_OUT + 68];
+            int32_t a0[BLOCK_OUT + 68];
+        } bfp;
+        double d[BLOCK_OUT + 68];
+    };
+    __shared__ FirSmem smem;
+    __shared__ int32_t s_emax[8];
+    __shared__ int32_t s_emin_chunk[8];
+    __shared__ uint8_t s_bad[8];
+
+    int base = blockIdx.x * BLOCK_OUT;
+    int tid = threadIdx.x;
+    int warp_id = tid >> 5;
+    int lane = tid & 31;
+
+    double vals[5];
+    int32_t warp_emax = -2000;
+    int32_t warp_min_chunk = 2000;
+    bool warp_bad = false;
+    _Pragma("unroll")
+    for (int iter = 0; iter < 5; ++iter) {
+        int idx = tid + iter * BLOCK;
+        bool active = (idx < BLOCK_OUT + 64);
+        double v = active ? in[min(base + idx, n + 63)] : 0.0;
+        vals[iter] = v;
+        auto bits = static_cast<uint64_t>(__double_as_longlong(v));
+        auto raw_exp = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+        bool special = (raw_exp == 0x7FFu);
+        bool subnormal = (raw_exp == 0u) && ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL);
+        int32_t e = (raw_exp != 0u && !special) ? (static_cast<int32_t>(raw_exp) - 1023) : -2000;
+        warp_bad |= __any_sync(0xFFFFFFFFu, special || subnormal);
+        int32_t e_chunk = __reduce_max_sync(0xFFFFFFFFu, e);
+        if (e_chunk > -2000) {
+            warp_emax = max(warp_emax, e_chunk);
+            warp_min_chunk = min(warp_min_chunk, e_chunk);
+        }
+    }
+    if (lane == 0) {
+        s_emax[warp_id] = warp_emax;
+        s_emin_chunk[warp_id] = warp_min_chunk;
+        s_bad[warp_id] = warp_bad ? 1 : 0;
+    }
+    __syncthreads();
+
+    int32_t block_emax = -2000, block_min_chunk = 2000;
+    bool block_bad = false;
+    _Pragma("unroll")
+    for (int w = 0; w < 8; ++w) {
+        block_emax = max(block_emax, s_emax[w]);
+        block_min_chunk = min(block_min_chunk, s_emin_chunk[w]);
+        block_bad |= (s_bad[w] != 0);
+    }
+    bool fast_ok = !block_bad && (block_emax == -2000 ||
+                                  (block_emax - block_min_chunk <= 4 && ::abs(block_emax) <= 1000));
+
+    if (fast_ok) {
+        int32_t ex = (block_emax == -2000) ? 0 : (block_emax + 1);
+        _Pragma("unroll")
+        for (int iter = 0; iter < 5; ++iter) {
+            int idx = tid + iter * BLOCK;
+            if (idx < BLOCK_OUT + 64) {
+                int64_t q = bfp64::from_double<58>(vals[iter], ex);
+                auto [a1, a0] = bfp64::split(q);
+                smem.bfp.a1[idx] = a1;
+                smem.bfp.a0[idx] = a0;
+            }
+        }
+        __syncthreads();
+        int out_base = base + tid * 4;
+        if (out_base >= n) return;
+
+        const auto* v1 = reinterpret_cast<const int4*>(smem.bfp.a1);
+        const auto* v0 = reinterpret_cast<const int4*>(smem.bfp.a0);
+        int4 c1 = v1[tid];
+        int4 c0 = v0[tid];
+
+        bfp64::split_acc acc0, acc1, acc2, acc3;
+        acc0.clear();
+        acc1.clear();
+        acc2.clear();
+        acc3.clear();
+
+        _Pragma("unroll 4")
+        for (int blk = 0; blk < 16; ++blk) {
+            int4 n1 = v1[tid + blk + 1];
+            int4 n0 = v0[tid + blk + 1];
+            int k = blk * 4;
+
+            int32_t b1_0 = c_fir_b1[k + 0], b0_0 = c_fir_b0[k + 0];
+            acc0.mac_limbs(c1.x, c0.x, b1_0, b0_0);
+            acc1.mac_limbs(c1.y, c0.y, b1_0, b0_0);
+            acc2.mac_limbs(c1.z, c0.z, b1_0, b0_0);
+            acc3.mac_limbs(c1.w, c0.w, b1_0, b0_0);
+
+            int32_t b1_1 = c_fir_b1[k + 1], b0_1 = c_fir_b0[k + 1];
+            acc0.mac_limbs(c1.y, c0.y, b1_1, b0_1);
+            acc1.mac_limbs(c1.z, c0.z, b1_1, b0_1);
+            acc2.mac_limbs(c1.w, c0.w, b1_1, b0_1);
+            acc3.mac_limbs(n1.x, n0.x, b1_1, b0_1);
+
+            int32_t b1_2 = c_fir_b1[k + 2], b0_2 = c_fir_b0[k + 2];
+            acc0.mac_limbs(c1.z, c0.z, b1_2, b0_2);
+            acc1.mac_limbs(c1.w, c0.w, b1_2, b0_2);
+            acc2.mac_limbs(n1.x, n0.x, b1_2, b0_2);
+            acc3.mac_limbs(n1.y, n0.y, b1_2, b0_2);
+
+            int32_t b1_3 = c_fir_b1[k + 3], b0_3 = c_fir_b0[k + 3];
+            acc0.mac_limbs(c1.w, c0.w, b1_3, b0_3);
+            acc1.mac_limbs(n1.x, n0.x, b1_3, b0_3);
+            acc2.mac_limbs(n1.y, n0.y, b1_3, b0_3);
+            acc3.mac_limbs(n1.z, n0.z, b1_3, b0_3);
+
+            c1 = n1;
+            c0 = n0;
+        }
+
+        out[out_base + 0] = bfp64::to_double<58>(acc0.finalize<58>(), ex);
+        if (out_base + 1 < n) out[out_base + 1] = bfp64::to_double<58>(acc1.finalize<58>(), ex);
+        if (out_base + 2 < n) out[out_base + 2] = bfp64::to_double<58>(acc2.finalize<58>(), ex);
+        if (out_base + 3 < n) out[out_base + 3] = bfp64::to_double<58>(acc3.finalize<58>(), ex);
+    } else {
+        _Pragma("unroll")
+        for (int iter = 0; iter < 5; ++iter) {
+            int idx = tid + iter * BLOCK;
+            if (idx < BLOCK_OUT + 64) smem.d[idx] = vals[iter];
+        }
+        __syncthreads();
+        fir64_ufp64_fallback(smem.d, out, base, tid, n);
+    }
 }
 
 // Even/odd sliding register window for 4 MMA tiles (64 outputs/warp, 64 taps).
@@ -1417,10 +2388,10 @@ __device__ __forceinline__ void fir64_tc_warp_sliding(
     const uint2 (&smem_b)[16][32],
     int warp_out_base,
     int lane,
-    tc_fp64_acc& acc0,
-    tc_fp64_acc& acc1,
-    tc_fp64_acc& acc2,
-    tc_fp64_acc& acc3
+    tc::acc& acc0,
+    tc::acc& acc1,
+    tc::acc& acc2,
+    tc::acc& acc3
 ) {
     int g = lane >> 2;
     int ltid = lane & 3;
@@ -1443,7 +2414,7 @@ __device__ __forceinline__ void fir64_tc_warp_sliding(
         for (int step = 0; step < 8; ++step) {
             int blk = step * 2 + parity;
             uint2 b_raw = smem_b[blk][lane];
-            tc_b_frag bf = {b_raw.x, b_raw.y};
+            tc::b_frag bf = {b_raw.x, b_raw.y};
             acc0.mma(p0, p1, q0, q1, bf);
             acc1.mma(p2, p3, q2, q3, bf);
             acc2.mma(p4, p5, q4, q5, bf);
@@ -1492,7 +2463,7 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
 
     _Pragma("unroll")
     for (int blk = warp_id; blk < 16; blk += 8) {
-        tc_b_frag bf = c_fir_tc_b[blk][lane];
+        tc::b_frag bf = c_fir_tc_b[blk][lane];
         smem_b[blk][lane] = make_uint2(bf.b0, bf.b1);
     }
 
@@ -1502,8 +2473,8 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
     for (int idx2 = tid; idx2 < (BLOCK_OUT + 64) / 2; idx2 += kFirTcThreads) {
         double2 dv = in2[min((base >> 1) + idx2, max_pair)];
         smem_bal2[idx2] = make_ulonglong2(
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.x, ex)),
-            tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.y, ex))
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(dv.x, ex)),
+            tc::to_bal7(bfp64::from_double<tc::kFracBits>(dv.y, ex))
         );
     }
     __syncthreads();
@@ -1517,19 +2488,18 @@ k_fir64_tc_fp64(const double* __restrict__ in, double* __restrict__ out, int n, 
         int warp_out_base = warp_id * OUT_PER_WARP + pass * 64;
         if (base + warp_out_base >= n) break;
 
-        tc_fp64_acc acc0, acc1, acc2, acc3;
+        tc::acc acc0, acc1, acc2, acc3;
         acc0.clear();
         acc1.clear();
         acc2.clear();
         acc3.clear();
         fir64_tc_warp_sliding(smem_u32, smem_b, warp_out_base, lane, acc0, acc1, acc2, acc3);
 
-        int64_t my_lo, my_hi;
-        tc_finalize_quad4(acc0, acc1, acc2, acc3, my_lo, my_hi, lane);
+        auto [my_lo, my_hi] = tc::finalize_quad4(acc0, acc1, acc2, acc3, lane);
         int o0 = base + warp_out_base + ltid * 16 + g;
         int o1 = o0 + 8;
-        if (o0 < n) out[o0] = bfp64_to_double<kTcFracBits>(my_lo, ex);
-        if (o1 < n) out[o1] = bfp64_to_double<kTcFracBits>(my_hi, ex);
+        if (o0 < n) out[o0] = bfp64::to_double<tc::kFracBits>(my_lo, ex);
+        if (o1 < n) out[o1] = bfp64::to_double<tc::kFracBits>(my_hi, ex);
     }
 }
 
@@ -1561,7 +2531,7 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
         int base_pair = (blockIdx.x * kFirDualBlockOut) >> 1;
 
         {
-            tc_b_frag bf = c_fir_tc_b[warp_id][lane];
+            tc::b_frag bf = c_fir_tc_b[warp_id][lane];
             smem_b[warp_id][lane] = make_uint2(bf.b0, bf.b1);
         }
 
@@ -1574,8 +2544,8 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
             double2 dv = in2[min(base_pair + idx2, max_pair)];
             if (idx2 < (kTcOut + 64) / 2) {
                 smem_bal2[idx2] = make_ulonglong2(
-                    tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.x, ex)),
-                    tc_to_bal7(double_to_bfp64<kTcFracBits>(dv.y, ex))
+                    tc::to_bal7(bfp64::from_double<tc::kFracBits>(dv.x, ex)),
+                    tc::to_bal7(bfp64::from_double<tc::kFracBits>(dv.y, ex))
                 );
             }
             if (idx2 >= kTcOut / 2) {
@@ -1594,7 +2564,7 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
         for (int pass = 0; pass < 6; ++pass) {
             int warp_out_base = warp_id * 384 + pass * 64;
             if (base + warp_out_base >= n) break;
-            tc_fp64_acc acc0, acc1, acc2, acc3;
+            tc::acc acc0, acc1, acc2, acc3;
             acc0.clear();
             acc1.clear();
             acc2.clear();
@@ -1610,13 +2580,12 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
                 acc3
             );
 
-            int64_t my_lo, my_hi;
-            tc_finalize_quad4(acc0, acc1, acc2, acc3, my_lo, my_hi, lane);
+            auto [my_lo, my_hi] = tc::finalize_quad4(acc0, acc1, acc2, acc3, lane);
             int g = lane >> 2;
             int ltid = lane & 3;
             int o0 = base + warp_out_base + ltid * 16 + g;
-            if (o0 < n) out[o0] = bfp64_to_double<kTcFracBits>(my_lo, ex);
-            if (o0 + 8 < n) out[o0 + 8] = bfp64_to_double<kTcFracBits>(my_hi, ex);
+            if (o0 < n) out[o0] = bfp64::to_double<tc::kFracBits>(my_lo, ex);
+            if (o0 + 8 < n) out[o0 + 8] = bfp64::to_double<tc::kFracBits>(my_hi, ex);
         }
     } else {
         int n_tid = (warp_id - 12) * 32 + lane;
@@ -1632,28 +2601,28 @@ __global__ __launch_bounds__(512, 2) void k_fir64_dualpipe(
             double2 d_nxt1 = sd2[n_tid * 2 + blk * 2 + 3];
             int k = blk * 4;
             double w0 = c_fir_d[k + 0];
-            acc0 = fma(d_cur0.x, w0, acc0);
-            acc1 = fma(d_cur0.y, w0, acc1);
-            acc2 = fma(d_cur1.x, w0, acc2);
-            acc3 = fma(d_cur1.y, w0, acc3);
+            acc0 = ::fma(d_cur0.x, w0, acc0);
+            acc1 = ::fma(d_cur0.y, w0, acc1);
+            acc2 = ::fma(d_cur1.x, w0, acc2);
+            acc3 = ::fma(d_cur1.y, w0, acc3);
 
             double w1 = c_fir_d[k + 1];
-            acc0 = fma(d_cur0.y, w1, acc0);
-            acc1 = fma(d_cur1.x, w1, acc1);
-            acc2 = fma(d_cur1.y, w1, acc2);
-            acc3 = fma(d_nxt0.x, w1, acc3);
+            acc0 = ::fma(d_cur0.y, w1, acc0);
+            acc1 = ::fma(d_cur1.x, w1, acc1);
+            acc2 = ::fma(d_cur1.y, w1, acc2);
+            acc3 = ::fma(d_nxt0.x, w1, acc3);
 
             double w2 = c_fir_d[k + 2];
-            acc0 = fma(d_cur1.x, w2, acc0);
-            acc1 = fma(d_cur1.y, w2, acc1);
-            acc2 = fma(d_nxt0.x, w2, acc2);
-            acc3 = fma(d_nxt0.y, w2, acc3);
+            acc0 = ::fma(d_cur1.x, w2, acc0);
+            acc1 = ::fma(d_cur1.y, w2, acc1);
+            acc2 = ::fma(d_nxt0.x, w2, acc2);
+            acc3 = ::fma(d_nxt0.y, w2, acc3);
 
             double w3 = c_fir_d[k + 3];
-            acc0 = fma(d_cur1.y, w3, acc0);
-            acc1 = fma(d_nxt0.x, w3, acc1);
-            acc2 = fma(d_nxt0.y, w3, acc2);
-            acc3 = fma(d_nxt1.x, w3, acc3);
+            acc0 = ::fma(d_cur1.y, w3, acc0);
+            acc1 = ::fma(d_nxt0.x, w3, acc1);
+            acc2 = ::fma(d_nxt0.y, w3, acc2);
+            acc3 = ::fma(d_nxt1.x, w3, acc3);
 
             d_cur0 = d_nxt0;
             d_cur1 = d_nxt1;
@@ -1674,7 +2643,7 @@ inline void init_poly_constants(cuda::stream_ref stream) {
     int64_t h_bfp[16];
     int64_t h_seed_hi[5], h_seed_mid[5];
     int32_t h_b1[16], h_b0[16];
-    tc_b_frag h_tc[4][32];
+    tc::b_frag h_tc[4][32];
     double fact = 1.0;
     for (int k = 0; k < 16; ++k) {
         if (k > 0) fact *= k;
@@ -1696,9 +2665,12 @@ inline void init_poly_constants(cuda::stream_ref stream) {
             );
         }
         for (int lane = 0; lane < 32; ++lane)
-            h_tc[blk][lane] = tc_make_b_frag(w[0], w[1], w[2], w[3], lane);
+            h_tc[blk][lane] = tc::make_b_frag(w[0], w[1], w[2], w[3], lane);
     }
     cudaMemcpyToSymbolAsync(c_poly_d, h_d, sizeof(h_d), 0, cudaMemcpyHostToDevice, stream.get());
+    cudaMemcpyToSymbolAsync(
+        c_poly_q58, h_bfp, sizeof(h_bfp), 0, cudaMemcpyHostToDevice, stream.get()
+    );
     cudaMemcpyToSymbolAsync(
         c_poly_seed_hi, h_seed_hi, sizeof(h_seed_hi), 0, cudaMemcpyHostToDevice, stream.get()
     );
@@ -1715,7 +2687,7 @@ inline void init_poly_constants(cuda::stream_ref stream) {
 inline void init_stencil_constants(cuda::stream_ref stream) {
     double h_d[28] = {};
     int32_t h_b1[28] = {}, h_b0[28] = {};
-    tc_b_frag h_tc[7][32];
+    tc::b_frag h_tc[7][32];
     int tap = 0;
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dy = -1; dy <= 1; ++dy) {
@@ -1740,7 +2712,7 @@ inline void init_stencil_constants(cuda::stream_ref stream) {
             );
         }
         for (int lane = 0; lane < 32; ++lane)
-            h_tc[blk][lane] = tc_make_b_frag(w[0], w[1], w[2], w[3], lane);
+            h_tc[blk][lane] = tc::make_b_frag(w[0], w[1], w[2], w[3], lane);
     }
     cudaMemcpyToSymbolAsync(c_st_d, h_d, sizeof(h_d), 0, cudaMemcpyHostToDevice, stream.get());
     cudaMemcpyToSymbolAsync(c_st_b1, h_b1, sizeof(h_b1), 0, cudaMemcpyHostToDevice, stream.get());
@@ -1751,7 +2723,7 @@ inline void init_stencil_constants(cuda::stream_ref stream) {
 inline void init_fir_constants(cuda::stream_ref stream) {
     double h_d[64];
     int32_t h_b1[64], h_b0[64];
-    tc_b_frag h_tc[16][32];
+    tc::b_frag h_tc[16][32];
     for (int k = 0; k < 64; ++k) {
         double x = (static_cast<double>(k) - 31.5) * 0.25;
         double w = (std::sin(x) / x) * (0.54 - 0.46 * std::cos(2.0 * M_PI * k / 63.0)) * 0.05;
@@ -1768,7 +2740,7 @@ inline void init_fir_constants(cuda::stream_ref stream) {
             );
         }
         for (int lane = 0; lane < 32; ++lane)
-            h_tc[blk][lane] = tc_make_b_frag(w[0], w[1], w[2], w[3], lane);
+            h_tc[blk][lane] = tc::make_b_frag(w[0], w[1], w[2], w[3], lane);
     }
     cudaMemcpyToSymbolAsync(c_fir_d, h_d, sizeof(h_d), 0, cudaMemcpyHostToDevice, stream.get());
     cudaMemcpyToSymbolAsync(c_fir_b1, h_b1, sizeof(h_b1), 0, cudaMemcpyHostToDevice, stream.get());
@@ -1779,14 +2751,14 @@ inline void init_fir_constants(cuda::stream_ref stream) {
 
     // Precompute shift-tiled Ozaki-II B-fragments for 64-tap 1D convolution (N=8 shifted cols,
     // 3 K=32 tiles covering k = c + j in [0, 70]).
-    uint2 h_oz2[kOzNumModuli][3][32];
+    uint2 h_oz2[ozaki2::kNumModuli][3][32];
     int64_t w_q54[64];
     for (int j = 0; j < 64; ++j) {
         w_q54[j] = static_cast<int64_t>(std::llround(h_d[j] * static_cast<double>(1LL << 54)));
     }
-    for (int p = 0; p < kOzNumModuli; ++p) {
+    for (int p = 0; p < ozaki2::kNumModuli; ++p) {
         int8_t w_mod[64];
-        for (int j = 0; j < 64; ++j) w_mod[j] = oz2_mod_s8_premul(w_q54[j], p);
+        for (int j = 0; j < 64; ++j) w_mod[j] = ozaki2::mod_s8_premul(w_q54[j], p);
         for (int tile = 0; tile < 3; ++tile) {
             for (int lane = 0; lane < 32; ++lane) {
                 int col = lane >> 2;
@@ -1819,7 +2791,7 @@ __global__ void
 k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int n, int32_t ex) {
     constexpr int kStrideWords = (kFirOz2BlockOut + 96) / 4;  // 280 uint32_t/modulus (16.8 KB)
     constexpr int kTotalPacks = (kFirOz2BlockOut + 64) / 4;   // 272 4-sample packs
-    __shared__ alignas(16) uint32_t s_res[kOzNumModuli][kStrideWords];
+    __shared__ alignas(16) uint32_t s_res[ozaki2::kNumModuli][kStrideWords];
 
     int base = blockIdx.x * kFirOz2BlockOut;
     int tid = threadIdx.x;
@@ -1843,39 +2815,25 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
             v2 = in[min(i0 + 2, n + 63)];
             v3 = in[min(i0 + 3, n + 63)];
         }
-        uint64_t b0 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v0, ex));
-        uint64_t b1 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v1, ex));
-        uint64_t b2 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v2, ex));
-        uint64_t b3 = tc_to_bal7(double_to_bfp64<kOzFracBits>(v3, ex));
+        uint64_t b0 = tc::to_bal7(bfp64::from_double<ozaki2::kFracBits>(v0, ex));
+        uint64_t b1 = tc::to_bal7(bfp64::from_double<ozaki2::kFracBits>(v1, ex));
+        uint64_t b2 = tc::to_bal7(bfp64::from_double<ozaki2::kFracBits>(v2, ex));
+        uint64_t b3 = tc::to_bal7(bfp64::from_double<ozaki2::kFracBits>(v3, ex));
         auto b0l = static_cast<uint32_t>(b0), b0h = static_cast<uint32_t>(b0 >> 32);
         auto b1l = static_cast<uint32_t>(b1), b1h = static_cast<uint32_t>(b1 >> 32);
         auto b2l = static_cast<uint32_t>(b2), b2h = static_cast<uint32_t>(b2 >> 32);
         auto b3l = static_cast<uint32_t>(b3), b3h = static_cast<uint32_t>(b3 >> 32);
 
         auto store_mod = [&]<int P>() {
-            uint32_t r0 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b0l, b0h)));
-            uint32_t r1 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b1l, b1h)));
-            uint32_t r2 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b2l, b2h)));
-            uint32_t r3 = static_cast<uint32_t>(static_cast<int32_t>(oz2_mod_s8<P>(b3l, b3h)));
+            auto r0 = static_cast<uint32_t>(static_cast<int32_t>(ozaki2::mod_s8<P>(b0l, b0h)));
+            auto r1 = static_cast<uint32_t>(static_cast<int32_t>(ozaki2::mod_s8<P>(b1l, b1h)));
+            auto r2 = static_cast<uint32_t>(static_cast<int32_t>(ozaki2::mod_s8<P>(b2l, b2h)));
+            auto r3 = static_cast<uint32_t>(static_cast<int32_t>(ozaki2::mod_s8<P>(b3l, b3h)));
             uint32_t w01 = __byte_perm(r0, r1, 0x7740u);
             uint32_t w23 = __byte_perm(r2, r3, 0x7740u);
             s_res[P][pack_idx] = __byte_perm(w01, w23, 0x5410u);
         };
-        store_mod.template operator()<0>();
-        store_mod.template operator()<1>();
-        store_mod.template operator()<2>();
-        store_mod.template operator()<3>();
-        store_mod.template operator()<4>();
-        store_mod.template operator()<5>();
-        store_mod.template operator()<6>();
-        store_mod.template operator()<7>();
-        store_mod.template operator()<8>();
-        store_mod.template operator()<9>();
-        store_mod.template operator()<10>();
-        store_mod.template operator()<11>();
-        store_mod.template operator()<12>();
-        store_mod.template operator()<13>();
-        store_mod.template operator()<14>();
+        ozaki2::for_each_modulus(store_mod);
     }
     __syncthreads();
 
@@ -1887,14 +2845,14 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
     int w0 = (warp_out_base + g * 8) / 4 + ltid;
     int w1 = (warp_out_base + (g + 8) * 8) / 4 + ltid;
 
-    oz2_crt_acc acc0, acc1, acc2, acc3;
+    ozaki2::crt_acc acc0, acc1, acc2, acc3;
 
     auto run_mod = [&]<int P>() {
         const uint32_t* base_u32 = &s_res[P][0];
         int32_t d0 = 0, d1 = 0, d2 = 0, d3 = 0;
 
         uint2 b0 = __ldg(&g_fir_oz2_b[P][0][lane]);
-        oz2_mma_s8(
+        ozaki2::mma_s8(
             d0,
             d1,
             d2,
@@ -1908,7 +2866,7 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
         );
 
         uint2 b1 = __ldg(&g_fir_oz2_b[P][1][lane]);
-        oz2_mma_s8(
+        ozaki2::mma_s8(
             d0,
             d1,
             d2,
@@ -1922,7 +2880,7 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
         );
 
         uint2 b2 = __ldg(&g_fir_oz2_b[P][2][lane]);
-        oz2_mma_s8(d0, d1, d2, d3, base_u32[w0 + 16], base_u32[w1 + 16], 0u, 0u, b2.x, b2.y);
+        ozaki2::mma_s8(d0, d1, d2, d3, base_u32[w0 + 16], base_u32[w1 + 16], 0u, 0u, b2.x, b2.y);
 
         acc0.fold_premul<P>(d0);
         acc1.fold_premul<P>(d1);
@@ -1930,23 +2888,9 @@ k_fir64_ozaki2_crt(const double* __restrict__ in, double* __restrict__ out, int 
         acc3.fold_premul<P>(d3);
     };
 
-    run_mod.template operator()<0>();
-    run_mod.template operator()<1>();
-    run_mod.template operator()<2>();
-    run_mod.template operator()<3>();
-    run_mod.template operator()<4>();
-    run_mod.template operator()<5>();
-    run_mod.template operator()<6>();
-    run_mod.template operator()<7>();
-    run_mod.template operator()<8>();
-    run_mod.template operator()<9>();
-    run_mod.template operator()<10>();
-    run_mod.template operator()<11>();
-    run_mod.template operator()<12>();
-    run_mod.template operator()<13>();
-    run_mod.template operator()<14>();
+    ozaki2::for_each_modulus(run_mod);
 
-    int32_t exp_scale = ex - 2 * kOzFracBits;
+    int32_t exp_scale = ex - 2 * ozaki2::kFracBits;
     int out_idx0 = base + warp_out_base + g * 8 + ltid * 2;
     {
         double r0 = acc0.finalize(exp_scale);
@@ -2011,7 +2955,7 @@ __global__ void k_poly_cccl_fpemu(const double* __restrict__ in, double* __restr
 
 __global__ void
 k_poly_cccl_fp32mp2(const double* __restrict__ in, double* __restrict__ out, int n) {
-    using Mp2 = cuda::experimental::fp32mp2_mid;
+    using Mp2 = cuda::fp32mp2_mid;
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     Mp2 coeffs[16];
@@ -2026,7 +2970,7 @@ k_poly_cccl_fp32mp2(const double* __restrict__ in, double* __restrict__ out, int
         for (int k = 14; k >= 0; --k) {
             p = fma(p, x, coeffs[k]);
         }
-        double pd = static_cast<double>(p);
+        auto pd = static_cast<double>(p);
         acc_sum += pd;
         x = x + Mp2(pd * kPolyStep);
     }
@@ -2040,7 +2984,7 @@ __global__ void k_stencil27_cccl_fpemu_unp(
     int ny,
     int nz
 ) {
-    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    using Unp = cuda::fp64emu_unpacked_mid;
     static_assert(sizeof(Unp) == sizeof(uint4));
     constexpr int BX = 16, BY = 8;
     __shared__ uint4 tile[3][BY + 2][BX + 2];
@@ -2108,7 +3052,7 @@ __global__ void k_stencil27_cccl_fpemu_unp(
 
 __global__ void
 k_nbody_cccl_fpemu_unp(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
-    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    using Unp = cuda::fp64emu_unpacked_mid;
     static_assert(sizeof(Unp) == sizeof(uint4));
     constexpr int TILE = 128;
     __shared__ uint4 sx[TILE], sy[TILE], sz[TILE], sm[TILE];
@@ -2155,7 +3099,7 @@ k_nbody_cccl_fpemu_unp(const BodyD* __restrict__ bodies, double* __restrict__ ac
 
 __global__ void
 k_nbody_cccl_fp32mp2(const BodyD* __restrict__ bodies, double* __restrict__ acc_out, int n) {
-    using Mp2 = cuda::experimental::fp32mp2_mid;
+    using Mp2 = cuda::fp32mp2_mid;
     constexpr int TILE = 128;
     __shared__ Mp2 sx[TILE], sy[TILE], sz[TILE], sm[TILE];
 
@@ -2201,7 +3145,7 @@ k_nbody_cccl_fp32mp2(const BodyD* __restrict__ bodies, double* __restrict__ acc_
 
 __global__ void
 k_fir64_cccl_fpemu_unp(const double* __restrict__ in, double* __restrict__ out, int n) {
-    using Unp = cuda::experimental::fp64emu_unpacked_mid;
+    using Unp = cuda::fp64emu_unpacked_mid;
     static_assert(sizeof(Unp) == sizeof(uint4));
     constexpr int BLOCK = 256;
     __shared__ uint4 smem[BLOCK + 64];

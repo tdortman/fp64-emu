@@ -1,7 +1,7 @@
 executable(
     'bench-arch',
     'bench_arch.cu',
-    dependencies: [fp64_emu_dep],
+    dependencies: [fp64_emu_dep, cccl_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -9,7 +9,7 @@ executable(
 executable(
     'bench-ops',
     'bench_ops.cu',
-    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -17,7 +17,7 @@ executable(
 executable(
     'bench-workloads',
     'bench_workloads.cu',
-    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -25,7 +25,7 @@ executable(
 executable(
     'bench-npb-ep',
     'bench_npb_ep.cu',
-    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -33,7 +33,116 @@ executable(
 executable(
     'bench-orient2d',
     'bench_orient2d.cu',
-    dependencies: [fp64_emu_dep, nvbench_dep, nvbench_main],
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
+
+minimd_data_arg = '-DMINIMD_DATA_DIR="' + (meson.current_source_dir() / 'data') + '"'
+
+executable(
+    'bench-stiff-ode',
+    'bench_stiff_ode.cu',
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args,
+    install: false,
+)
+
+executable(
+    'bench-chaotic-ode',
+    'bench_chaotic_ode.cu',
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args,
+    install: false,
+)
+
+executable(
+    'bench-minimd',
+    'bench_minimd.cu',
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args + [minimd_data_arg],
+    install: false,
+)
+
+# Isolated -rdc=true build for CCCL fp64emu_high library mode (CCCL_FPEMU_LIB=1).
+# Default ABI beats nv_abi preserve_n_data(16) preserve_n_control(2) on sm_120 (up to 18% faster).
+cccl_fpemu_abi_args = ['-rdc=true']
+
+cccl_fpemu_lib = static_library(
+    'cccl_fpemu_lib',
+    'cccl_fpemu_lib.cu',
+    dependencies: [cccl_dep],
+    cuda_args: cuda_args + cccl_fpemu_abi_args + ['-D_CCCL_FPEMU_BUILD_LIB'],
+    install: false,
+)
+
+executable(
+    'bench-cccl-lib',
+    'bench_cccl_lib.cu',
+    link_with: [cccl_fpemu_lib],
+    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args + cccl_fpemu_abi_args + [
+        '-DCCCL_FPEMU_LIB=1',
+        minimd_data_arg,
+    ],
+    link_args: ['-rdc=true'] + cuda_arch_args,
+    install: false,
+)
+
+cpu_march = get_option('cpu_march')
+cpu_native_flags = [
+    '-O3',
+    '-march=' + cpu_march,
+    '-fopenmp',
+    '-fno-fast-math',
+    '-fno-math-errno',
+    '-ffp-contract=off',
+]
+cpp_compiler = meson.get_compiler('cpp')
+if cpp_compiler.compiles(
+    '#ifndef __AVX512F__\n#error no avx512f\n#endif\n',
+    args: ['-march=' + cpu_march],
+    name: 'AVX-512F support for -march=' + cpu_march,
+)
+    cpu_native_flags += ['-mprefer-vector-width=512']
+endif
+cpu_native_flags_arg = '-DCPU_NATIVE_FLAGS="' + ' '.join(cpu_native_flags) + '"'
+
+executable(
+    'bench-cpu-native',
+    'bench_cpu_native.cpp',
+    cpp_args: cpu_native_flags + [minimd_data_arg, cpu_native_flags_arg],
+    link_args: ['-fopenmp'],
+    install: false,
+)
+
+cuda_home = run_command('printenv', 'CUDA_HOME', check: false).stdout().strip()
+cublas_search_dirs = cuda_home != '' ? [cuda_home / 'lib', cuda_home / 'lib64'] : []
+cublas_lib = cpp_compiler.find_library(
+    'cublas',
+    dirs: cublas_search_dirs,
+    required: false,
+)
+if cublas_lib.found()
+    cublas_inc = cuda_home != '' ? include_directories(
+        cuda_home / 'include',
+        is_system: true,
+    ) : []
+    cublas_dep = declare_dependency(
+        dependencies: [cublas_lib],
+        include_directories: cublas_inc,
+    )
+    executable(
+        'bench-dgemm',
+        'bench_dgemm.cu',
+        dependencies: [
+            fp64_emu_dep,
+            cccl_dep,
+            cublas_dep,
+            nvbench_dep,
+            nvbench_main,
+        ],
+        cuda_args: cuda_args,
+        install: false,
+    )
+endif
