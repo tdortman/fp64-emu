@@ -98,3 +98,83 @@ pid, process_name, used_gpu_memory [MiB]
 clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
 2850 MHz, 13801 MHz, 443.49 W, 69.27, 100 %
 pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T14:28:26Z PRE bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+195 MHz, 405 MHz, 14.77 W, 30.70, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T14:40:23Z POST bench-dgemm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2647 MHz, 14001 MHz, 529.15 W, 64.90, 38 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T14:40:23Z PRE bench-ipm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2647 MHz, 14001 MHz, 529.15 W, 64.90, 38 %
+pid, process_name, used_gpu_memory [MiB]
+=== 2026-12-26T14:41:09Z POST bench-ipm ===
+clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+2782 MHz, 13801 MHz, 481.22 W, 68.89, 57 %
+pid, process_name, used_gpu_memory [MiB]
+=== PRE bench_minimd 2026-12-26T17:11:06Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 195 MHz, 405 MHz, 14.75 W, 31.93, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== POST bench_minimd 2026-12-26T17:14:11Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2782 MHz, 14001 MHz, 556.00 W, 75.29, 48 %
+pid, process_name, used_gpu_memory [MiB]
+=== PRE bench_dgemm_exact 2026-12-26T18:55:46Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2197 MHz, 810 MHz, 79.33 W, 31.49, 0 %
+pid, process_name, used_gpu_memory [MiB]
+=== POST bench_dgemm_exact / PRE bench_ipm_exact 2026-12-26T19:08:46Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2280 MHz, 14001 MHz, 554.38 W, 74.12, 99 %
+pid, process_name, used_gpu_memory [MiB]
+=== POST bench_ipm_exact 2026-12-26T19:09:32Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2745 MHz, 14001 MHz, 451.59 W, 62.18, 11 %
+pid, process_name, used_gpu_memory [MiB]
+=== PRE bench_dgemm_final 2026-12-26T19:13:31Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2917 MHz, 13801 MHz, 141.19 W, 41.32, 56 %
+pid, process_name, used_gpu_memory [MiB]
+=== POST bench_dgemm_final / PRE bench_ipm_final 2026-12-26T19:25:43Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2280 MHz, 13801 MHz, 574.95 W, 74.67, 99 %
+pid, process_name, used_gpu_memory [MiB]
+=== POST bench_ipm_final 2026-12-26T19:26:29Z ===
+index, name, driver_version, clocks.current.graphics [MHz], clocks.current.memory [MHz], power.draw [W], temperature.gpu, utilization.gpu [%]
+0, NVIDIA GeForce RTX 5090, 620.70.10, 2745 MHz, 13801 MHz, 481.31 W, 68.22, 95 %
+pid, process_name, used_gpu_memory [MiB]
+=== pre bench_ipm 2026-12-26T20:20:30Z ===
+NVIDIA GeForce RTX 5090, 195 MHz, 405 MHz, 14.69 W, 30.32, 0 %
+=== post bench_ipm 2026-12-26T20:21:15Z ===
+NVIDIA GeForce RTX 5090, 2775 MHz, 13801 MHz, 460.69 W, 50.37, 95 %
+=== pre bench_dgemm 2026-12-26T20:21:15Z ===
+NVIDIA GeForce RTX 5090, 2850 MHz, 14001 MHz, 422.13 W, 45.50, 0 %
+=== post bench_dgemm 2026-12-26T20:33:25Z ===
+NVIDIA GeForce RTX 5090, 2227 MHz, 13801 MHz, 574.96 W, 75.02, 99 %
+=== pre bench_stiff_ode 2026-12-26T20:33:25Z ===
+NVIDIA GeForce RTX 5090, 2227 MHz, 13801 MHz, 574.96 W, 75.02, 99 %
+=== post bench_stiff_ode 2026-12-26T20:50:25Z ===
+NVIDIA GeForce RTX 5090, 2842 MHz, 14001 MHz, 455.90 W, 64.20, 86 %
+=== pre bench_minimd 2026-12-26T20:50:25Z ===
+NVIDIA GeForce RTX 5090, 2842 MHz, 14001 MHz, 455.90 W, 64.20, 86 %
+=== post bench_minimd 2026-12-26T20:53:14Z ===
+NVIDIA GeForce RTX 5090, 2775 MHz, 13801 MHz, 574.72 W, 76.92, 100 %
+=== pre bench_chaotic_ode 2026-12-26T20:53:28Z ===
+NVIDIA GeForce RTX 5090, 195 MHz, 405 MHz, 19.10 W, 52.61, 0 %
+=== post bench_chaotic_ode 2026-12-26T20:59:07Z ===
+NVIDIA GeForce RTX 5090, 2842 MHz, 13801 MHz, 557.94 W, 78.20, 100 %
+=== pre bench_npb_ep 2026-12-26T20:59:07Z ===
+NVIDIA GeForce RTX 5090, 2842 MHz, 13801 MHz, 557.94 W, 78.20, 100 %
+=== post bench_npb_ep 2026-12-26T21:04:48Z ===
+NVIDIA GeForce RTX 5090, 2737 MHz, 13801 MHz, 575.06 W, 78.00, 100 %
+=== pre bench_orient2d 2026-12-26T21:04:48Z ===
+NVIDIA GeForce RTX 5090, 2737 MHz, 13801 MHz, 575.06 W, 78.00, 100 %
+=== post bench_orient2d 2026-12-26T21:07:34Z ===
+NVIDIA GeForce RTX 5090, 2865 MHz, 13801 MHz, 540.31 W, 71.52, 100 %
+=== pre bench_ops 2026-12-26T21:07:34Z ===
+NVIDIA GeForce RTX 5090, 2865 MHz, 13801 MHz, 540.31 W, 71.52, 100 %
+=== post bench_ops 2026-12-26T21:11:04Z ===
+NVIDIA GeForce RTX 5090, 2670 MHz, 14001 MHz, 575.32 W, 75.95, 93 %
