@@ -16,512 +16,740 @@
 # Log
 
 ```
-Run:  [1/171] bench_add [Device=0 Method=Native_FP64]
-Pass: Cold: 1.302351ms GPU, 1.316394ms CPU, 0.39s total GPU, 0.42s total wall, 302x 
-Pass: Batch: 1.299484ms GPU, 0.52s total GPU, 0.53s total wall, 404x
-Run:  [2/171] bench_add [Device=0 Method=DF64_48b]
-Pass: Cold: 0.421799ms GPU, 0.435708ms CPU, 0.41s total GPU, 0.49s total wall, 982x 
-Pass: Batch: 0.435361ms GPU, 0.53s total GPU, 0.53s total wall, 1213x
-Run:  [3/171] bench_add [Device=0 Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.240258ms GPU, 0.254929ms CPU, 0.11s total GPU, 0.14s total wall, 456x 
-Pass: Batch: 0.237668ms GPU, 0.52s total GPU, 0.52s total wall, 2187x
-Run:  [4/171] bench_add [Device=0 Method=TF72_72b]
-Pass: Cold: 0.967684ms GPU, 0.981953ms CPU, 0.34s total GPU, 0.37s total wall, 352x 
-Pass: Batch: 0.972263ms GPU, 0.52s total GPU, 0.52s total wall, 536x
-Run:  [5/171] bench_add [Device=0 Method=uFP64_61b]
-Pass: Cold: 0.483486ms GPU, 0.497598ms CPU, 0.26s total GPU, 0.30s total wall, 532x 
-Pass: Batch: 0.493473ms GPU, 0.52s total GPU, 0.52s total wall, 1062x
-Run:  [6/171] bench_add [Device=0 Method=uFP64_DualPipe]
-Pass: Cold: 0.380989ms GPU, 0.395209ms CPU, 0.24s total GPU, 0.29s total wall, 624x 
-Pass: Batch: 0.388135ms GPU, 0.53s total GPU, 0.53s total wall, 1353x
-Run:  [7/171] bench_add [Device=0 Method=uFP64_Exact]
-Pass: Cold: 0.875674ms GPU, 0.890167ms CPU, 0.32s total GPU, 0.35s total wall, 362x 
-Pass: Batch: 0.881814ms GPU, 0.52s total GPU, 0.52s total wall, 592x
-Run:  [8/171] bench_add [Device=0 Method=uFP64_Exact_Pure]
-Pass: Cold: 0.878375ms GPU, 0.892260ms CPU, 0.30s total GPU, 0.33s total wall, 344x 
-Pass: Batch: 0.884206ms GPU, 0.52s total GPU, 0.52s total wall, 589x
-Run:  [9/171] bench_add [Device=0 Method=SoftFloat]
-Pass: Cold: 2.153586ms GPU, 2.167546ms CPU, 0.73s total GPU, 0.76s total wall, 340x 
-Pass: Batch: 2.154622ms GPU, 0.73s total GPU, 0.73s total wall, 340x
-Run:  [10/171] bench_add [Device=0 Method=Mesa_float64]
-Pass: Cold: 2.183230ms GPU, 2.197156ms CPU, 0.90s total GPU, 0.93s total wall, 410x 
-Pass: Batch: 2.181510ms GPU, 0.89s total GPU, 0.89s total wall, 410x
-Run:  [11/171] bench_add [Device=0 Method=uFP64_Exact_DualPipe]
-Pass: Cold: 0.437509ms GPU, 0.451026ms CPU, 0.37s total GPU, 0.43s total wall, 838x 
-Pass: Batch: 0.449823ms GPU, 0.53s total GPU, 0.53s total wall, 1172x
-Run:  [12/171] bench_add [Device=0 Method=BFP64_58b]
-Pass: Cold: 0.040960ms GPU, 0.054256ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
-Pass: Batch: 0.039727ms GPU, 1.49s total GPU, 1.49s total wall, 37494x
-Run:  [13/171] bench_add [Device=0 Method=CCCL_fp64emu_mid]
-Pass: Cold: 1.136954ms GPU, 1.150488ms CPU, 0.40s total GPU, 0.43s total wall, 356x 
-Pass: Batch: 1.144021ms GPU, 0.52s total GPU, 0.52s total wall, 456x
-Run:  [14/171] bench_add [Device=0 Method=CCCL_fp64emu_high]
-Pass: Cold: 1.999734ms GPU, 2.013497ms CPU, 0.92s total GPU, 0.96s total wall, 460x 
-Pass: Batch: 2.005214ms GPU, 0.92s total GPU, 0.92s total wall, 460x
-Run:  [15/171] bench_add [Device=0 Method=CCCL_fp64emu_unp_mid]
-Pass: Cold: 0.922109ms GPU, 0.935827ms CPU, 0.30s total GPU, 0.32s total wall, 322x 
-Pass: Batch: 0.928859ms GPU, 0.52s total GPU, 0.52s total wall, 563x
-Run:  [16/171] bench_add [Device=0 Method=CCCL_fp64emu_unp_high]
-Pass: Cold: 1.303370ms GPU, 1.317320ms CPU, 0.46s total GPU, 0.49s total wall, 352x 
-Pass: Batch: 1.309460ms GPU, 0.52s total GPU, 0.52s total wall, 399x
-Run:  [17/171] bench_mul [Device=0 Method=Native_FP64]
-Pass: Cold: 1.310635ms GPU, 1.324342ms CPU, 0.38s total GPU, 0.40s total wall, 290x 
-Pass: Batch: 1.306330ms GPU, 0.52s total GPU, 0.52s total wall, 401x
-Run:  [18/171] bench_mul [Device=0 Method=DF64_48b]
-Pass: Cold: 0.157680ms GPU, 0.171479ms CPU, 0.05s total GPU, 0.08s total wall, 338x 
-Pass: Batch: 0.160698ms GPU, 0.52s total GPU, 0.52s total wall, 3260x
-Run:  [19/171] bench_mul [Device=0 Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.178261ms GPU, 0.192253ms CPU, 0.04s total GPU, 0.06s total wall, 228x 
-Pass: Batch: 0.179554ms GPU, 0.52s total GPU, 0.52s total wall, 2895x
-Run:  [20/171] bench_mul [Device=0 Method=TF72_72b]
-Pass: Cold: 1.100945ms GPU, 1.114570ms CPU, 0.62s total GPU, 0.66s total wall, 562x 
-Pass: Batch: 1.106689ms GPU, 0.62s total GPU, 0.62s total wall, 562x
-Run:  [21/171] bench_mul [Device=0 Method=TF64_Anchored]
-Pass: Cold: 0.532420ms GPU, 0.545976ms CPU, 0.27s total GPU, 0.30s total wall, 498x 
-Pass: Batch: 0.541835ms GPU, 0.53s total GPU, 0.53s total wall, 978x
-Run:  [22/171] bench_mul [Device=0 Method=TF64_DualPipe]
-Pass: Cold: 0.280071ms GPU, 0.293979ms CPU, 0.13s total GPU, 0.17s total wall, 468x 
-Pass: Batch: 0.286761ms GPU, 0.53s total GPU, 0.53s total wall, 1847x
-Run:  [23/171] bench_mul [Device=0 Method=uFP64_61b]
-Pass: Cold: 0.361992ms GPU, 0.375536ms CPU, 0.12s total GPU, 0.15s total wall, 332x 
-Pass: Batch: 0.366140ms GPU, 0.52s total GPU, 0.52s total wall, 1428x
-Run:  [24/171] bench_mul [Device=0 Method=uFP64_DualPipe]
-Pass: Cold: 0.352312ms GPU, 0.366367ms CPU, 0.01s total GPU, 0.02s total wall, 36x 
-Pass: Batch: 0.349926ms GPU, 0.52s total GPU, 0.52s total wall, 1472x
-Run:  [25/171] bench_mul [Device=0 Method=uFP64_Exact]
-Pass: Cold: 0.787977ms GPU, 0.801644ms CPU, 0.26s total GPU, 0.28s total wall, 328x 
-Pass: Batch: 0.793480ms GPU, 0.52s total GPU, 0.52s total wall, 657x
-Run:  [26/171] bench_mul [Device=0 Method=uFP64_Exact_Pure]
-Pass: Cold: 0.790633ms GPU, 0.804397ms CPU, 0.26s total GPU, 0.28s total wall, 324x 
-Pass: Batch: 0.796144ms GPU, 0.52s total GPU, 0.52s total wall, 654x
-Run:  [27/171] bench_mul [Device=0 Method=SoftFloat]
-Pass: Cold: 1.966771ms GPU, 1.980363ms CPU, 0.98s total GPU, 1.02s total wall, 498x 
-Pass: Batch: 1.971017ms GPU, 0.98s total GPU, 0.98s total wall, 498x
-Run:  [28/171] bench_mul [Device=0 Method=Mesa_float64]
-Pass: Cold: 2.038314ms GPU, 2.052086ms CPU, 0.68s total GPU, 0.71s total wall, 336x 
-Pass: Batch: 2.038665ms GPU, 0.68s total GPU, 0.69s total wall, 336x
-Run:  [29/171] bench_mul [Device=0 Method=uFP64_Exact_DualPipe]
-Pass: Cold: 0.393176ms GPU, 0.406973ms CPU, 0.12s total GPU, 0.14s total wall, 300x 
-Pass: Batch: 0.400439ms GPU, 0.53s total GPU, 0.53s total wall, 1319x
-Run:  [30/171] bench_mul [Device=0 Method=BFP64_58b]
-Pass: Cold: 0.305328ms GPU, 0.319099ms CPU, 0.06s total GPU, 0.08s total wall, 206x 
-Pass: Batch: 0.301698ms GPU, 0.51s total GPU, 0.51s total wall, 1704x
-Run:  [31/171] bench_mul [Device=0 Method=BFP64_DualPipe]
-Pass: Cold: 0.380272ms GPU, 0.393848ms CPU, 0.42s total GPU, 0.50s total wall, 1096x 
-Pass: Batch: 0.376796ms GPU, 0.52s total GPU, 0.52s total wall, 1373x
-Run:  [32/171] bench_mul [Device=0 Method=CCCL_fp64emu_mid]
-Pass: Cold: 0.774936ms GPU, 0.788665ms CPU, 0.29s total GPU, 0.32s total wall, 380x 
-Pass: Batch: 0.778935ms GPU, 0.52s total GPU, 0.52s total wall, 666x
-Run:  [33/171] bench_mul [Device=0 Method=CCCL_fp64emu_high]
-Pass: Cold: 1.904029ms GPU, 1.917752ms CPU, 1.35s total GPU, 1.41s total wall, 710x 
-Pass: Batch: 1.911062ms GPU, 1.36s total GPU, 1.36s total wall, 710x
-Run:  [34/171] bench_mul [Device=0 Method=CCCL_fp64emu_unp_mid]
-Pass: Cold: 0.459203ms GPU, 0.473024ms CPU, 0.17s total GPU, 0.20s total wall, 364x 
-Pass: Batch: 0.460915ms GPU, 0.52s total GPU, 0.52s total wall, 1127x
-Run:  [35/171] bench_mul [Device=0 Method=CCCL_fp64emu_unp_high]
-Pass: Cold: 0.894878ms GPU, 0.908485ms CPU, 0.27s total GPU, 0.30s total wall, 306x 
-Pass: Batch: 0.901351ms GPU, 0.52s total GPU, 0.52s total wall, 580x
-Run:  [36/171] bench_fma [Device=0 Method=Native_FP64]
-Pass: Cold: 1.311003ms GPU, 1.324653ms CPU, 0.40s total GPU, 0.42s total wall, 304x 
-Pass: Batch: 1.306660ms GPU, 0.52s total GPU, 0.52s total wall, 401x
-Run:  [37/171] bench_fma [Device=0 Method=DF64_Kouya26_48b]
-Pass: Cold: 0.367641ms GPU, 0.381183ms CPU, 0.36s total GPU, 0.43s total wall, 966x 
-Pass: Batch: 0.379880ms GPU, 0.53s total GPU, 0.53s total wall, 1389x
-Run:  [38/171] bench_fma [Device=0 Method=DF64_Opt_48b]
-Pass: Cold: 0.347806ms GPU, 0.361334ms CPU, 0.19s total GPU, 0.24s total wall, 556x 
-Pass: Batch: 0.352456ms GPU, 0.53s total GPU, 0.53s total wall, 1498x
-Run:  [39/171] bench_fma [Device=0 Method=DF64_Lazy_48b]
-Pass: Cold: 0.214767ms GPU, 0.228401ms CPU, 0.10s total GPU, 0.13s total wall, 452x 
-Pass: Batch: 0.218410ms GPU, 0.53s total GPU, 0.53s total wall, 2425x
-Run:  [40/171] bench_fma [Device=0 Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.329368ms GPU, 0.343248ms CPU, 0.16s total GPU, 0.20s total wall, 492x 
-Pass: Batch: 0.331686ms GPU, 0.54s total GPU, 0.54s total wall, 1638x
-Run:  [41/171] bench_fma [Device=0 Method=CCCL_fp32mp2_low]
-Pass: Cold: 0.293402ms GPU, 0.307009ms CPU, 0.11s total GPU, 0.14s total wall, 374x 
-Pass: Batch: 0.299604ms GPU, 0.53s total GPU, 0.53s total wall, 1762x
-Run:  [42/171] bench_fma [Device=0 Method=TF72_Kouya26_72b]
-Pass: Cold: 1.612978ms GPU, 1.626735ms CPU, 0.63s total GPU, 0.66s total wall, 388x 
-Pass: Batch: 1.623985ms GPU, 0.63s total GPU, 0.63s total wall, 388x
-Run:  [43/171] bench_fma [Device=0 Method=uFP64_61b]
-Pass: Cold: 0.860523ms GPU, 0.874157ms CPU, 0.52s total GPU, 0.57s total wall, 608x 
-Pass: Batch: 0.872170ms GPU, 0.53s total GPU, 0.53s total wall, 608x
-Run:  [44/171] bench_fma [Device=0 Method=uFP64_DualPipe]
-Pass: Cold: 0.738905ms GPU, 0.752684ms CPU, 0.23s total GPU, 0.26s total wall, 318x 
-Pass: Batch: 0.745388ms GPU, 0.52s total GPU, 0.52s total wall, 704x
-Run:  [45/171] bench_fma [Device=0 Method=uFP64_Exact]
-Pass: Cold: 1.274808ms GPU, 1.288483ms CPU, 0.43s total GPU, 0.45s total wall, 334x 
-Pass: Batch: 1.281662ms GPU, 0.52s total GPU, 0.52s total wall, 409x
-Run:  [46/171] bench_fma [Device=0 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.266092ms GPU, 1.279863ms CPU, 0.40s total GPU, 0.42s total wall, 312x 
-Pass: Batch: 1.272395ms GPU, 0.52s total GPU, 0.52s total wall, 412x
-Run:  [47/171] bench_fma [Device=0 Method=SoftFloat]
-Pass: Cold: 3.538002ms GPU, 3.551799ms CPU, 1.15s total GPU, 1.17s total wall, 324x 
-Pass: Batch: 3.538707ms GPU, 1.15s total GPU, 1.15s total wall, 324x
-Run:  [48/171] bench_fma [Device=0 Method=uFP64_Exact_DualPipe]
-Pass: Cold: 0.731292ms GPU, 0.745192ms CPU, 0.31s total GPU, 0.35s total wall, 430x 
-Pass: Batch: 0.739011ms GPU, 0.52s total GPU, 0.52s total wall, 708x
-Run:  [49/171] bench_fma [Device=0 Method=BFP64_SplitAcc_58b]
-Pass: Cold: 0.241757ms GPU, 0.255236ms CPU, 0.01s total GPU, 0.01s total wall, 22x 
-Pass: Batch: 0.238363ms GPU, 0.51s total GPU, 0.51s total wall, 2149x
-Run:  [50/171] bench_fma [Device=0 Method=BFP64_DualPipe]
-Pass: Cold: 0.488564ms GPU, 0.502303ms CPU, 0.25s total GPU, 0.29s total wall, 512x 
-Pass: Batch: 0.489861ms GPU, 0.52s total GPU, 0.52s total wall, 1065x
-Run:  [51/171] bench_fma [Device=0 Method=TC_FP64_MMA_S8]
-Pass: Cold: 0.145045ms GPU, 0.158148ms CPU, 0.01s total GPU, 0.02s total wall, 96x 
-Pass: Batch: 0.140613ms GPU, 0.51s total GPU, 0.51s total wall, 3622x
-Run:  [52/171] bench_fma [Device=0 Method=Ozaki2_CRT_S8]
-Pass: Cold: 0.143360ms GPU, 0.157236ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
-Pass: Batch: 0.142287ms GPU, 0.51s total GPU, 0.51s total wall, 3602x
-Run:  [53/171] bench_fma [Device=0 Method=Ozaki2_DualPipe]
-Pass: Cold: 0.075775ms GPU, 0.088780ms CPU, 0.00s total GPU, 0.01s total wall, 40x 
-Pass: Batch: 0.072660ms GPU, 1.50s total GPU, 1.50s total wall, 20583x
-Run:  [54/171] bench_fma [Device=0 Method=TriPipe_TC_BFP_Native]
-Pass: Cold: 0.413696ms GPU, 0.427451ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
-Pass: Batch: 0.409832ms GPU, 0.52s total GPU, 0.52s total wall, 1263x
-Run:  [55/171] bench_fma [Device=0 Method=CCCL_fp64emu_mid_mad]
-Pass: Cold: 2.437285ms GPU, 2.451006ms CPU, 0.91s total GPU, 0.94s total wall, 374x 
-Pass: Batch: 2.448200ms GPU, 0.92s total GPU, 0.92s total wall, 374x
-Run:  [56/171] bench_fma [Device=0 Method=CCCL_fp64emu_high_fma]
-Pass: Cold: 4.270508ms GPU, 4.284225ms CPU, 1.30s total GPU, 1.32s total wall, 304x 
-Pass: Batch: 4.274685ms GPU, 1.30s total GPU, 1.30s total wall, 304x
-Run:  [57/171] bench_fma [Device=0 Method=CCCL_fp64emu_unp_mid_mad]
-Pass: Cold: 1.354760ms GPU, 1.368371ms CPU, 0.41s total GPU, 0.43s total wall, 300x 
-Pass: Batch: 1.360633ms GPU, 0.53s total GPU, 0.53s total wall, 386x
-Run:  [58/171] bench_fma [Device=0 Method=CCCL_fp64emu_unp_mid_fma]
-Pass: Cold: 3.221051ms GPU, 3.234880ms CPU, 1.00s total GPU, 1.03s total wall, 312x 
-Pass: Batch: 3.224980ms GPU, 1.01s total GPU, 1.01s total wall, 312x
-Run:  [59/171] bench_fma [Device=0 Method=CCCL_fp64emu_unp_high_fma]
-Pass: Cold: 3.220224ms GPU, 3.233945ms CPU, 1.16s total GPU, 1.19s total wall, 360x 
-Pass: Batch: 3.224152ms GPU, 1.16s total GPU, 1.16s total wall, 360x
-Run:  [60/171] bench_div_sqrt [Device=0 Op=div Method=Native_FP64]
-Pass: Cold: 2.445660ms GPU, 2.459397ms CPU, 0.73s total GPU, 0.76s total wall, 300x 
-Pass: Batch: 2.440851ms GPU, 0.73s total GPU, 0.73s total wall, 300x
-Run:  [61/171] bench_div_sqrt [Device=0 Op=sqrt Method=Native_FP64]
-Pass: Cold: 2.452320ms GPU, 2.465843ms CPU, 0.75s total GPU, 0.77s total wall, 306x 
-Pass: Batch: 2.449957ms GPU, 0.75s total GPU, 0.75s total wall, 306x
-Run:  [62/171] bench_div_sqrt [Device=0 Op=rsqrt Method=Native_FP64]
-Pass: Cold: 1.920439ms GPU, 1.934790ms CPU, 0.62s total GPU, 0.64s total wall, 322x 
-Pass: Batch: 1.917739ms GPU, 0.62s total GPU, 0.62s total wall, 322x
-Run:  [63/171] bench_div_sqrt [Device=0 Op=div Method=DF64_Opt_48b]
-Pass: Cold: 0.090112ms GPU, 0.103400ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
-Pass: Batch: 0.095837ms GPU, 0.54s total GPU, 0.54s total wall, 5685x
-Run:  [64/171] bench_div_sqrt [Device=0 Op=sqrt Method=DF64_Opt_48b]
+Run:  [1/247] bench_add [Device=0 Method=Native_FP64]
+Pass: Cold: 1.308829ms GPU, 1.322677ms CPU, 0.03s total GPU, 0.04s total wall, 26x 
+Pass: Batch: 1.306310ms GPU, 0.52s total GPU, 0.52s total wall, 401x
+Run:  [2/247] bench_add [Device=0 Method=DF64_48b]
+Pass: Cold: 0.423591ms GPU, 0.437541ms CPU, 0.36s total GPU, 0.42s total wall, 846x 
+Pass: Batch: 0.438223ms GPU, 0.53s total GPU, 0.53s total wall, 1204x
+Run:  [3/247] bench_add [Device=0 Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.240804ms GPU, 0.255116ms CPU, 0.09s total GPU, 0.12s total wall, 368x 
+Pass: Batch: 0.239815ms GPU, 0.52s total GPU, 0.52s total wall, 2183x
+Run:  [4/247] bench_add [Device=0 Method=TF72_72b]
+Pass: Cold: 0.971176ms GPU, 0.988380ms CPU, 0.40s total GPU, 0.44s total wall, 414x 
+Pass: Batch: 0.977272ms GPU, 0.52s total GPU, 0.52s total wall, 531x
+Run:  [5/247] bench_add [Device=0 Method=uFP64_61b]
+Pass: Cold: 0.486585ms GPU, 0.500295ms CPU, 0.32s total GPU, 0.37s total wall, 654x 
+Pass: Batch: 0.496521ms GPU, 0.53s total GPU, 0.53s total wall, 1060x
+Run:  [6/247] bench_add [Device=0 Method=uFP64_DualPipe]
+Pass: Cold: 0.383011ms GPU, 0.397229ms CPU, 0.13s total GPU, 0.15s total wall, 330x 
+Pass: Batch: 0.390238ms GPU, 0.53s total GPU, 0.53s total wall, 1363x
+Run:  [7/247] bench_add [Device=0 Method=uFP64_Exact]
+Pass: Cold: 0.880407ms GPU, 0.894743ms CPU, 0.27s total GPU, 0.29s total wall, 306x 
+Pass: Batch: 0.886680ms GPU, 0.52s total GPU, 0.52s total wall, 589x
+Run:  [8/247] bench_add [Device=0 Method=uFP64_Exact_Pure]
+Pass: Cold: 0.882852ms GPU, 0.896487ms CPU, 0.31s total GPU, 0.34s total wall, 352x 
+Pass: Batch: 0.889194ms GPU, 0.52s total GPU, 0.52s total wall, 588x
+Run:  [9/247] bench_add [Device=0 Method=SoftFloat]
+Pass: Cold: 2.163369ms GPU, 2.177360ms CPU, 0.73s total GPU, 0.76s total wall, 338x 
+Pass: Batch: 2.163703ms GPU, 0.73s total GPU, 0.73s total wall, 338x
+Run:  [10/247] bench_add [Device=0 Method=Mesa_float64]
+Pass: Cold: 2.186249ms GPU, 2.200173ms CPU, 0.97s total GPU, 1.00s total wall, 442x 
+Pass: Batch: 2.184778ms GPU, 0.97s total GPU, 0.97s total wall, 442x
+Run:  [11/247] bench_add [Device=0 Method=uFP64_Exact_DualPipe]
+Pass: Cold: 0.442733ms GPU, 0.456234ms CPU, 0.23s total GPU, 0.27s total wall, 528x 
+Pass: Batch: 0.452327ms GPU, 0.53s total GPU, 0.53s total wall, 1169x
+Run:  [12/247] bench_add [Device=0 Method=BFP64_58b]
+Pass: Cold: 0.040960ms GPU, 0.054102ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
+Pass: Batch: 0.039923ms GPU, 0.50s total GPU, 0.50s total wall, 12584x
+Run:  [13/247] bench_add [Device=0 Method=CCCL_fp64emu_mid]
+Pass: Cold: 1.143642ms GPU, 1.157124ms CPU, 0.43s total GPU, 0.45s total wall, 372x 
+Pass: Batch: 1.150872ms GPU, 0.52s total GPU, 0.52s total wall, 453x
+Run:  [14/247] bench_add [Device=0 Method=CCCL_fp64emu_high]
+Pass: Cold: 2.007564ms GPU, 2.021283ms CPU, 0.88s total GPU, 0.91s total wall, 436x 
+Pass: Batch: 2.013534ms GPU, 0.88s total GPU, 0.88s total wall, 436x
+Run:  [15/247] bench_add [Device=0 Method=CCCL_fp64emu_unp_mid]
+Pass: Cold: 0.926021ms GPU, 0.939700ms CPU, 0.33s total GPU, 0.36s total wall, 356x 
+Pass: Batch: 0.932283ms GPU, 0.52s total GPU, 0.52s total wall, 562x
+Run:  [16/247] bench_add [Device=0 Method=CCCL_fp64emu_unp_high]
+Pass: Cold: 1.310370ms GPU, 1.324105ms CPU, 0.43s total GPU, 0.46s total wall, 328x 
+Pass: Batch: 1.317348ms GPU, 0.52s total GPU, 0.52s total wall, 396x
+Run:  [17/247] bench_mul [Device=0 Method=Native_FP64]
+Pass: Cold: 1.311521ms GPU, 1.324823ms CPU, 0.41s total GPU, 0.43s total wall, 312x 
+Pass: Batch: 1.306409ms GPU, 0.52s total GPU, 0.52s total wall, 401x
+Run:  [18/247] bench_mul [Device=0 Method=DF64_48b]
+Pass: Cold: 0.157783ms GPU, 0.171213ms CPU, 0.07s total GPU, 0.11s total wall, 474x 
+Pass: Batch: 0.161356ms GPU, 0.52s total GPU, 0.52s total wall, 3241x
+Run:  [19/247] bench_mul [Device=0 Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.178303ms GPU, 0.191404ms CPU, 0.03s total GPU, 0.04s total wall, 176x 
+Pass: Batch: 0.180383ms GPU, 0.52s total GPU, 0.52s total wall, 2893x
+Run:  [20/247] bench_mul [Device=0 Method=TF72_72b]
+Pass: Cold: 1.105694ms GPU, 1.119285ms CPU, 0.46s total GPU, 0.50s total wall, 420x 
+Pass: Batch: 1.110657ms GPU, 0.53s total GPU, 0.53s total wall, 473x
+Run:  [21/247] bench_mul [Device=0 Method=TF64_Anchored]
+Pass: Cold: 0.546816ms GPU, 0.560817ms CPU, 0.01s total GPU, 0.01s total wall, 10x 
+Pass: Batch: 0.542729ms GPU, 0.51s total GPU, 0.51s total wall, 940x
+Run:  [22/247] bench_mul [Device=0 Method=TF64_DualPipe]
+Pass: Cold: 0.281001ms GPU, 0.294612ms CPU, 0.11s total GPU, 0.14s total wall, 386x 
+Pass: Batch: 0.287677ms GPU, 0.54s total GPU, 0.54s total wall, 1863x
+Run:  [23/247] bench_mul [Device=0 Method=uFP64_61b]
+Pass: Cold: 0.362681ms GPU, 0.376619ms CPU, 0.13s total GPU, 0.15s total wall, 352x 
+Pass: Batch: 0.368001ms GPU, 0.53s total GPU, 0.53s total wall, 1431x
+Run:  [24/247] bench_mul [Device=0 Method=uFP64_DualPipe]
+Pass: Cold: 0.352349ms GPU, 0.365670ms CPU, 0.01s total GPU, 0.01s total wall, 22x 
+Pass: Batch: 0.351039ms GPU, 0.52s total GPU, 0.52s total wall, 1477x
+Run:  [25/247] bench_mul [Device=0 Method=uFP64_Exact]
+Pass: Cold: 0.790527ms GPU, 0.804057ms CPU, 0.26s total GPU, 0.28s total wall, 328x 
+Pass: Batch: 0.796280ms GPU, 0.52s total GPU, 0.52s total wall, 658x
+Run:  [26/247] bench_mul [Device=0 Method=uFP64_Exact_Pure]
+Pass: Cold: 0.793219ms GPU, 0.806737ms CPU, 0.37s total GPU, 0.41s total wall, 472x 
+Pass: Batch: 0.799040ms GPU, 0.52s total GPU, 0.52s total wall, 654x
+Run:  [27/247] bench_mul [Device=0 Method=SoftFloat]
+Pass: Cold: 1.973147ms GPU, 1.986672ms CPU, 0.72s total GPU, 0.75s total wall, 364x 
+Pass: Batch: 1.977147ms GPU, 0.72s total GPU, 0.72s total wall, 364x
+Run:  [28/247] bench_mul [Device=0 Method=Mesa_float64]
+Pass: Cold: 2.044097ms GPU, 2.057743ms CPU, 0.67s total GPU, 0.69s total wall, 326x 
+Pass: Batch: 2.045371ms GPU, 0.67s total GPU, 0.67s total wall, 326x
+Run:  [29/247] bench_mul [Device=0 Method=uFP64_Exact_DualPipe]
+Pass: Cold: 0.394521ms GPU, 0.408052ms CPU, 0.16s total GPU, 0.19s total wall, 394x 
+Pass: Batch: 0.401823ms GPU, 0.53s total GPU, 0.53s total wall, 1316x
+Run:  [30/247] bench_mul [Device=0 Method=BFP64_58b]
+Pass: Cold: 0.317970ms GPU, 0.331746ms CPU, 0.06s total GPU, 0.07s total wall, 176x 
+Pass: Batch: 0.322768ms GPU, 0.52s total GPU, 0.52s total wall, 1615x
+Run:  [31/247] bench_mul [Device=0 Method=BFP64_DualPipe]
+Pass: Cold: 0.385116ms GPU, 0.398709ms CPU, 0.01s total GPU, 0.01s total wall, 22x 
+Pass: Batch: 0.380766ms GPU, 0.51s total GPU, 0.51s total wall, 1348x
+Run:  [32/247] bench_mul [Device=0 Method=CCCL_fp64emu_mid]
+Pass: Cold: 0.777707ms GPU, 0.791306ms CPU, 0.26s total GPU, 0.29s total wall, 338x 
+Pass: Batch: 0.782654ms GPU, 0.52s total GPU, 0.52s total wall, 664x
+Run:  [33/247] bench_mul [Device=0 Method=CCCL_fp64emu_high]
+Pass: Cold: 1.910101ms GPU, 1.923538ms CPU, 0.58s total GPU, 0.61s total wall, 306x 
+Pass: Batch: 1.915486ms GPU, 0.59s total GPU, 0.59s total wall, 306x
+Run:  [34/247] bench_mul [Device=0 Method=CCCL_fp64emu_unp_mid]
+Pass: Cold: 0.460836ms GPU, 0.475300ms CPU, 0.03s total GPU, 0.03s total wall, 58x 
+Pass: Batch: 0.462353ms GPU, 0.52s total GPU, 0.52s total wall, 1124x
+Run:  [35/247] bench_mul [Device=0 Method=CCCL_fp64emu_unp_high]
+Pass: Cold: 0.897133ms GPU, 0.910624ms CPU, 0.44s total GPU, 0.48s total wall, 496x 
+Pass: Batch: 0.904444ms GPU, 0.52s total GPU, 0.52s total wall, 577x
+Run:  [36/247] bench_fma [Device=0 Method=Native_FP64]
+Pass: Cold: 1.312199ms GPU, 1.325723ms CPU, 0.43s total GPU, 0.45s total wall, 324x 
+Pass: Batch: 1.306803ms GPU, 0.52s total GPU, 0.52s total wall, 401x
+Run:  [37/247] bench_fma [Device=0 Method=DF64_Kouya26_48b]
+Pass: Cold: 0.367957ms GPU, 0.381450ms CPU, 0.34s total GPU, 0.41s total wall, 916x 
+Pass: Batch: 0.380710ms GPU, 0.53s total GPU, 0.53s total wall, 1382x
+Run:  [38/247] bench_fma [Device=0 Method=DF64_Opt_48b]
+Pass: Cold: 0.348772ms GPU, 0.362241ms CPU, 0.16s total GPU, 0.19s total wall, 458x 
+Pass: Batch: 0.353487ms GPU, 0.53s total GPU, 0.53s total wall, 1486x
+Run:  [39/247] bench_fma [Device=0 Method=DF64_Lazy_48b]
+Pass: Cold: 0.214821ms GPU, 0.228233ms CPU, 0.10s total GPU, 0.13s total wall, 458x 
+Pass: Batch: 0.219009ms GPU, 0.53s total GPU, 0.53s total wall, 2430x
+Run:  [40/247] bench_fma [Device=0 Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.329354ms GPU, 0.343006ms CPU, 0.16s total GPU, 0.20s total wall, 498x 
+Pass: Batch: 0.332730ms GPU, 0.52s total GPU, 0.52s total wall, 1576x
+Run:  [41/247] bench_fma [Device=0 Method=CCCL_fp32mp2_low]
+Pass: Cold: 0.293582ms GPU, 0.307224ms CPU, 0.11s total GPU, 0.14s total wall, 370x 
+Pass: Batch: 0.300383ms GPU, 0.53s total GPU, 0.53s total wall, 1766x
+Run:  [42/247] bench_fma [Device=0 Method=TF72_Kouya26_72b]
+Pass: Cold: 1.617303ms GPU, 1.630874ms CPU, 0.61s total GPU, 0.64s total wall, 380x 
+Pass: Batch: 1.630782ms GPU, 0.62s total GPU, 0.62s total wall, 380x
+Run:  [43/247] bench_fma [Device=0 Method=uFP64_61b]
+Pass: Cold: 0.863134ms GPU, 0.876573ms CPU, 0.51s total GPU, 0.56s total wall, 592x 
+Pass: Batch: 0.874392ms GPU, 0.52s total GPU, 0.52s total wall, 599x
+Run:  [44/247] bench_fma [Device=0 Method=uFP64_DualPipe]
+Pass: Cold: 0.740669ms GPU, 0.754251ms CPU, 0.27s total GPU, 0.29s total wall, 360x 
+Pass: Batch: 0.747170ms GPU, 0.52s total GPU, 0.52s total wall, 702x
+Run:  [45/247] bench_fma [Device=0 Method=uFP64_Exact]
+Pass: Cold: 1.278016ms GPU, 1.291487ms CPU, 0.43s total GPU, 0.46s total wall, 340x 
+Pass: Batch: 1.284779ms GPU, 0.52s total GPU, 0.52s total wall, 408x
+Run:  [46/247] bench_fma [Device=0 Method=uFP64_Exact_Pure]
+Pass: Cold: 1.268424ms GPU, 1.282108ms CPU, 0.42s total GPU, 0.45s total wall, 334x 
+Pass: Batch: 1.275114ms GPU, 0.53s total GPU, 0.53s total wall, 412x
+Run:  [47/247] bench_fma [Device=0 Method=SoftFloat]
+Pass: Cold: 3.543876ms GPU, 3.557365ms CPU, 1.18s total GPU, 1.20s total wall, 332x 
+Pass: Batch: 3.545137ms GPU, 1.18s total GPU, 1.18s total wall, 332x
+Run:  [48/247] bench_fma [Device=0 Method=uFP64_Exact_DualPipe]
+Pass: Cold: 0.732398ms GPU, 0.746020ms CPU, 0.31s total GPU, 0.34s total wall, 420x 
+Pass: Batch: 0.740513ms GPU, 0.52s total GPU, 0.52s total wall, 706x
+Run:  [49/247] bench_fma [Device=0 Method=BFP64_SplitAcc_58b]
+Pass: Cold: 0.241762ms GPU, 0.254876ms CPU, 0.01s total GPU, 0.01s total wall, 42x 
+Pass: Batch: 0.238691ms GPU, 0.51s total GPU, 0.51s total wall, 2146x
+Run:  [50/247] bench_fma [Device=0 Method=BFP64_DualPipe]
+Pass: Cold: 0.491520ms GPU, 0.504809ms CPU, 0.00s total GPU, 0.01s total wall, 10x 
+Pass: Batch: 0.491272ms GPU, 0.52s total GPU, 0.52s total wall, 1059x
+Run:  [51/247] bench_fma [Device=0 Method=TC_FP64_MMA_S8]
+Pass: Cold: 0.145163ms GPU, 0.159655ms CPU, 0.01s total GPU, 0.02s total wall, 100x 
+Pass: Batch: 0.140937ms GPU, 0.51s total GPU, 0.51s total wall, 3638x
+Run:  [52/247] bench_fma [Device=0 Method=Ozaki2_CRT_S8]
+Pass: Cold: 0.143360ms GPU, 0.157308ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
+Pass: Batch: 0.142220ms GPU, 0.51s total GPU, 0.51s total wall, 3621x
+Run:  [53/247] bench_fma [Device=0 Method=Ozaki2_DualPipe]
+Pass: Cold: 0.075776ms GPU, 0.089114ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
+Pass: Batch: 0.072657ms GPU, 1.49s total GPU, 1.49s total wall, 20532x
+Run:  [54/247] bench_fma [Device=0 Method=TriPipe_TC_BFP_Native]
+Pass: Cold: 0.415942ms GPU, 0.429835ms CPU, 0.02s total GPU, 0.03s total wall, 52x 
+Pass: Batch: 0.410938ms GPU, 0.51s total GPU, 0.51s total wall, 1250x
+Run:  [55/247] bench_fma [Device=0 Method=CCCL_fp64emu_mid_mad]
+Pass: Cold: 2.440611ms GPU, 2.454279ms CPU, 0.83s total GPU, 0.86s total wall, 342x 
+Pass: Batch: 2.451827ms GPU, 0.84s total GPU, 0.84s total wall, 342x
+Run:  [56/247] bench_fma [Device=0 Method=CCCL_fp64emu_high_fma]
+Pass: Cold: 4.275994ms GPU, 4.289571ms CPU, 1.60s total GPU, 1.63s total wall, 374x 
+Pass: Batch: 4.281695ms GPU, 1.60s total GPU, 1.60s total wall, 374x
+Run:  [57/247] bench_fma [Device=0 Method=CCCL_fp64emu_unp_mid_mad]
+Pass: Cold: 1.356216ms GPU, 1.369694ms CPU, 0.50s total GPU, 0.53s total wall, 372x 
+Pass: Batch: 1.362548ms GPU, 0.52s total GPU, 0.52s total wall, 385x
+Run:  [58/247] bench_fma [Device=0 Method=CCCL_fp64emu_unp_mid_fma]
+Pass: Cold: 3.226959ms GPU, 3.240691ms CPU, 1.06s total GPU, 1.09s total wall, 330x 
+Pass: Batch: 3.230971ms GPU, 1.07s total GPU, 1.07s total wall, 330x
+Run:  [59/247] bench_fma [Device=0 Method=CCCL_fp64emu_unp_high_fma]
+Pass: Cold: 3.224865ms GPU, 3.238374ms CPU, 1.75s total GPU, 1.79s total wall, 542x 
+Pass: Batch: 3.229482ms GPU, 1.75s total GPU, 1.75s total wall, 542x
+Run:  [60/247] bench_div_sqrt [Device=0 Op=div Method=Native_FP64]
+Pass: Cold: 2.446723ms GPU, 2.460281ms CPU, 0.74s total GPU, 0.76s total wall, 302x 
+Pass: Batch: 2.440982ms GPU, 0.74s total GPU, 0.74s total wall, 302x
+Run:  [61/247] bench_div_sqrt [Device=0 Op=sqrt Method=Native_FP64]
+Pass: Cold: 2.453012ms GPU, 2.466390ms CPU, 0.92s total GPU, 0.95s total wall, 374x 
+Pass: Batch: 2.450479ms GPU, 0.92s total GPU, 0.92s total wall, 374x
+Run:  [62/247] bench_div_sqrt [Device=0 Op=rsqrt Method=Native_FP64]
+Pass: Cold: 1.583104ms GPU, 1.597053ms CPU, 0.02s total GPU, 0.02s total wall, 10x 
+Pass: Batch: 1.580282ms GPU, 0.52s total GPU, 0.52s total wall, 332x
+Run:  [63/247] bench_div_sqrt [Device=0 Op=div Method=DF64_Opt_48b]
+Pass: Cold: 0.090127ms GPU, 0.103683ms CPU, 0.03s total GPU, 0.05s total wall, 320x 
+Pass: Batch: 0.096288ms GPU, 0.55s total GPU, 0.55s total wall, 5665x
+Run:  [64/247] bench_div_sqrt [Device=0 Op=sqrt Method=DF64_Opt_48b]
 Skip: N/A
-Run:  [65/171] bench_div_sqrt [Device=0 Op=rsqrt Method=DF64_Opt_48b]
+Run:  [65/247] bench_div_sqrt [Device=0 Op=rsqrt Method=DF64_Opt_48b]
 Skip: N/A
-Run:  [66/171] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.094095ms GPU, 0.108190ms CPU, 0.04s total GPU, 0.08s total wall, 476x 
-Pass: Batch: 0.097424ms GPU, 0.54s total GPU, 0.54s total wall, 5530x
-Run:  [67/171] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.093635ms GPU, 0.107045ms CPU, 0.05s total GPU, 0.09s total wall, 554x 
-Pass: Batch: 0.091944ms GPU, 0.52s total GPU, 0.52s total wall, 5693x
-Run:  [68/171] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp32mp2_mid]
-Pass: Cold: 0.141766ms GPU, 0.155118ms CPU, 0.05s total GPU, 0.07s total wall, 332x 
-Pass: Batch: 0.144776ms GPU, 0.52s total GPU, 0.52s total wall, 3623x
-Run:  [69/171] bench_div_sqrt [Device=0 Op=div Method=uFP64_Cubic_60b]
-Pass: Cold: 0.366685ms GPU, 0.380808ms CPU, 0.01s total GPU, 0.01s total wall, 22x 
-Pass: Batch: 0.369013ms GPU, 0.52s total GPU, 0.52s total wall, 1415x
-Run:  [70/171] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Cubic_60b]
-Pass: Cold: 0.252882ms GPU, 0.266537ms CPU, 0.13s total GPU, 0.17s total wall, 502x 
-Pass: Batch: 0.258028ms GPU, 0.52s total GPU, 0.52s total wall, 2030x
-Run:  [71/171] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Cubic_60b]
-Pass: Cold: 0.246833ms GPU, 0.260259ms CPU, 0.14s total GPU, 0.19s total wall, 572x 
-Pass: Batch: 0.251762ms GPU, 0.52s total GPU, 0.52s total wall, 2068x
-Run:  [72/171] bench_div_sqrt [Device=0 Op=div Method=uFP64_DualPipe]
-Pass: Cold: 0.192260ms GPU, 0.205856ms CPU, 0.10s total GPU, 0.14s total wall, 520x 
-Pass: Batch: 0.198519ms GPU, 0.53s total GPU, 0.53s total wall, 2682x
-Run:  [73/171] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_DualPipe]
+Run:  [66/247] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.098462ms GPU, 0.112307ms CPU, 0.00s total GPU, 0.00s total wall, 26x 
+Pass: Batch: 0.098142ms GPU, 1.48s total GPU, 1.48s total wall, 15105x
+Run:  [67/247] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.094332ms GPU, 0.107847ms CPU, 0.04s total GPU, 0.07s total wall, 410x 
+Pass: Batch: 0.092195ms GPU, 0.53s total GPU, 0.53s total wall, 5738x
+Run:  [68/247] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp32mp2_mid]
+Pass: Cold: 0.086016ms GPU, 0.099886ms CPU, 0.00s total GPU, 0.00s total wall, 10x 
+Pass: Batch: 0.087827ms GPU, 0.52s total GPU, 0.52s total wall, 5867x
+Run:  [69/247] bench_div_sqrt [Device=0 Op=div Method=uFP64_Cubic_60b]
+Pass: Cold: 0.363263ms GPU, 0.376786ms CPU, 0.12s total GPU, 0.15s total wall, 344x 
+Pass: Batch: 0.369450ms GPU, 0.53s total GPU, 0.53s total wall, 1424x
+Run:  [70/247] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Cubic_60b]
+Pass: Cold: 0.253071ms GPU, 0.266572ms CPU, 0.14s total GPU, 0.19s total wall, 566x 
+Pass: Batch: 0.258345ms GPU, 0.53s total GPU, 0.53s total wall, 2038x
+Run:  [71/247] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Cubic_60b]
+Pass: Cold: 0.246979ms GPU, 0.260536ms CPU, 0.16s total GPU, 0.21s total wall, 646x 
+Pass: Batch: 0.252078ms GPU, 0.53s total GPU, 0.53s total wall, 2090x
+Run:  [72/247] bench_div_sqrt [Device=0 Op=div Method=uFP64_DualPipe]
+Pass: Cold: 0.192494ms GPU, 0.206269ms CPU, 0.06s total GPU, 0.09s total wall, 316x 
+Pass: Batch: 0.198761ms GPU, 0.53s total GPU, 0.53s total wall, 2689x
+Run:  [73/247] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_DualPipe]
 Skip: N/A
-Run:  [74/171] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_DualPipe]
+Run:  [74/247] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_DualPipe]
 Skip: N/A
-Run:  [75/171] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact]
-Pass: Cold: 0.495758ms GPU, 0.509425ms CPU, 0.15s total GPU, 0.17s total wall, 300x 
-Pass: Batch: 0.501909ms GPU, 0.53s total GPU, 0.53s total wall, 1049x
-Run:  [76/171] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact]
-Pass: Cold: 0.352327ms GPU, 0.366215ms CPU, 0.11s total GPU, 0.14s total wall, 326x 
-Pass: Batch: 0.358261ms GPU, 0.53s total GPU, 0.53s total wall, 1470x
-Run:  [77/171] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact]
-Pass: Cold: 0.258407ms GPU, 0.271806ms CPU, 0.01s total GPU, 0.01s total wall, 40x 
-Pass: Batch: 0.262811ms GPU, 0.52s total GPU, 0.52s total wall, 1996x
-Run:  [78/171] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact_Pure]
-Pass: Cold: 0.497726ms GPU, 0.511413ms CPU, 0.08s total GPU, 0.09s total wall, 162x 
-Pass: Batch: 0.504037ms GPU, 0.53s total GPU, 0.53s total wall, 1042x
-Run:  [79/171] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact_Pure]
-Pass: Cold: 0.352339ms GPU, 0.366155ms CPU, 0.05s total GPU, 0.06s total wall, 130x 
-Pass: Batch: 0.358292ms GPU, 0.53s total GPU, 0.53s total wall, 1472x
-Run:  [80/171] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact_Pure]
-Pass: Cold: 0.258366ms GPU, 0.272284ms CPU, 0.04s total GPU, 0.05s total wall, 144x 
-Pass: Batch: 0.262642ms GPU, 0.52s total GPU, 0.52s total wall, 1977x
-Run:  [81/171] bench_div_sqrt [Device=0 Op=div Method=SoftFloat]
-Pass: Cold: 1.092017ms GPU, 1.105562ms CPU, 0.41s total GPU, 0.43s total wall, 372x 
-Pass: Batch: 1.092632ms GPU, 0.52s total GPU, 0.52s total wall, 477x
-Run:  [82/171] bench_div_sqrt [Device=0 Op=sqrt Method=SoftFloat]
-Pass: Cold: 0.791630ms GPU, 0.805314ms CPU, 0.33s total GPU, 0.36s total wall, 420x 
-Pass: Batch: 0.796763ms GPU, 0.52s total GPU, 0.52s total wall, 651x
-Run:  [83/171] bench_div_sqrt [Device=0 Op=rsqrt Method=SoftFloat]
+Run:  [75/247] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact]
+Pass: Cold: 0.496144ms GPU, 0.509739ms CPU, 0.15s total GPU, 0.17s total wall, 302x 
+Pass: Batch: 0.502386ms GPU, 0.53s total GPU, 0.53s total wall, 1046x
+Run:  [76/247] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact]
+Pass: Cold: 0.352389ms GPU, 0.365991ms CPU, 0.10s total GPU, 0.12s total wall, 274x 
+Pass: Batch: 0.358550ms GPU, 0.52s total GPU, 0.52s total wall, 1445x
+Run:  [77/247] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact]
+Pass: Cold: 0.258314ms GPU, 0.271739ms CPU, 0.04s total GPU, 0.05s total wall, 156x 
+Pass: Batch: 0.263007ms GPU, 0.52s total GPU, 0.52s total wall, 1995x
+Run:  [78/247] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact_Pure]
+Pass: Cold: 0.497983ms GPU, 0.511830ms CPU, 0.07s total GPU, 0.08s total wall, 132x 
+Pass: Batch: 0.504378ms GPU, 0.53s total GPU, 0.53s total wall, 1045x
+Run:  [79/247] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact_Pure]
+Pass: Cold: 0.352536ms GPU, 0.366454ms CPU, 0.06s total GPU, 0.07s total wall, 160x 
+Pass: Batch: 0.358543ms GPU, 0.53s total GPU, 0.53s total wall, 1471x
+Run:  [80/247] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact_Pure]
+Pass: Cold: 0.258369ms GPU, 0.272356ms CPU, 0.05s total GPU, 0.06s total wall, 186x 
+Pass: Batch: 0.262916ms GPU, 0.52s total GPU, 0.52s total wall, 1995x
+Run:  [81/247] bench_div_sqrt [Device=0 Op=div Method=SoftFloat]
+Pass: Cold: 1.093097ms GPU, 1.106627ms CPU, 0.43s total GPU, 0.46s total wall, 394x 
+Pass: Batch: 1.094226ms GPU, 0.52s total GPU, 0.52s total wall, 474x
+Run:  [82/247] bench_div_sqrt [Device=0 Op=sqrt Method=SoftFloat]
+Pass: Cold: 0.793333ms GPU, 0.806945ms CPU, 0.30s total GPU, 0.33s total wall, 384x 
+Pass: Batch: 0.798358ms GPU, 0.52s total GPU, 0.52s total wall, 651x
+Run:  [83/247] bench_div_sqrt [Device=0 Op=rsqrt Method=SoftFloat]
 Skip: N/A
-Run:  [84/171] bench_div_sqrt [Device=0 Op=div Method=Mesa_float64]
-Pass: Cold: 0.000900ms GPU, 0.012436ms CPU, 0.00s total GPU, 0.02s total wall, 314x 
-Pass: Batch: 0.000040ms GPU, 0.52s total GPU, 0.52s total wall, 12866838x
+Run:  [84/247] bench_div_sqrt [Device=0 Op=div Method=Mesa_float64]
+Pass: Cold: 0.000916ms GPU, 0.012773ms CPU, 0.00s total GPU, 0.03s total wall, 434x 
+Pass: Batch: 0.000039ms GPU, 1.19s total GPU, 1.19s total wall, 30865519x
 Skip: N/A
-Run:  [85/171] bench_div_sqrt [Device=0 Op=sqrt Method=Mesa_float64]
-Pass: Cold: 1.428446ms GPU, 1.442117ms CPU, 0.61s total GPU, 0.64s total wall, 428x 
-Pass: Batch: 1.447795ms GPU, 0.62s total GPU, 0.62s total wall, 428x
-Run:  [86/171] bench_div_sqrt [Device=0 Op=rsqrt Method=Mesa_float64]
+Run:  [85/247] bench_div_sqrt [Device=0 Op=sqrt Method=Mesa_float64]
+Pass: Cold: 1.427030ms GPU, 1.440603ms CPU, 0.54s total GPU, 0.57s total wall, 380x 
+Pass: Batch: 1.447254ms GPU, 0.55s total GPU, 0.55s total wall, 380x
+Run:  [86/247] bench_div_sqrt [Device=0 Op=rsqrt Method=Mesa_float64]
 Skip: N/A
-Run:  [87/171] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact_DualPipe]
-Pass: Cold: 0.272421ms GPU, 0.285947ms CPU, 0.11s total GPU, 0.14s total wall, 390x 
-Pass: Batch: 0.279501ms GPU, 0.53s total GPU, 0.53s total wall, 1905x
-Run:  [88/171] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact_DualPipe]
+Run:  [87/247] bench_div_sqrt [Device=0 Op=div Method=uFP64_Exact_DualPipe]
+Pass: Cold: 0.272391ms GPU, 0.285946ms CPU, 0.08s total GPU, 0.10s total wall, 300x 
+Pass: Batch: 0.279533ms GPU, 0.53s total GPU, 0.53s total wall, 1894x
+Run:  [88/247] bench_div_sqrt [Device=0 Op=sqrt Method=uFP64_Exact_DualPipe]
 Skip: N/A
-Run:  [89/171] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact_DualPipe]
+Run:  [89/247] bench_div_sqrt [Device=0 Op=rsqrt Method=uFP64_Exact_DualPipe]
 Skip: N/A
-Run:  [90/171] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp64emu_high]
-Pass: Cold: 1.185491ms GPU, 1.199184ms CPU, 0.38s total GPU, 0.41s total wall, 322x 
-Pass: Batch: 1.189762ms GPU, 0.52s total GPU, 0.52s total wall, 439x
-Run:  [91/171] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp64emu_high]
-Pass: Cold: 1.048521ms GPU, 1.062164ms CPU, 0.39s total GPU, 0.42s total wall, 370x 
-Pass: Batch: 1.052745ms GPU, 0.52s total GPU, 0.52s total wall, 494x
-Run:  [92/171] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp64emu_high]
-Pass: Cold: 2.218899ms GPU, 2.232551ms CPU, 0.79s total GPU, 0.82s total wall, 358x 
-Pass: Batch: 2.222343ms GPU, 0.80s total GPU, 0.80s total wall, 358x
-Run:  [93/171] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp64emu_unp_mid]
-Pass: Cold: 1.046767ms GPU, 1.060459ms CPU, 0.39s total GPU, 0.41s total wall, 368x 
-Pass: Batch: 1.051147ms GPU, 0.52s total GPU, 0.52s total wall, 495x
-Run:  [94/171] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp64emu_unp_mid]
-Pass: Cold: 0.949096ms GPU, 0.962885ms CPU, 0.36s total GPU, 0.39s total wall, 378x 
-Pass: Batch: 0.949982ms GPU, 0.52s total GPU, 0.52s total wall, 548x
-Run:  [95/171] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp64emu_unp_mid]
-Pass: Cold: 1.878249ms GPU, 1.891805ms CPU, 0.62s total GPU, 0.65s total wall, 332x 
-Pass: Batch: 1.881591ms GPU, 0.62s total GPU, 0.62s total wall, 332x
-Run:  [96/171] bench_math [Device=0 Op=log Method=Native_FP64]
-Pass: Cold: 4.774547ms GPU, 4.788236ms CPU, 1.43s total GPU, 1.46s total wall, 300x 
-Pass: Batch: 4.769908ms GPU, 1.43s total GPU, 1.43s total wall, 300x
-Run:  [97/171] bench_math [Device=0 Op=log2 Method=Native_FP64]
-Pass: Cold: 5.098321ms GPU, 5.111895ms CPU, 1.94s total GPU, 1.97s total wall, 380x 
-Pass: Batch: 5.096044ms GPU, 1.94s total GPU, 1.94s total wall, 380x
-Run:  [98/171] bench_math [Device=0 Op=log10 Method=Native_FP64]
-Pass: Cold: 5.097651ms GPU, 5.111334ms CPU, 1.59s total GPU, 1.61s total wall, 312x 
-Pass: Batch: 5.095247ms GPU, 1.59s total GPU, 1.59s total wall, 312x
-Run:  [99/171] bench_math [Device=0 Op=log1p Method=Native_FP64]
-Pass: Cold: 3.622503ms GPU, 3.635962ms CPU, 1.91s total GPU, 1.95s total wall, 526x 
-Pass: Batch: 3.619865ms GPU, 1.90s total GPU, 1.90s total wall, 526x
-Run:  [100/171] bench_math [Device=0 Op=exp Method=Native_FP64]
-Pass: Cold: 2.594455ms GPU, 2.608016ms CPU, 0.79s total GPU, 0.81s total wall, 304x 
-Pass: Batch: 2.591377ms GPU, 0.79s total GPU, 0.79s total wall, 304x
-Run:  [101/171] bench_math [Device=0 Op=exp2 Method=Native_FP64]
-Pass: Cold: 2.755365ms GPU, 2.768909ms CPU, 0.94s total GPU, 0.97s total wall, 342x 
-Pass: Batch: 2.752967ms GPU, 0.94s total GPU, 0.94s total wall, 342x
-Run:  [102/171] bench_math [Device=0 Op=expm1 Method=Native_FP64]
-Pass: Cold: 3.200353ms GPU, 3.214033ms CPU, 1.40s total GPU, 1.44s total wall, 438x 
-Pass: Batch: 3.197758ms GPU, 1.40s total GPU, 1.40s total wall, 438x
-Run:  [103/171] bench_math [Device=0 Op=sin Method=Native_FP64]
-Pass: Cold: 3.183948ms GPU, 3.197455ms CPU, 1.09s total GPU, 1.11s total wall, 342x 
-Pass: Batch: 3.181322ms GPU, 1.09s total GPU, 1.09s total wall, 342x
-Run:  [104/171] bench_math [Device=0 Op=cos Method=Native_FP64]
-Pass: Cold: 3.183198ms GPU, 3.196716ms CPU, 1.04s total GPU, 1.06s total wall, 326x 
-Pass: Batch: 3.180622ms GPU, 1.04s total GPU, 1.04s total wall, 326x
-Run:  [105/171] bench_math [Device=0 Op=tan Method=Native_FP64]
-Pass: Cold: 4.328186ms GPU, 4.341674ms CPU, 2.13s total GPU, 2.17s total wall, 492x 
-Pass: Batch: 4.325253ms GPU, 2.13s total GPU, 2.13s total wall, 492x
-Run:  [106/171] bench_math [Device=0 Op=atan Method=Native_FP64]
-Pass: Cold: 4.029725ms GPU, 4.043236ms CPU, 1.26s total GPU, 1.28s total wall, 312x 
-Pass: Batch: 4.027280ms GPU, 1.26s total GPU, 1.26s total wall, 312x
-Run:  [107/171] bench_math [Device=0 Op=atan2 Method=Native_FP64]
-Pass: Cold: 5.858384ms GPU, 5.871975ms CPU, 2.47s total GPU, 2.50s total wall, 422x 
-Pass: Batch: 5.856237ms GPU, 2.47s total GPU, 2.47s total wall, 422x
-Run:  [108/171] bench_math [Device=0 Op=pow Method=Native_FP64]
-Pass: Cold: 13.446611ms GPU, 13.460415ms CPU, 4.11s total GPU, 4.14s total wall, 306x 
-Pass: Batch: 13.443256ms GPU, 4.11s total GPU, 4.11s total wall, 306x
-Run:  [109/171] bench_math [Device=0 Op=cbrt Method=Native_FP64]
-Pass: Cold: 2.171409ms GPU, 2.184934ms CPU, 0.66s total GPU, 0.68s total wall, 302x 
-Pass: Batch: 2.169063ms GPU, 0.66s total GPU, 0.66s total wall, 302x
-Run:  [110/171] bench_math [Device=0 Op=hypot Method=Native_FP64]
-Pass: Cold: 2.399216ms GPU, 2.412864ms CPU, 1.21s total GPU, 1.25s total wall, 506x 
-Pass: Batch: 2.396676ms GPU, 1.21s total GPU, 1.21s total wall, 506x
-Run:  [111/171] bench_math [Device=0 Op=sinh Method=Native_FP64]
-Pass: Cold: 1.606942ms GPU, 1.620475ms CPU, 0.69s total GPU, 0.72s total wall, 430x 
-Pass: Batch: 1.604496ms GPU, 0.69s total GPU, 0.69s total wall, 430x
-Run:  [112/171] bench_math [Device=0 Op=cosh Method=Native_FP64]
-Pass: Cold: 3.354350ms GPU, 3.367962ms CPU, 1.33s total GPU, 1.36s total wall, 396x 
-Pass: Batch: 3.351736ms GPU, 1.33s total GPU, 1.33s total wall, 396x
-Run:  [113/171] bench_math [Device=0 Op=tanh Method=Native_FP64]
-Pass: Cold: 2.440173ms GPU, 2.454094ms CPU, 1.27s total GPU, 1.31s total wall, 520x 
-Pass: Batch: 2.437565ms GPU, 1.27s total GPU, 1.27s total wall, 520x
-Run:  [114/171] bench_math [Device=0 Op=erfc Method=Native_FP64]
-Pass: Cold: 9.956022ms GPU, 9.969792ms CPU, 4.46s total GPU, 4.49s total wall, 448x 
-Pass: Batch: 9.953545ms GPU, 4.46s total GPU, 4.46s total wall, 448x
-Run:  [115/171] bench_math [Device=0 Op=log Method=uFP64_Exact]
-Pass: Cold: 1.279413ms GPU, 1.292946ms CPU, 0.68s total GPU, 0.72s total wall, 530x 
-Pass: Batch: 1.302348ms GPU, 0.69s total GPU, 0.69s total wall, 530x
-Run:  [116/171] bench_math [Device=0 Op=log2 Method=uFP64_Exact]
-Pass: Cold: 1.290335ms GPU, 1.304101ms CPU, 0.45s total GPU, 0.48s total wall, 348x 
-Pass: Batch: 1.295014ms GPU, 0.52s total GPU, 0.52s total wall, 403x
-Run:  [117/171] bench_math [Device=0 Op=log10 Method=uFP64_Exact]
-Pass: Cold: 1.310780ms GPU, 1.324410ms CPU, 0.45s total GPU, 0.48s total wall, 344x 
-Pass: Batch: 1.315876ms GPU, 0.52s total GPU, 0.52s total wall, 397x
-Run:  [118/171] bench_math [Device=0 Op=log1p Method=uFP64_Exact]
-Pass: Cold: 1.270577ms GPU, 1.284305ms CPU, 0.45s total GPU, 0.48s total wall, 356x 
-Pass: Batch: 1.275311ms GPU, 0.52s total GPU, 0.52s total wall, 409x
-Run:  [119/171] bench_math [Device=0 Op=exp Method=uFP64_Exact]
-Pass: Cold: 1.095447ms GPU, 1.109099ms CPU, 0.38s total GPU, 0.41s total wall, 346x 
-Pass: Batch: 1.097527ms GPU, 0.52s total GPU, 0.52s total wall, 474x
-Run:  [120/171] bench_math [Device=0 Op=exp2 Method=uFP64_Exact]
-Pass: Cold: 1.104146ms GPU, 1.117705ms CPU, 0.39s total GPU, 0.42s total wall, 352x 
-Pass: Batch: 1.106238ms GPU, 0.52s total GPU, 0.52s total wall, 470x
-Run:  [121/171] bench_math [Device=0 Op=expm1 Method=uFP64_Exact]
-Pass: Cold: 1.128641ms GPU, 1.142193ms CPU, 0.42s total GPU, 0.45s total wall, 372x 
-Pass: Batch: 1.132040ms GPU, 0.52s total GPU, 0.52s total wall, 459x
-Run:  [122/171] bench_math [Device=0 Op=sin Method=uFP64_Exact]
-Pass: Cold: 1.121544ms GPU, 1.135164ms CPU, 0.38s total GPU, 0.41s total wall, 342x 
-Pass: Batch: 1.124144ms GPU, 0.52s total GPU, 0.52s total wall, 463x
-Run:  [123/171] bench_math [Device=0 Op=cos Method=uFP64_Exact]
-Pass: Cold: 1.117630ms GPU, 1.131185ms CPU, 0.40s total GPU, 0.43s total wall, 362x 
-Pass: Batch: 1.120472ms GPU, 0.52s total GPU, 0.52s total wall, 464x
-Run:  [124/171] bench_math [Device=0 Op=tan Method=uFP64_Exact]
-Pass: Cold: 1.736177ms GPU, 1.749805ms CPU, 0.58s total GPU, 0.61s total wall, 334x 
-Pass: Batch: 1.741376ms GPU, 0.58s total GPU, 0.58s total wall, 334x
-Run:  [125/171] bench_math [Device=0 Op=atan Method=uFP64_Exact]
-Pass: Cold: 1.797126ms GPU, 1.810777ms CPU, 0.59s total GPU, 0.61s total wall, 326x 
-Pass: Batch: 1.804539ms GPU, 0.59s total GPU, 0.59s total wall, 326x
-Run:  [126/171] bench_math [Device=0 Op=atan2 Method=uFP64_Exact]
-Pass: Cold: 1.545055ms GPU, 1.558752ms CPU, 0.51s total GPU, 0.54s total wall, 332x 
-Pass: Batch: 1.550476ms GPU, 0.52s total GPU, 0.52s total wall, 336x
-Run:  [127/171] bench_math [Device=0 Op=pow Method=uFP64_Exact]
-Pass: Cold: 3.270090ms GPU, 3.283999ms CPU, 1.24s total GPU, 1.27s total wall, 378x 
-Pass: Batch: 3.276933ms GPU, 1.24s total GPU, 1.24s total wall, 378x
-Run:  [128/171] bench_math [Device=0 Op=cbrt Method=uFP64_Exact]
-Pass: Cold: 0.936784ms GPU, 0.950469ms CPU, 0.34s total GPU, 0.37s total wall, 362x 
-Pass: Batch: 0.939364ms GPU, 0.52s total GPU, 0.52s total wall, 550x
-Run:  [129/171] bench_math [Device=0 Op=hypot Method=uFP64_Exact]
-Pass: Cold: 0.828089ms GPU, 0.841643ms CPU, 0.28s total GPU, 0.31s total wall, 338x 
-Pass: Batch: 0.831017ms GPU, 0.52s total GPU, 0.52s total wall, 622x
-Run:  [130/171] bench_math [Device=0 Op=sinh Method=uFP64_Exact]
-Pass: Cold: 0.909959ms GPU, 0.923477ms CPU, 0.35s total GPU, 0.37s total wall, 380x 
-Pass: Batch: 0.914799ms GPU, 0.52s total GPU, 0.52s total wall, 566x
-Run:  [131/171] bench_math [Device=0 Op=cosh Method=uFP64_Exact]
-Pass: Cold: 0.914155ms GPU, 0.927744ms CPU, 0.31s total GPU, 0.34s total wall, 340x 
-Pass: Batch: 0.915961ms GPU, 0.52s total GPU, 0.52s total wall, 566x
-Run:  [132/171] bench_math [Device=0 Op=tanh Method=uFP64_Exact]
-Pass: Cold: 1.439669ms GPU, 1.453411ms CPU, 0.48s total GPU, 0.50s total wall, 330x 
-Pass: Batch: 1.444583ms GPU, 0.52s total GPU, 0.52s total wall, 361x
-Run:  [133/171] bench_math [Device=0 Op=erfc Method=uFP64_Exact]
-Pass: Cold: 1.341841ms GPU, 1.355537ms CPU, 0.45s total GPU, 0.48s total wall, 336x 
-Pass: Batch: 1.346877ms GPU, 0.52s total GPU, 0.52s total wall, 387x
-Run:  [134/171] bench_math [Device=0 Op=log Method=uFP64_Exact_Pure]
-Pass: Cold: 1.319254ms GPU, 1.333026ms CPU, 0.46s total GPU, 0.49s total wall, 348x 
-Pass: Batch: 1.324001ms GPU, 0.52s total GPU, 0.52s total wall, 394x
-Run:  [135/171] bench_math [Device=0 Op=log2 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.301281ms GPU, 1.314996ms CPU, 0.47s total GPU, 0.50s total wall, 364x 
-Pass: Batch: 1.305800ms GPU, 0.52s total GPU, 0.52s total wall, 399x
-Run:  [136/171] bench_math [Device=0 Op=log10 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.328080ms GPU, 1.341960ms CPU, 0.45s total GPU, 0.48s total wall, 340x 
-Pass: Batch: 1.332859ms GPU, 0.52s total GPU, 0.52s total wall, 392x
-Run:  [137/171] bench_math [Device=0 Op=log1p Method=uFP64_Exact_Pure]
-Pass: Cold: 1.282200ms GPU, 1.295982ms CPU, 0.43s total GPU, 0.46s total wall, 336x 
-Pass: Batch: 1.286318ms GPU, 0.52s total GPU, 0.52s total wall, 405x
-Run:  [138/171] bench_math [Device=0 Op=exp Method=uFP64_Exact_Pure]
-Pass: Cold: 1.107546ms GPU, 1.121280ms CPU, 0.39s total GPU, 0.41s total wall, 350x 
-Pass: Batch: 1.109869ms GPU, 0.52s total GPU, 0.52s total wall, 468x
-Run:  [139/171] bench_math [Device=0 Op=exp2 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.113679ms GPU, 1.127378ms CPU, 0.42s total GPU, 0.45s total wall, 378x 
-Pass: Batch: 1.115660ms GPU, 0.52s total GPU, 0.52s total wall, 465x
-Run:  [140/171] bench_math [Device=0 Op=expm1 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.141132ms GPU, 1.154854ms CPU, 0.42s total GPU, 0.45s total wall, 372x 
-Pass: Batch: 1.145547ms GPU, 0.52s total GPU, 0.52s total wall, 454x
-Run:  [141/171] bench_math [Device=0 Op=sin Method=uFP64_Exact_Pure]
-Pass: Cold: 1.117203ms GPU, 1.130859ms CPU, 0.36s total GPU, 0.38s total wall, 318x 
-Pass: Batch: 1.120187ms GPU, 0.52s total GPU, 0.52s total wall, 463x
-Run:  [142/171] bench_math [Device=0 Op=cos Method=uFP64_Exact_Pure]
-Pass: Cold: 1.118632ms GPU, 1.132378ms CPU, 0.37s total GPU, 0.39s total wall, 328x 
-Pass: Batch: 1.121953ms GPU, 0.52s total GPU, 0.52s total wall, 464x
-Run:  [143/171] bench_math [Device=0 Op=tan Method=uFP64_Exact_Pure]
-Pass: Cold: 1.742763ms GPU, 1.756339ms CPU, 0.59s total GPU, 0.61s total wall, 338x 
-Pass: Batch: 1.746877ms GPU, 0.59s total GPU, 0.59s total wall, 338x
-Run:  [144/171] bench_math [Device=0 Op=atan Method=uFP64_Exact_Pure]
-Pass: Cold: 1.793693ms GPU, 1.807534ms CPU, 0.57s total GPU, 0.59s total wall, 318x 
-Pass: Batch: 1.798537ms GPU, 0.57s total GPU, 0.57s total wall, 318x
-Run:  [145/171] bench_math [Device=0 Op=atan2 Method=uFP64_Exact_Pure]
-Pass: Cold: 1.547633ms GPU, 1.561138ms CPU, 0.54s total GPU, 0.57s total wall, 350x 
-Pass: Batch: 1.551951ms GPU, 0.54s total GPU, 0.54s total wall, 350x
-Run:  [146/171] bench_math [Device=0 Op=pow Method=uFP64_Exact_Pure]
-Pass: Cold: 3.291193ms GPU, 3.305008ms CPU, 1.01s total GPU, 1.04s total wall, 308x 
-Pass: Batch: 3.296273ms GPU, 1.02s total GPU, 1.02s total wall, 308x
-Run:  [147/171] bench_math [Device=0 Op=cbrt Method=uFP64_Exact_Pure]
-Pass: Cold: 0.938856ms GPU, 0.952437ms CPU, 0.35s total GPU, 0.38s total wall, 376x 
-Pass: Batch: 0.942214ms GPU, 0.52s total GPU, 0.52s total wall, 550x
-Run:  [148/171] bench_math [Device=0 Op=hypot Method=uFP64_Exact_Pure]
-Pass: Cold: 0.829438ms GPU, 0.842960ms CPU, 0.31s total GPU, 0.34s total wall, 376x 
-Pass: Batch: 0.834300ms GPU, 0.52s total GPU, 0.52s total wall, 619x
-Run:  [149/171] bench_math [Device=0 Op=sinh Method=uFP64_Exact_Pure]
-Pass: Cold: 0.910002ms GPU, 0.923591ms CPU, 0.37s total GPU, 0.40s total wall, 404x 
-Pass: Batch: 0.914749ms GPU, 0.52s total GPU, 0.52s total wall, 568x
-Run:  [150/171] bench_math [Device=0 Op=cosh Method=uFP64_Exact_Pure]
-Pass: Cold: 0.919552ms GPU, 0.933821ms CPU, 0.01s total GPU, 0.01s total wall, 10x 
-Pass: Batch: 0.918953ms GPU, 0.52s total GPU, 0.52s total wall, 562x
-Run:  [151/171] bench_math [Device=0 Op=tanh Method=uFP64_Exact_Pure]
-Pass: Cold: 1.438274ms GPU, 1.451914ms CPU, 0.50s total GPU, 0.52s total wall, 346x 
-Pass: Batch: 1.442847ms GPU, 0.52s total GPU, 0.52s total wall, 362x
-Run:  [152/171] bench_math [Device=0 Op=erfc Method=uFP64_Exact_Pure]
-Pass: Cold: 1.346195ms GPU, 1.359855ms CPU, 0.47s total GPU, 0.50s total wall, 348x 
-Pass: Batch: 1.351002ms GPU, 0.52s total GPU, 0.52s total wall, 385x
-Run:  [153/171] bench_math [Device=0 Op=log Method=uFP64_Fast]
-Pass: Cold: 1.175552ms GPU, 1.191042ms CPU, 0.01s total GPU, 0.01s total wall, 10x 
-Pass: Batch: 1.179138ms GPU, 0.52s total GPU, 0.52s total wall, 442x
-Run:  [154/171] bench_math [Device=0 Op=log2 Method=uFP64_Fast]
-Pass: Cold: 1.165646ms GPU, 1.179229ms CPU, 0.37s total GPU, 0.40s total wall, 320x 
-Pass: Batch: 1.170439ms GPU, 0.52s total GPU, 0.52s total wall, 446x
-Run:  [155/171] bench_math [Device=0 Op=log10 Method=uFP64_Fast]
-Pass: Cold: 1.217286ms GPU, 1.230847ms CPU, 0.39s total GPU, 0.42s total wall, 322x 
-Pass: Batch: 1.221982ms GPU, 0.52s total GPU, 0.52s total wall, 427x
-Run:  [156/171] bench_math [Device=0 Op=log1p Method=uFP64_Fast]
-Pass: Cold: 1.303658ms GPU, 1.317445ms CPU, 0.48s total GPU, 0.51s total wall, 370x 
-Pass: Batch: 1.308123ms GPU, 0.52s total GPU, 0.52s total wall, 399x
-Run:  [157/171] bench_math [Device=0 Op=exp Method=uFP64_Fast]
-Pass: Cold: 1.214838ms GPU, 1.229541ms CPU, 0.45s total GPU, 0.48s total wall, 372x 
-Pass: Batch: 1.218743ms GPU, 0.52s total GPU, 0.52s total wall, 426x
-Run:  [158/171] bench_math [Device=0 Op=exp2 Method=uFP64_Fast]
-Pass: Cold: 1.214097ms GPU, 1.227768ms CPU, 0.41s total GPU, 0.44s total wall, 340x 
-Pass: Batch: 1.215899ms GPU, 0.52s total GPU, 0.52s total wall, 428x
-Run:  [159/171] bench_math [Device=0 Op=expm1 Method=uFP64_Fast]
-Pass: Cold: 1.236076ms GPU, 1.249629ms CPU, 0.44s total GPU, 0.47s total wall, 360x 
-Pass: Batch: 1.240913ms GPU, 0.52s total GPU, 0.52s total wall, 421x
-Run:  [160/171] bench_math [Device=0 Op=sin Method=uFP64_Fast]
-Pass: Cold: 0.923900ms GPU, 0.937426ms CPU, 0.35s total GPU, 0.37s total wall, 374x 
-Pass: Batch: 0.927763ms GPU, 0.51s total GPU, 0.51s total wall, 552x
-Run:  [161/171] bench_math [Device=0 Op=cos Method=uFP64_Fast]
-Pass: Cold: 0.921083ms GPU, 0.934624ms CPU, 0.34s total GPU, 0.37s total wall, 372x 
-Pass: Batch: 0.925464ms GPU, 0.52s total GPU, 0.52s total wall, 561x
-Run:  [162/171] bench_math [Device=0 Op=tan Method=uFP64_Fast]
-Pass: Cold: 1.533330ms GPU, 1.547003ms CPU, 0.52s total GPU, 0.54s total wall, 336x 
-Pass: Batch: 1.537957ms GPU, 0.52s total GPU, 0.52s total wall, 339x
-Run:  [163/171] bench_math [Device=0 Op=atan Method=uFP64_Fast]
-Pass: Cold: 1.622342ms GPU, 1.635870ms CPU, 0.53s total GPU, 0.55s total wall, 324x 
-Pass: Batch: 1.626943ms GPU, 0.53s total GPU, 0.53s total wall, 324x
-Run:  [164/171] bench_math [Device=0 Op=atan2 Method=uFP64_Fast]
-Pass: Cold: 1.370293ms GPU, 1.383904ms CPU, 0.46s total GPU, 0.49s total wall, 338x 
-Pass: Batch: 1.375032ms GPU, 0.52s total GPU, 0.52s total wall, 379x
-Run:  [165/171] bench_math [Device=0 Op=pow Method=uFP64_Fast]
-Pass: Cold: 3.716242ms GPU, 3.729839ms CPU, 1.17s total GPU, 1.19s total wall, 314x 
-Pass: Batch: 3.722478ms GPU, 1.17s total GPU, 1.17s total wall, 314x
-Run:  [166/171] bench_math [Device=0 Op=cbrt Method=uFP64_Fast]
-Pass: Cold: 0.796672ms GPU, 0.810078ms CPU, 0.01s total GPU, 0.01s total wall, 10x 
-Pass: Batch: 0.798318ms GPU, 0.52s total GPU, 0.52s total wall, 649x
-Run:  [167/171] bench_math [Device=0 Op=hypot Method=uFP64_Fast]
-Pass: Cold: 0.783026ms GPU, 0.796691ms CPU, 0.31s total GPU, 0.34s total wall, 392x 
-Pass: Batch: 0.784928ms GPU, 0.52s total GPU, 0.52s total wall, 661x
-Run:  [168/171] bench_math [Device=0 Op=sinh Method=uFP64_Fast]
-Pass: Cold: 0.712726ms GPU, 0.726315ms CPU, 0.25s total GPU, 0.27s total wall, 348x 
-Pass: Batch: 0.718553ms GPU, 0.52s total GPU, 0.52s total wall, 728x
-Run:  [169/171] bench_math [Device=0 Op=cosh Method=uFP64_Fast]
-Pass: Cold: 0.722747ms GPU, 0.736396ms CPU, 0.28s total GPU, 0.31s total wall, 394x 
-Pass: Batch: 0.727942ms GPU, 0.52s total GPU, 0.52s total wall, 711x
-Run:  [170/171] bench_math [Device=0 Op=tanh Method=uFP64_Fast]
-Pass: Cold: 1.254472ms GPU, 1.268134ms CPU, 0.39s total GPU, 0.42s total wall, 314x 
-Pass: Batch: 1.258526ms GPU, 0.52s total GPU, 0.52s total wall, 415x
-Run:  [171/171] bench_math [Device=0 Op=erfc Method=uFP64_Fast]
-Pass: Cold: 1.440241ms GPU, 1.453809ms CPU, 0.48s total GPU, 0.51s total wall, 334x 
-Pass: Batch: 1.444759ms GPU, 0.52s total GPU, 0.52s total wall, 361x
+Run:  [90/247] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp64emu_high]
+Pass: Cold: 1.185722ms GPU, 1.199399ms CPU, 0.41s total GPU, 0.44s total wall, 348x 
+Pass: Batch: 1.190499ms GPU, 0.52s total GPU, 0.52s total wall, 439x
+Run:  [91/247] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp64emu_high]
+Pass: Cold: 1.049295ms GPU, 1.062796ms CPU, 0.36s total GPU, 0.39s total wall, 344x 
+Pass: Batch: 1.053408ms GPU, 0.52s total GPU, 0.52s total wall, 494x
+Run:  [92/247] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp64emu_high]
+Pass: Cold: 2.220320ms GPU, 2.233879ms CPU, 0.77s total GPU, 0.80s total wall, 348x 
+Pass: Batch: 2.224040ms GPU, 0.77s total GPU, 0.77s total wall, 348x
+Run:  [93/247] bench_div_sqrt [Device=0 Op=div Method=CCCL_fp64emu_unp_mid]
+Pass: Cold: 1.047637ms GPU, 1.061164ms CPU, 0.56s total GPU, 0.60s total wall, 532x 
+Pass: Batch: 1.052535ms GPU, 0.56s total GPU, 0.56s total wall, 532x
+Run:  [94/247] bench_div_sqrt [Device=0 Op=sqrt Method=CCCL_fp64emu_unp_mid]
+Pass: Cold: 0.949534ms GPU, 0.963091ms CPU, 0.38s total GPU, 0.41s total wall, 402x 
+Pass: Batch: 0.950752ms GPU, 0.52s total GPU, 0.52s total wall, 548x
+Run:  [95/247] bench_div_sqrt [Device=0 Op=rsqrt Method=CCCL_fp64emu_unp_mid]
+Pass: Cold: 1.881449ms GPU, 1.895021ms CPU, 0.65s total GPU, 0.68s total wall, 346x 
+Pass: Batch: 1.885154ms GPU, 0.65s total GPU, 0.65s total wall, 346x
+Run:  [96/247] bench_math [Device=0 Op=log Domain=Narrow Method=Native_FP64]
+Pass: Cold: 4.775201ms GPU, 4.788762ms CPU, 1.43s total GPU, 1.46s total wall, 300x 
+Pass: Batch: 4.770618ms GPU, 1.43s total GPU, 1.43s total wall, 300x
+Run:  [97/247] bench_math [Device=0 Op=log2 Domain=Narrow Method=Native_FP64]
+Pass: Cold: 5.098731ms GPU, 5.112194ms CPU, 1.97s total GPU, 2.00s total wall, 386x 
+Pass: Batch: 5.096360ms GPU, 1.97s total GPU, 1.97s total wall, 386x
+Run:  [98/247] bench_math [Device=0 Op=log10 Domain=Narrow Method=Native_FP64]
+Pass: Cold: 5.098260ms GPU, 5.111835ms CPU, 2.19s total GPU, 2.23s total wall, 430x 
+Pass: Batch: 5.095653ms GPU, 2.19s total GPU, 2.19s total wall, 430x
+Run:  [99/247] bench_math [Device=0 Op=log1p Domain=Narrow Method=Native_FP64]
+Pass: Cold: 3.622455ms GPU, 3.635934ms CPU, 1.21s total GPU, 1.24s total wall, 334x 
+Pass: Batch: 3.619929ms GPU, 1.21s total GPU, 1.21s total wall, 334x
+Run:  [100/247] bench_math [Device=0 Op=exp Domain=Narrow Method=Native_FP64]
+Pass: Cold: 2.607633ms GPU, 2.621068ms CPU, 0.79s total GPU, 0.82s total wall, 304x 
+Pass: Batch: 2.604945ms GPU, 0.79s total GPU, 0.79s total wall, 304x
+Run:  [101/247] bench_math [Device=0 Op=exp2 Domain=Narrow Method=Native_FP64]
+Pass: Cold: 2.769966ms GPU, 2.783342ms CPU, 1.14s total GPU, 1.17s total wall, 412x 
+Pass: Batch: 2.753283ms GPU, 1.13s total GPU, 1.13s total wall, 412x
+Run:  [102/247] bench_math [Device=0 Op=expm1 Domain=Narrow Method=Native_FP64]
+Pass: Cold: 3.200551ms GPU, 3.214032ms CPU, 1.09s total GPU, 1.11s total wall, 340x 
+Pass: Batch: 3.197777ms GPU, 1.09s total GPU, 1.09s total wall, 340x
+Run:  [103/247] bench_math [Device=0 Op=sin Domain=Narrow Method=Native_FP64]
+Pass: Cold: 3.184189ms GPU, 3.197720ms CPU, 1.01s total GPU, 1.03s total wall, 316x 
+Pass: Batch: 3.181529ms GPU, 1.01s total GPU, 1.01s total wall, 316x
+Run:  [104/247] bench_math [Device=0 Op=cos Domain=Narrow Method=Native_FP64]
+Pass: Cold: 3.183336ms GPU, 3.196842ms CPU, 1.03s total GPU, 1.06s total wall, 324x 
+Pass: Batch: 3.180835ms GPU, 1.03s total GPU, 1.03s total wall, 324x
+Run:  [105/247] bench_math [Device=0 Op=tan Domain=Narrow Method=Native_FP64]
+Pass: Cold: 4.328498ms GPU, 4.341912ms CPU, 1.71s total GPU, 1.74s total wall, 394x 
+Pass: Batch: 4.325878ms GPU, 1.70s total GPU, 1.70s total wall, 394x
+Run:  [106/247] bench_math [Device=0 Op=atan Domain=Narrow Method=Native_FP64]
+Pass: Cold: 4.029824ms GPU, 4.043355ms CPU, 1.31s total GPU, 1.34s total wall, 326x 
+Pass: Batch: 4.027295ms GPU, 1.31s total GPU, 1.31s total wall, 326x
+Run:  [107/247] bench_math [Device=0 Op=atan2 Domain=Narrow Method=Native_FP64]
+Pass: Cold: 5.858729ms GPU, 5.872300ms CPU, 1.93s total GPU, 1.96s total wall, 330x 
+Pass: Batch: 5.856216ms GPU, 1.93s total GPU, 1.93s total wall, 330x
+Run:  [108/247] bench_math [Device=0 Op=pow Domain=Narrow Method=Native_FP64]
+Pass: Cold: 13.446205ms GPU, 13.459930ms CPU, 5.94s total GPU, 5.98s total wall, 442x 
+Pass: Batch: 13.443496ms GPU, 5.94s total GPU, 5.94s total wall, 442x
+Run:  [109/247] bench_math [Device=0 Op=cbrt Domain=Narrow Method=Native_FP64]
+Pass: Cold: 2.171311ms GPU, 2.184655ms CPU, 0.83s total GPU, 0.85s total wall, 380x 
+Pass: Batch: 2.169083ms GPU, 0.82s total GPU, 0.82s total wall, 380x
+Run:  [110/247] bench_math [Device=0 Op=hypot Domain=Narrow Method=Native_FP64]
+Pass: Cold: 2.399222ms GPU, 2.412717ms CPU, 1.22s total GPU, 1.26s total wall, 508x 
+Pass: Batch: 2.396666ms GPU, 1.22s total GPU, 1.22s total wall, 508x
+Run:  [111/247] bench_math [Device=0 Op=sinh Domain=Narrow Method=Native_FP64]
+Pass: Cold: 1.606985ms GPU, 1.620424ms CPU, 0.53s total GPU, 0.56s total wall, 330x 
+Pass: Batch: 1.604434ms GPU, 0.53s total GPU, 0.53s total wall, 330x
+Run:  [112/247] bench_math [Device=0 Op=cosh Domain=Narrow Method=Native_FP64]
+Pass: Cold: 3.354409ms GPU, 3.367807ms CPU, 1.39s total GPU, 1.42s total wall, 414x 
+Pass: Batch: 3.351846ms GPU, 1.39s total GPU, 1.39s total wall, 414x
+Run:  [113/247] bench_math [Device=0 Op=tanh Domain=Narrow Method=Native_FP64]
+Pass: Cold: 2.440212ms GPU, 2.453645ms CPU, 1.53s total GPU, 1.58s total wall, 626x 
+Pass: Batch: 2.437565ms GPU, 1.53s total GPU, 1.53s total wall, 626x
+Run:  [114/247] bench_math [Device=0 Op=erfc Domain=Narrow Method=Native_FP64]
+Pass: Cold: 9.956031ms GPU, 9.969680ms CPU, 3.44s total GPU, 3.47s total wall, 346x 
+Pass: Batch: 9.954085ms GPU, 3.44s total GPU, 3.44s total wall, 346x
+Run:  [115/247] bench_math [Device=0 Op=log Domain=Wide Method=Native_FP64]
+Pass: Cold: 4.916266ms GPU, 4.929753ms CPU, 1.65s total GPU, 1.67s total wall, 336x 
+Pass: Batch: 4.914014ms GPU, 1.65s total GPU, 1.65s total wall, 336x
+Run:  [116/247] bench_math [Device=0 Op=log2 Domain=Wide Method=Native_FP64]
+Pass: Cold: 5.236576ms GPU, 5.250502ms CPU, 1.91s total GPU, 1.93s total wall, 364x 
+Pass: Batch: 5.233900ms GPU, 1.91s total GPU, 1.91s total wall, 364x
+Run:  [117/247] bench_math [Device=0 Op=log10 Domain=Wide Method=Native_FP64]
+Pass: Cold: 5.236575ms GPU, 5.250055ms CPU, 1.59s total GPU, 1.61s total wall, 304x 
+Pass: Batch: 5.233896ms GPU, 1.59s total GPU, 1.59s total wall, 304x
+Run:  [118/247] bench_math [Device=0 Op=log1p Domain=Wide Method=Native_FP64]
+Pass: Cold: 8.657465ms GPU, 8.671011ms CPU, 2.65s total GPU, 2.67s total wall, 306x 
+Pass: Batch: 8.655190ms GPU, 2.65s total GPU, 2.65s total wall, 306x
+Run:  [119/247] bench_math [Device=0 Op=exp Domain=Wide Method=Native_FP64]
+Pass: Cold: 2.751062ms GPU, 2.764536ms CPU, 0.89s total GPU, 0.91s total wall, 322x 
+Pass: Batch: 2.748390ms GPU, 0.88s total GPU, 0.89s total wall, 322x
+Run:  [120/247] bench_math [Device=0 Op=exp2 Domain=Wide Method=Native_FP64]
+Pass: Cold: 2.914438ms GPU, 2.927928ms CPU, 0.91s total GPU, 0.93s total wall, 312x 
+Pass: Batch: 2.912033ms GPU, 0.91s total GPU, 0.91s total wall, 312x
+Run:  [121/247] bench_math [Device=0 Op=expm1 Domain=Wide Method=Native_FP64]
+Pass: Cold: 3.686708ms GPU, 3.700138ms CPU, 1.52s total GPU, 1.55s total wall, 412x 
+Pass: Batch: 3.683914ms GPU, 1.52s total GPU, 1.52s total wall, 412x
+Run:  [122/247] bench_math [Device=0 Op=sin Domain=Wide Method=Native_FP64]
+Pass: Cold: 3.352104ms GPU, 3.365697ms CPU, 1.54s total GPU, 1.57s total wall, 460x 
+Pass: Batch: 3.349455ms GPU, 1.54s total GPU, 1.54s total wall, 460x
+Run:  [123/247] bench_math [Device=0 Op=cos Domain=Wide Method=Native_FP64]
+Pass: Cold: 3.351529ms GPU, 3.365042ms CPU, 1.03s total GPU, 1.05s total wall, 308x 
+Pass: Batch: 3.348852ms GPU, 1.03s total GPU, 1.03s total wall, 308x
+Run:  [124/247] bench_math [Device=0 Op=tan Domain=Wide Method=Native_FP64]
+Pass: Cold: 5.446739ms GPU, 5.460230ms CPU, 1.85s total GPU, 1.88s total wall, 340x 
+Pass: Batch: 5.443849ms GPU, 1.85s total GPU, 1.85s total wall, 340x
+Run:  [125/247] bench_math [Device=0 Op=atan Domain=Wide Method=Native_FP64]
+Pass: Cold: 4.792779ms GPU, 4.806204ms CPU, 1.58s total GPU, 1.60s total wall, 330x 
+Pass: Batch: 4.789990ms GPU, 1.58s total GPU, 1.58s total wall, 330x
+Run:  [126/247] bench_math [Device=0 Op=atan2 Domain=Wide Method=Native_FP64]
+Pass: Cold: 6.024611ms GPU, 6.038215ms CPU, 1.87s total GPU, 1.89s total wall, 310x 
+Pass: Batch: 6.021943ms GPU, 1.87s total GPU, 1.87s total wall, 310x
+Run:  [127/247] bench_math [Device=0 Op=pow Domain=Wide Method=Native_FP64]
+Pass: Cold: 13.613513ms GPU, 13.627153ms CPU, 5.58s total GPU, 5.61s total wall, 410x 
+Pass: Batch: 13.610354ms GPU, 5.58s total GPU, 5.58s total wall, 410x
+Run:  [128/247] bench_math [Device=0 Op=cbrt Domain=Wide Method=Native_FP64]
+Pass: Cold: 2.338373ms GPU, 2.351858ms CPU, 0.91s total GPU, 0.93s total wall, 388x 
+Pass: Batch: 2.335704ms GPU, 0.91s total GPU, 0.91s total wall, 388x
+Run:  [129/247] bench_math [Device=0 Op=hypot Domain=Wide Method=Native_FP64]
+Pass: Cold: 2.561258ms GPU, 2.574699ms CPU, 0.82s total GPU, 0.84s total wall, 320x 
+Pass: Batch: 2.558499ms GPU, 0.82s total GPU, 0.82s total wall, 320x
+Run:  [130/247] bench_math [Device=0 Op=sinh Domain=Wide Method=Native_FP64]
+Pass: Cold: 6.457957ms GPU, 6.471558ms CPU, 2.22s total GPU, 2.24s total wall, 344x 
+Pass: Batch: 6.455195ms GPU, 2.22s total GPU, 2.22s total wall, 344x
+Run:  [131/247] bench_math [Device=0 Op=cosh Domain=Wide Method=Native_FP64]
+Pass: Cold: 3.516388ms GPU, 3.530394ms CPU, 1.17s total GPU, 1.20s total wall, 334x 
+Pass: Batch: 3.513528ms GPU, 1.17s total GPU, 1.17s total wall, 334x
+Run:  [132/247] bench_math [Device=0 Op=tanh Domain=Wide Method=Native_FP64]
+Pass: Cold: 6.204848ms GPU, 6.218395ms CPU, 2.89s total GPU, 2.92s total wall, 466x 
+Pass: Batch: 6.202636ms GPU, 2.89s total GPU, 2.89s total wall, 466x
+Run:  [133/247] bench_math [Device=0 Op=erfc Domain=Wide Method=Native_FP64]
+Pass: Cold: 10.122293ms GPU, 10.135869ms CPU, 3.32s total GPU, 3.34s total wall, 328x 
+Pass: Batch: 10.119608ms GPU, 3.32s total GPU, 3.32s total wall, 328x
+Run:  [134/247] bench_math [Device=0 Op=log Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.276764ms GPU, 1.290287ms CPU, 0.68s total GPU, 0.72s total wall, 532x 
+Pass: Batch: 1.298957ms GPU, 0.69s total GPU, 0.69s total wall, 532x
+Run:  [135/247] bench_math [Device=0 Op=log2 Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.288427ms GPU, 1.302018ms CPU, 0.47s total GPU, 0.50s total wall, 366x 
+Pass: Batch: 1.293170ms GPU, 0.52s total GPU, 0.52s total wall, 404x
+Run:  [136/247] bench_math [Device=0 Op=log10 Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.307782ms GPU, 1.321452ms CPU, 0.48s total GPU, 0.51s total wall, 366x 
+Pass: Batch: 1.312546ms GPU, 0.52s total GPU, 0.52s total wall, 397x
+Run:  [137/247] bench_math [Device=0 Op=log1p Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.267467ms GPU, 1.281079ms CPU, 0.44s total GPU, 0.47s total wall, 350x 
+Pass: Batch: 1.272003ms GPU, 0.52s total GPU, 0.52s total wall, 409x
+Run:  [138/247] bench_math [Device=0 Op=exp Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.093178ms GPU, 1.106623ms CPU, 0.38s total GPU, 0.41s total wall, 352x 
+Pass: Batch: 1.094835ms GPU, 0.52s total GPU, 0.52s total wall, 476x
+Run:  [139/247] bench_math [Device=0 Op=exp2 Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.102714ms GPU, 1.116033ms CPU, 0.40s total GPU, 0.43s total wall, 366x 
+Pass: Batch: 1.104435ms GPU, 0.52s total GPU, 0.52s total wall, 471x
+Run:  [140/247] bench_math [Device=0 Op=expm1 Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.126352ms GPU, 1.139884ms CPU, 0.39s total GPU, 0.41s total wall, 342x 
+Pass: Batch: 1.129476ms GPU, 0.52s total GPU, 0.52s total wall, 462x
+Run:  [141/247] bench_math [Device=0 Op=sin Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.119631ms GPU, 1.133031ms CPU, 0.42s total GPU, 0.45s total wall, 374x 
+Pass: Batch: 1.122072ms GPU, 0.52s total GPU, 0.52s total wall, 464x
+Run:  [142/247] bench_math [Device=0 Op=cos Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.116044ms GPU, 1.129557ms CPU, 0.40s total GPU, 0.42s total wall, 354x 
+Pass: Batch: 1.118065ms GPU, 0.52s total GPU, 0.52s total wall, 465x
+Run:  [143/247] bench_math [Device=0 Op=tan Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.732420ms GPU, 1.745986ms CPU, 0.56s total GPU, 0.59s total wall, 326x 
+Pass: Batch: 1.737119ms GPU, 0.57s total GPU, 0.57s total wall, 326x
+Run:  [144/247] bench_math [Device=0 Op=atan Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.793664ms GPU, 1.807207ms CPU, 0.57s total GPU, 0.60s total wall, 320x 
+Pass: Batch: 1.798019ms GPU, 0.58s total GPU, 0.58s total wall, 320x
+Run:  [145/247] bench_math [Device=0 Op=atan2 Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.540150ms GPU, 1.553432ms CPU, 0.53s total GPU, 0.55s total wall, 342x 
+Pass: Batch: 1.544414ms GPU, 0.53s total GPU, 0.53s total wall, 342x
+Run:  [146/247] bench_math [Device=0 Op=pow Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 3.254801ms GPU, 3.268302ms CPU, 1.27s total GPU, 1.30s total wall, 390x 
+Pass: Batch: 3.261779ms GPU, 1.27s total GPU, 1.27s total wall, 390x
+Run:  [147/247] bench_math [Device=0 Op=cbrt Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 0.934252ms GPU, 0.947769ms CPU, 0.33s total GPU, 0.36s total wall, 358x 
+Pass: Batch: 0.936679ms GPU, 0.51s total GPU, 0.51s total wall, 546x
+Run:  [148/247] bench_math [Device=0 Op=hypot Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 0.825318ms GPU, 0.838662ms CPU, 0.27s total GPU, 0.30s total wall, 332x 
+Pass: Batch: 0.828259ms GPU, 0.52s total GPU, 0.52s total wall, 625x
+Run:  [149/247] bench_math [Device=0 Op=sinh Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 0.906730ms GPU, 0.920063ms CPU, 0.36s total GPU, 0.39s total wall, 396x 
+Pass: Batch: 0.911035ms GPU, 0.52s total GPU, 0.52s total wall, 570x
+Run:  [150/247] bench_math [Device=0 Op=cosh Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 0.909868ms GPU, 0.923527ms CPU, 0.41s total GPU, 0.44s total wall, 448x 
+Pass: Batch: 0.913806ms GPU, 0.52s total GPU, 0.52s total wall, 571x
+Run:  [151/247] bench_math [Device=0 Op=tanh Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.436788ms GPU, 1.450305ms CPU, 0.48s total GPU, 0.51s total wall, 334x 
+Pass: Batch: 1.441051ms GPU, 0.52s total GPU, 0.52s total wall, 362x
+Run:  [152/247] bench_math [Device=0 Op=erfc Domain=Narrow Method=uFP64_Exact]
+Pass: Cold: 1.339046ms GPU, 1.352757ms CPU, 0.41s total GPU, 0.44s total wall, 308x 
+Pass: Batch: 1.343731ms GPU, 0.52s total GPU, 0.52s total wall, 387x
+Run:  [153/247] bench_math [Device=0 Op=log Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.626268ms GPU, 1.639828ms CPU, 0.51s total GPU, 0.54s total wall, 316x 
+Pass: Batch: 1.624571ms GPU, 0.52s total GPU, 0.52s total wall, 321x
+Run:  [154/247] bench_math [Device=0 Op=log2 Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.621838ms GPU, 1.635428ms CPU, 0.54s total GPU, 0.56s total wall, 332x 
+Pass: Batch: 1.621646ms GPU, 0.54s total GPU, 0.54s total wall, 332x
+Run:  [155/247] bench_math [Device=0 Op=log10 Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.675950ms GPU, 1.689861ms CPU, 0.60s total GPU, 0.63s total wall, 358x 
+Pass: Batch: 1.677000ms GPU, 0.60s total GPU, 0.60s total wall, 358x
+Run:  [156/247] bench_math [Device=0 Op=log1p Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 2.188388ms GPU, 2.201925ms CPU, 0.69s total GPU, 0.71s total wall, 316x 
+Pass: Batch: 2.187915ms GPU, 0.69s total GPU, 0.69s total wall, 316x
+Run:  [157/247] bench_math [Device=0 Op=exp Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.171342ms GPU, 1.184797ms CPU, 0.48s total GPU, 0.51s total wall, 412x 
+Pass: Batch: 1.176170ms GPU, 0.52s total GPU, 0.52s total wall, 441x
+Run:  [158/247] bench_math [Device=0 Op=exp2 Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.197770ms GPU, 1.211312ms CPU, 0.52s total GPU, 0.55s total wall, 438x 
+Pass: Batch: 1.200818ms GPU, 0.53s total GPU, 0.53s total wall, 438x
+Run:  [159/247] bench_math [Device=0 Op=expm1 Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 2.260940ms GPU, 2.274525ms CPU, 0.70s total GPU, 0.72s total wall, 310x 
+Pass: Batch: 2.259116ms GPU, 0.70s total GPU, 0.70s total wall, 310x
+Run:  [160/247] bench_math [Device=0 Op=sin Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 3.209365ms GPU, 3.222847ms CPU, 1.08s total GPU, 1.11s total wall, 338x 
+Pass: Batch: 3.211618ms GPU, 1.09s total GPU, 1.09s total wall, 338x
+Run:  [161/247] bench_math [Device=0 Op=cos Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 3.188445ms GPU, 3.201805ms CPU, 0.99s total GPU, 1.01s total wall, 310x 
+Pass: Batch: 3.189162ms GPU, 0.99s total GPU, 0.99s total wall, 310x
+Run:  [162/247] bench_math [Device=0 Op=tan Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 3.685439ms GPU, 3.698886ms CPU, 1.12s total GPU, 1.14s total wall, 304x 
+Pass: Batch: 3.686356ms GPU, 1.12s total GPU, 1.12s total wall, 304x
+Run:  [163/247] bench_math [Device=0 Op=atan Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 2.744268ms GPU, 2.757717ms CPU, 0.87s total GPU, 0.89s total wall, 316x 
+Pass: Batch: 2.745234ms GPU, 0.87s total GPU, 0.87s total wall, 316x
+Run:  [164/247] bench_math [Device=0 Op=atan2 Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 3.236853ms GPU, 3.250339ms CPU, 1.01s total GPU, 1.03s total wall, 312x 
+Pass: Batch: 3.238702ms GPU, 1.01s total GPU, 1.01s total wall, 312x
+Run:  [165/247] bench_math [Device=0 Op=pow Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 6.890944ms GPU, 6.904707ms CPU, 2.94s total GPU, 2.97s total wall, 426x 
+Pass: Batch: 6.884282ms GPU, 2.93s total GPU, 2.93s total wall, 426x
+Run:  [166/247] bench_math [Device=0 Op=cbrt Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.018194ms GPU, 1.031632ms CPU, 0.52s total GPU, 0.55s total wall, 510x 
+Pass: Batch: 1.036786ms GPU, 0.53s total GPU, 0.53s total wall, 510x
+Run:  [167/247] bench_math [Device=0 Op=hypot Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 0.877677ms GPU, 0.891275ms CPU, 0.30s total GPU, 0.32s total wall, 342x 
+Pass: Batch: 0.881563ms GPU, 0.52s total GPU, 0.52s total wall, 589x
+Run:  [168/247] bench_math [Device=0 Op=sinh Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 2.086178ms GPU, 2.099689ms CPU, 0.65s total GPU, 0.67s total wall, 312x 
+Pass: Batch: 2.085094ms GPU, 0.65s total GPU, 0.65s total wall, 312x
+Run:  [169/247] bench_math [Device=0 Op=cosh Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.943523ms GPU, 1.956911ms CPU, 0.75s total GPU, 0.77s total wall, 384x 
+Pass: Batch: 1.944637ms GPU, 0.75s total GPU, 0.75s total wall, 384x
+Run:  [170/247] bench_math [Device=0 Op=tanh Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 1.979362ms GPU, 1.992895ms CPU, 0.65s total GPU, 0.67s total wall, 326x 
+Pass: Batch: 1.978622ms GPU, 0.65s total GPU, 0.65s total wall, 326x
+Run:  [171/247] bench_math [Device=0 Op=erfc Domain=Wide Method=uFP64_Exact]
+Pass: Cold: 5.202749ms GPU, 5.216204ms CPU, 2.07s total GPU, 2.10s total wall, 398x 
+Pass: Batch: 5.199682ms GPU, 2.07s total GPU, 2.07s total wall, 398x
+Run:  [172/247] bench_math [Device=0 Op=log Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.308432ms GPU, 1.321957ms CPU, 0.65s total GPU, 0.69s total wall, 496x 
+Pass: Batch: 1.326786ms GPU, 0.66s total GPU, 0.66s total wall, 496x
+Run:  [173/247] bench_math [Device=0 Op=log2 Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.303626ms GPU, 1.317453ms CPU, 0.43s total GPU, 0.46s total wall, 332x 
+Pass: Batch: 1.308367ms GPU, 0.52s total GPU, 0.52s total wall, 399x
+Run:  [174/247] bench_math [Device=0 Op=log10 Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.330523ms GPU, 1.344126ms CPU, 0.50s total GPU, 0.53s total wall, 376x 
+Pass: Batch: 1.335453ms GPU, 0.52s total GPU, 0.52s total wall, 391x
+Run:  [175/247] bench_math [Device=0 Op=log1p Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.285083ms GPU, 1.298586ms CPU, 0.43s total GPU, 0.45s total wall, 332x 
+Pass: Batch: 1.289474ms GPU, 0.52s total GPU, 0.52s total wall, 405x
+Run:  [176/247] bench_math [Device=0 Op=exp Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.110009ms GPU, 1.123606ms CPU, 0.40s total GPU, 0.42s total wall, 356x 
+Pass: Batch: 1.113152ms GPU, 0.52s total GPU, 0.52s total wall, 467x
+Run:  [177/247] bench_math [Device=0 Op=exp2 Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.116280ms GPU, 1.129930ms CPU, 0.38s total GPU, 0.41s total wall, 342x 
+Pass: Batch: 1.118839ms GPU, 0.52s total GPU, 0.52s total wall, 464x
+Run:  [178/247] bench_math [Device=0 Op=expm1 Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.144881ms GPU, 1.158429ms CPU, 0.43s total GPU, 0.46s total wall, 378x 
+Pass: Batch: 1.149382ms GPU, 0.52s total GPU, 0.52s total wall, 453x
+Run:  [179/247] bench_math [Device=0 Op=sin Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.119915ms GPU, 1.133415ms CPU, 0.39s total GPU, 0.42s total wall, 348x 
+Pass: Batch: 1.123306ms GPU, 0.52s total GPU, 0.52s total wall, 462x
+Run:  [180/247] bench_math [Device=0 Op=cos Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.121771ms GPU, 1.135288ms CPU, 0.39s total GPU, 0.42s total wall, 350x 
+Pass: Batch: 1.125753ms GPU, 0.52s total GPU, 0.52s total wall, 462x
+Run:  [181/247] bench_math [Device=0 Op=tan Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.747226ms GPU, 1.760668ms CPU, 0.60s total GPU, 0.62s total wall, 342x 
+Pass: Batch: 1.751238ms GPU, 0.60s total GPU, 0.60s total wall, 342x
+Run:  [182/247] bench_math [Device=0 Op=atan Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.798625ms GPU, 1.812252ms CPU, 0.59s total GPU, 0.62s total wall, 328x 
+Pass: Batch: 1.802487ms GPU, 0.59s total GPU, 0.59s total wall, 328x
+Run:  [183/247] bench_math [Device=0 Op=atan2 Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.552239ms GPU, 1.565832ms CPU, 0.53s total GPU, 0.56s total wall, 342x 
+Pass: Batch: 1.556764ms GPU, 0.53s total GPU, 0.53s total wall, 342x
+Run:  [184/247] bench_math [Device=0 Op=pow Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 3.297681ms GPU, 3.311151ms CPU, 1.06s total GPU, 1.09s total wall, 322x 
+Pass: Batch: 3.301799ms GPU, 1.06s total GPU, 1.06s total wall, 322x
+Run:  [185/247] bench_math [Device=0 Op=cbrt Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 0.941249ms GPU, 0.954761ms CPU, 0.37s total GPU, 0.40s total wall, 392x 
+Pass: Batch: 0.945316ms GPU, 0.52s total GPU, 0.52s total wall, 550x
+Run:  [186/247] bench_math [Device=0 Op=hypot Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 0.831540ms GPU, 0.845132ms CPU, 0.33s total GPU, 0.36s total wall, 392x 
+Pass: Batch: 0.836300ms GPU, 0.52s total GPU, 0.52s total wall, 621x
+Run:  [187/247] bench_math [Device=0 Op=sinh Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 0.912679ms GPU, 0.926156ms CPU, 0.37s total GPU, 0.40s total wall, 402x 
+Pass: Batch: 0.917908ms GPU, 0.52s total GPU, 0.52s total wall, 567x
+Run:  [188/247] bench_math [Device=0 Op=cosh Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 0.917663ms GPU, 0.931331ms CPU, 0.33s total GPU, 0.36s total wall, 358x 
+Pass: Batch: 0.920397ms GPU, 0.52s total GPU, 0.52s total wall, 562x
+Run:  [189/247] bench_math [Device=0 Op=tanh Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.444136ms GPU, 1.457563ms CPU, 0.50s total GPU, 0.53s total wall, 346x 
+Pass: Batch: 1.447967ms GPU, 0.52s total GPU, 0.52s total wall, 360x
+Run:  [190/247] bench_math [Device=0 Op=erfc Domain=Narrow Method=uFP64_Exact_Pure]
+Pass: Cold: 1.350159ms GPU, 1.363635ms CPU, 0.46s total GPU, 0.48s total wall, 338x 
+Pass: Batch: 1.354632ms GPU, 0.52s total GPU, 0.52s total wall, 385x
+Run:  [191/247] bench_math [Device=0 Op=log Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.636080ms GPU, 1.649474ms CPU, 0.53s total GPU, 0.55s total wall, 324x 
+Pass: Batch: 1.635587ms GPU, 0.53s total GPU, 0.53s total wall, 324x
+Run:  [192/247] bench_math [Device=0 Op=log2 Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.633330ms GPU, 1.646708ms CPU, 0.54s total GPU, 0.56s total wall, 328x 
+Pass: Batch: 1.633033ms GPU, 0.54s total GPU, 0.54s total wall, 328x
+Run:  [193/247] bench_math [Device=0 Op=log10 Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.683799ms GPU, 1.697215ms CPU, 0.56s total GPU, 0.59s total wall, 334x 
+Pass: Batch: 1.684823ms GPU, 0.56s total GPU, 0.56s total wall, 334x
+Run:  [194/247] bench_math [Device=0 Op=log1p Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 2.551832ms GPU, 2.565379ms CPU, 0.84s total GPU, 0.86s total wall, 328x 
+Pass: Batch: 2.550781ms GPU, 0.84s total GPU, 0.84s total wall, 328x
+Run:  [195/247] bench_math [Device=0 Op=exp Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.175100ms GPU, 1.188765ms CPU, 0.45s total GPU, 0.48s total wall, 386x 
+Pass: Batch: 1.180089ms GPU, 0.52s total GPU, 0.52s total wall, 441x
+Run:  [196/247] bench_math [Device=0 Op=exp2 Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.197253ms GPU, 1.210674ms CPU, 0.36s total GPU, 0.38s total wall, 302x 
+Pass: Batch: 1.200223ms GPU, 0.52s total GPU, 0.52s total wall, 433x
+Run:  [197/247] bench_math [Device=0 Op=expm1 Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 2.273051ms GPU, 2.286433ms CPU, 0.70s total GPU, 0.73s total wall, 310x 
+Pass: Batch: 2.271384ms GPU, 0.70s total GPU, 0.70s total wall, 310x
+Run:  [198/247] bench_math [Device=0 Op=sin Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 3.218377ms GPU, 3.231879ms CPU, 1.08s total GPU, 1.10s total wall, 336x 
+Pass: Batch: 3.219148ms GPU, 1.08s total GPU, 1.08s total wall, 336x
+Run:  [199/247] bench_math [Device=0 Op=cos Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 3.196461ms GPU, 3.210040ms CPU, 1.02s total GPU, 1.05s total wall, 320x 
+Pass: Batch: 3.196928ms GPU, 1.02s total GPU, 1.02s total wall, 320x
+Run:  [200/247] bench_math [Device=0 Op=tan Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 3.697459ms GPU, 3.711013ms CPU, 1.18s total GPU, 1.21s total wall, 320x 
+Pass: Batch: 3.701782ms GPU, 1.18s total GPU, 1.18s total wall, 320x
+Run:  [201/247] bench_math [Device=0 Op=atan Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 2.757325ms GPU, 2.771166ms CPU, 0.90s total GPU, 0.92s total wall, 326x 
+Pass: Batch: 2.757459ms GPU, 0.90s total GPU, 0.90s total wall, 326x
+Run:  [202/247] bench_math [Device=0 Op=atan2 Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 3.235230ms GPU, 3.248749ms CPU, 1.35s total GPU, 1.37s total wall, 416x 
+Pass: Batch: 3.236118ms GPU, 1.35s total GPU, 1.35s total wall, 416x
+Run:  [203/247] bench_math [Device=0 Op=pow Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 6.961889ms GPU, 6.975264ms CPU, 2.98s total GPU, 3.01s total wall, 428x 
+Pass: Batch: 6.941955ms GPU, 2.97s total GPU, 2.97s total wall, 428x
+Run:  [204/247] bench_math [Device=0 Op=cbrt Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.021538ms GPU, 1.035066ms CPU, 0.50s total GPU, 0.53s total wall, 490x 
+Pass: Batch: 1.040359ms GPU, 0.52s total GPU, 0.52s total wall, 501x
+Run:  [205/247] bench_math [Device=0 Op=hypot Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 0.882895ms GPU, 0.896577ms CPU, 0.25s total GPU, 0.27s total wall, 282x 
+Pass: Batch: 0.886746ms GPU, 0.52s total GPU, 0.52s total wall, 588x
+Run:  [206/247] bench_math [Device=0 Op=sinh Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 2.088870ms GPU, 2.102333ms CPU, 0.67s total GPU, 0.69s total wall, 320x 
+Pass: Batch: 2.087341ms GPU, 0.67s total GPU, 0.67s total wall, 320x
+Run:  [207/247] bench_math [Device=0 Op=cosh Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.956355ms GPU, 1.969768ms CPU, 0.77s total GPU, 0.80s total wall, 394x 
+Pass: Batch: 1.957119ms GPU, 0.77s total GPU, 0.77s total wall, 394x
+Run:  [208/247] bench_math [Device=0 Op=tanh Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 1.985413ms GPU, 1.999001ms CPU, 0.63s total GPU, 0.65s total wall, 318x 
+Pass: Batch: 1.984551ms GPU, 0.63s total GPU, 0.63s total wall, 318x
+Run:  [209/247] bench_math [Device=0 Op=erfc Domain=Wide Method=uFP64_Exact_Pure]
+Pass: Cold: 5.201554ms GPU, 5.214993ms CPU, 2.23s total GPU, 2.26s total wall, 428x 
+Pass: Batch: 5.198573ms GPU, 2.22s total GPU, 2.23s total wall, 428x
+Run:  [210/247] bench_math [Device=0 Op=log Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.166944ms GPU, 1.180513ms CPU, 0.63s total GPU, 0.67s total wall, 542x 
+Pass: Batch: 1.183719ms GPU, 0.64s total GPU, 0.64s total wall, 542x
+Run:  [211/247] bench_math [Device=0 Op=log2 Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.169675ms GPU, 1.183113ms CPU, 0.36s total GPU, 0.38s total wall, 304x 
+Pass: Batch: 1.174653ms GPU, 0.52s total GPU, 0.52s total wall, 444x
+Run:  [212/247] bench_math [Device=0 Op=log10 Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.221316ms GPU, 1.234898ms CPU, 0.41s total GPU, 0.44s total wall, 336x 
+Pass: Batch: 1.226514ms GPU, 0.52s total GPU, 0.52s total wall, 426x
+Run:  [213/247] bench_math [Device=0 Op=log1p Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.309550ms GPU, 1.322837ms CPU, 0.44s total GPU, 0.47s total wall, 338x 
+Pass: Batch: 1.314050ms GPU, 0.52s total GPU, 0.52s total wall, 397x
+Run:  [214/247] bench_math [Device=0 Op=exp Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.221593ms GPU, 1.234969ms CPU, 0.45s total GPU, 0.48s total wall, 368x 
+Pass: Batch: 1.225869ms GPU, 0.52s total GPU, 0.52s total wall, 421x
+Run:  [215/247] bench_math [Device=0 Op=exp2 Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.218989ms GPU, 1.232375ms CPU, 0.41s total GPU, 0.43s total wall, 334x 
+Pass: Batch: 1.222178ms GPU, 0.52s total GPU, 0.52s total wall, 424x
+Run:  [216/247] bench_math [Device=0 Op=expm1 Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.242242ms GPU, 1.255827ms CPU, 0.65s total GPU, 0.69s total wall, 520x 
+Pass: Batch: 1.247116ms GPU, 0.65s total GPU, 0.65s total wall, 520x
+Run:  [217/247] bench_math [Device=0 Op=sin Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.928674ms GPU, 0.942309ms CPU, 0.37s total GPU, 0.40s total wall, 394x 
+Pass: Batch: 0.934061ms GPU, 0.52s total GPU, 0.52s total wall, 556x
+Run:  [218/247] bench_math [Device=0 Op=cos Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.926168ms GPU, 0.939615ms CPU, 0.36s total GPU, 0.39s total wall, 390x 
+Pass: Batch: 0.931055ms GPU, 0.52s total GPU, 0.52s total wall, 558x
+Run:  [219/247] bench_math [Device=0 Op=tan Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.540028ms GPU, 1.553420ms CPU, 0.51s total GPU, 0.53s total wall, 330x 
+Pass: Batch: 1.545104ms GPU, 0.52s total GPU, 0.52s total wall, 338x
+Run:  [220/247] bench_math [Device=0 Op=atan Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.629995ms GPU, 1.643492ms CPU, 0.50s total GPU, 0.53s total wall, 308x 
+Pass: Batch: 1.634550ms GPU, 0.52s total GPU, 0.52s total wall, 320x
+Run:  [221/247] bench_math [Device=0 Op=atan2 Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.377586ms GPU, 1.390942ms CPU, 0.47s total GPU, 0.50s total wall, 342x 
+Pass: Batch: 1.382028ms GPU, 0.52s total GPU, 0.52s total wall, 377x
+Run:  [222/247] bench_math [Device=0 Op=pow Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 3.737032ms GPU, 3.750574ms CPU, 1.42s total GPU, 1.45s total wall, 380x 
+Pass: Batch: 3.739796ms GPU, 1.42s total GPU, 1.42s total wall, 380x
+Run:  [223/247] bench_math [Device=0 Op=cbrt Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.796258ms GPU, 0.809743ms CPU, 0.31s total GPU, 0.34s total wall, 388x 
+Pass: Batch: 0.801611ms GPU, 0.52s total GPU, 0.52s total wall, 649x
+Run:  [224/247] bench_math [Device=0 Op=hypot Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.785471ms GPU, 0.799105ms CPU, 0.30s total GPU, 0.33s total wall, 378x 
+Pass: Batch: 0.788402ms GPU, 0.52s total GPU, 0.52s total wall, 657x
+Run:  [225/247] bench_math [Device=0 Op=sinh Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.715599ms GPU, 0.729035ms CPU, 0.31s total GPU, 0.35s total wall, 436x 
+Pass: Batch: 0.721409ms GPU, 0.52s total GPU, 0.52s total wall, 725x
+Run:  [226/247] bench_math [Device=0 Op=cosh Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 0.726015ms GPU, 0.739458ms CPU, 0.30s total GPU, 0.33s total wall, 416x 
+Pass: Batch: 0.731733ms GPU, 0.52s total GPU, 0.52s total wall, 712x
+Run:  [227/247] bench_math [Device=0 Op=tanh Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.259223ms GPU, 1.272965ms CPU, 0.38s total GPU, 0.40s total wall, 302x 
+Pass: Batch: 1.264073ms GPU, 0.52s total GPU, 0.52s total wall, 412x
+Run:  [228/247] bench_math [Device=0 Op=erfc Domain=Narrow Method=uFP64_Fast]
+Pass: Cold: 1.446780ms GPU, 1.460327ms CPU, 0.48s total GPU, 0.51s total wall, 332x 
+Pass: Batch: 1.451352ms GPU, 0.52s total GPU, 0.52s total wall, 360x
+Run:  [229/247] bench_math [Device=0 Op=log Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.391573ms GPU, 1.404898ms CPU, 0.59s total GPU, 0.62s total wall, 424x 
+Pass: Batch: 1.391519ms GPU, 0.59s total GPU, 0.59s total wall, 424x
+Run:  [230/247] bench_math [Device=0 Op=log2 Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.378308ms GPU, 1.391770ms CPU, 0.49s total GPU, 0.51s total wall, 354x 
+Pass: Batch: 1.377196ms GPU, 0.52s total GPU, 0.52s total wall, 378x
+Run:  [231/247] bench_math [Device=0 Op=log10 Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.437847ms GPU, 1.451417ms CPU, 0.49s total GPU, 0.51s total wall, 338x 
+Pass: Batch: 1.437201ms GPU, 0.52s total GPU, 0.52s total wall, 364x
+Run:  [232/247] bench_math [Device=0 Op=log1p Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.938641ms GPU, 1.952136ms CPU, 0.61s total GPU, 0.63s total wall, 314x 
+Pass: Batch: 1.937832ms GPU, 0.61s total GPU, 0.61s total wall, 314x
+Run:  [233/247] bench_math [Device=0 Op=exp Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.362296ms GPU, 1.375707ms CPU, 0.74s total GPU, 0.77s total wall, 540x 
+Pass: Batch: 1.365439ms GPU, 0.74s total GPU, 0.74s total wall, 540x
+Run:  [234/247] bench_math [Device=0 Op=exp2 Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.362520ms GPU, 1.375974ms CPU, 0.42s total GPU, 0.44s total wall, 310x 
+Pass: Batch: 1.364540ms GPU, 0.52s total GPU, 0.52s total wall, 383x
+Run:  [235/247] bench_math [Device=0 Op=expm1 Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 2.297013ms GPU, 2.310757ms CPU, 0.74s total GPU, 0.77s total wall, 324x 
+Pass: Batch: 2.295438ms GPU, 0.74s total GPU, 0.74s total wall, 324x
+Run:  [236/247] bench_math [Device=0 Op=sin Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 3.024103ms GPU, 3.037698ms CPU, 0.99s total GPU, 1.01s total wall, 328x 
+Pass: Batch: 3.023566ms GPU, 0.99s total GPU, 0.99s total wall, 328x
+Run:  [237/247] bench_math [Device=0 Op=cos Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 2.967191ms GPU, 2.980548ms CPU, 0.94s total GPU, 0.97s total wall, 318x 
+Pass: Batch: 2.966274ms GPU, 0.94s total GPU, 0.94s total wall, 318x
+Run:  [238/247] bench_math [Device=0 Op=tan Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 3.549036ms GPU, 3.562548ms CPU, 1.13s total GPU, 1.15s total wall, 318x 
+Pass: Batch: 3.551216ms GPU, 1.13s total GPU, 1.13s total wall, 318x
+Run:  [239/247] bench_math [Device=0 Op=atan Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 2.487867ms GPU, 2.501288ms CPU, 0.78s total GPU, 0.80s total wall, 314x 
+Pass: Batch: 2.487381ms GPU, 0.78s total GPU, 0.78s total wall, 314x
+Run:  [240/247] bench_math [Device=0 Op=atan2 Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 2.963057ms GPU, 2.976646ms CPU, 0.94s total GPU, 0.96s total wall, 316x 
+Pass: Batch: 2.963858ms GPU, 0.94s total GPU, 0.94s total wall, 316x
+Run:  [241/247] bench_math [Device=0 Op=pow Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 5.652704ms GPU, 5.666220ms CPU, 1.81s total GPU, 1.83s total wall, 320x 
+Pass: Batch: 5.651085ms GPU, 1.81s total GPU, 1.81s total wall, 320x
+Run:  [242/247] bench_math [Device=0 Op=cbrt Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 0.868446ms GPU, 0.881928ms CPU, 0.52s total GPU, 0.56s total wall, 602x 
+Pass: Batch: 0.881445ms GPU, 0.53s total GPU, 0.53s total wall, 602x
+Run:  [243/247] bench_math [Device=0 Op=hypot Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 0.803701ms GPU, 0.817155ms CPU, 0.25s total GPU, 0.27s total wall, 306x 
+Pass: Batch: 0.807258ms GPU, 0.52s total GPU, 0.52s total wall, 642x
+Run:  [244/247] bench_math [Device=0 Op=sinh Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.836103ms GPU, 1.849508ms CPU, 0.59s total GPU, 0.61s total wall, 320x 
+Pass: Batch: 1.834045ms GPU, 0.59s total GPU, 0.59s total wall, 320x
+Run:  [245/247] bench_math [Device=0 Op=cosh Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.663455ms GPU, 1.676852ms CPU, 0.51s total GPU, 0.53s total wall, 304x 
+Pass: Batch: 1.662666ms GPU, 0.52s total GPU, 0.52s total wall, 314x
+Run:  [246/247] bench_math [Device=0 Op=tanh Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 1.588294ms GPU, 1.601782ms CPU, 0.55s total GPU, 0.58s total wall, 348x 
+Pass: Batch: 1.588674ms GPU, 0.55s total GPU, 0.55s total wall, 348x
+Run:  [247/247] bench_math [Device=0 Op=erfc Domain=Wide Method=uFP64_Fast]
+Pass: Cold: 4.736891ms GPU, 4.750472ms CPU, 1.47s total GPU, 1.49s total wall, 310x 
+Pass: Batch: 4.738544ms GPU, 1.47s total GPU, 1.47s total wall, 310x
 ```
 
 # Benchmark Results
@@ -532,22 +760,22 @@ Pass: Batch: 1.444759ms GPU, 0.52s total GPU, 0.52s total wall, 361x
 
 |        Method         |    Ops     | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
 |-----------------------|------------|---------|------------|-------|------------|-------|----------|---------|------------|
-|           Native_FP64 | 1069547520 |    302x |   1.316 ms | 0.10% |   1.302 ms | 0.04% | 821.243G |    404x |   1.299 ms |
-|              DF64_48b | 1069547520 |    982x | 435.708 us | 1.06% | 421.799 us | 1.12% |   2.536T |   1213x | 435.361 us |
-|      CCCL_fp32mp2_mid | 1069547520 |    456x | 254.929 us | 2.50% | 240.258 us | 2.58% |   4.452T |   2187x | 237.668 us |
-|              TF72_72b | 1069547520 |    352x | 981.953 us | 0.70% | 967.684 us | 0.69% |   1.105T |    536x | 972.263 us |
-|             uFP64_61b | 1069547520 |    532x | 497.598 us | 1.11% | 483.486 us | 1.10% |   2.212T |   1062x | 493.473 us |
-|        uFP64_DualPipe | 1069547520 |    624x | 395.209 us | 0.30% | 380.989 us | 0.10% |   2.807T |   1353x | 388.135 us |
-|           uFP64_Exact | 1069547520 |    362x | 890.167 us | 0.81% | 875.674 us | 0.12% |   1.221T |    592x | 881.814 us |
-|      uFP64_Exact_Pure | 1069547520 |    344x | 892.260 us | 0.15% | 878.375 us | 0.09% |   1.218T |    589x | 884.206 us |
-|             SoftFloat | 1069547520 |    340x |   2.168 ms | 0.24% |   2.154 ms | 0.22% | 496.636G |    340x |   2.155 ms |
-|          Mesa_float64 | 1069547520 |    410x |   2.197 ms | 0.30% |   2.183 ms | 0.29% | 489.892G |    410x |   2.182 ms |
-|  uFP64_Exact_DualPipe |  802160640 |    838x | 451.026 us | 1.13% | 437.509 us | 1.13% |   1.833T |   1172x | 449.823 us |
-|             BFP64_58b | 1069547520 |     10x |  54.256 us | 1.54% |  40.960 us | 0.00% |  26.112T |  37494x |  39.727 us |
-|      CCCL_fp64emu_mid | 1069547520 |    356x |   1.150 ms | 0.17% |   1.137 ms | 0.13% | 940.713G |    456x |   1.144 ms |
-|     CCCL_fp64emu_high | 1069547520 |    460x |   2.013 ms | 0.07% |   2.000 ms | 0.06% | 534.845G |    460x |   2.005 ms |
-|  CCCL_fp64emu_unp_mid | 1069547520 |    322x | 935.827 us | 0.16% | 922.109 us | 0.11% |   1.160T |    563x | 928.859 us |
-| CCCL_fp64emu_unp_high | 1069547520 |    352x |   1.317 ms | 0.16% |   1.303 ms | 0.12% | 820.602G |    399x |   1.309 ms |
+|           Native_FP64 | 1069547520 |     26x |   1.323 ms | 0.14% |   1.309 ms | 0.04% | 817.179G |    401x |   1.306 ms |
+|              DF64_48b | 1069547520 |    846x | 437.541 us | 1.15% | 423.591 us | 1.24% |   2.525T |   1204x | 438.223 us |
+|      CCCL_fp32mp2_mid | 1069547520 |    368x | 255.116 us | 2.30% | 240.804 us | 2.38% |   4.442T |   2183x | 239.815 us |
+|              TF72_72b | 1069547520 |    414x | 988.380 us | 4.40% | 971.176 us | 0.73% |   1.101T |    531x | 977.272 us |
+|             uFP64_61b | 1069547520 |    654x | 500.295 us | 1.11% | 486.585 us | 1.09% |   2.198T |   1060x | 496.521 us |
+|        uFP64_DualPipe | 1069547520 |    330x | 397.229 us | 0.31% | 383.011 us | 0.10% |   2.792T |   1363x | 390.238 us |
+|           uFP64_Exact | 1069547520 |    306x | 894.743 us | 0.32% | 880.407 us | 0.10% |   1.215T |    589x | 886.680 us |
+|      uFP64_Exact_Pure | 1069547520 |    352x | 896.487 us | 0.14% | 882.852 us | 0.10% |   1.211T |    588x | 889.194 us |
+|             SoftFloat | 1069547520 |    338x |   2.177 ms | 0.20% |   2.163 ms | 0.19% | 494.390G |    338x |   2.164 ms |
+|          Mesa_float64 | 1069547520 |    442x |   2.200 ms | 0.49% |   2.186 ms | 0.30% | 489.216G |    442x |   2.185 ms |
+|  uFP64_Exact_DualPipe |  802160640 |    528x | 456.234 us | 0.56% | 442.733 us | 0.53% |   1.812T |   1169x | 452.327 us |
+|             BFP64_58b | 1069547520 |     10x |  54.102 us | 0.69% |  40.960 us | 0.00% |  26.112T |  12584x |  39.923 us |
+|      CCCL_fp64emu_mid | 1069547520 |    372x |   1.157 ms | 0.14% |   1.144 ms | 0.11% | 935.212G |    453x |   1.151 ms |
+|     CCCL_fp64emu_high | 1069547520 |    436x |   2.021 ms | 0.14% |   2.008 ms | 0.13% | 532.759G |    436x |   2.014 ms |
+|  CCCL_fp64emu_unp_mid | 1069547520 |    356x | 939.700 us | 0.13% | 926.021 us | 0.09% |   1.155T |    562x | 932.283 us |
+| CCCL_fp64emu_unp_high | 1069547520 |    328x |   1.324 ms | 0.14% |   1.310 ms | 0.10% | 816.218G |    396x |   1.317 ms |
 
 ## bench_mul
 
@@ -555,25 +783,25 @@ Pass: Batch: 1.444759ms GPU, 0.52s total GPU, 0.52s total wall, 361x
 
 |        Method         |    Ops     | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
 |-----------------------|------------|---------|------------|-------|------------|-------|----------|---------|------------|
-|           Native_FP64 | 1069547520 |    290x |   1.324 ms | 0.41% |   1.311 ms | 0.40% | 816.053G |    401x |   1.306 ms |
-|              DF64_48b | 1069547520 |    338x | 171.479 us | 0.85% | 157.680 us | 0.21% |   6.783T |   3260x | 160.698 us |
-|      CCCL_fp32mp2_mid | 1069547520 |    228x | 192.253 us | 0.64% | 178.261 us | 0.22% |   6.000T |   2895x | 179.554 us |
-|              TF72_72b | 1069547520 |    562x |   1.115 ms | 0.29% |   1.101 ms | 0.27% | 971.481G |    562x |   1.107 ms |
-|         TF64_Anchored | 1069547520 |    498x | 545.976 us | 0.84% | 532.420 us | 0.87% |   2.009T |    978x | 541.835 us |
-|         TF64_DualPipe |  701890560 |    468x | 293.979 us | 1.35% | 280.071 us | 1.44% |   2.506T |   1847x | 286.761 us |
-|             uFP64_61b | 1069547520 |    332x | 375.536 us | 1.20% | 361.992 us | 1.23% |   2.955T |   1428x | 366.140 us |
-|        uFP64_DualPipe | 1069547520 |     36x | 366.367 us | 0.35% | 352.312 us | 0.10% |   3.036T |   1472x | 349.926 us |
-|           uFP64_Exact | 1069547520 |    328x | 801.644 us | 0.17% | 787.977 us | 0.12% |   1.357T |    657x | 793.480 us |
-|      uFP64_Exact_Pure | 1069547520 |    324x | 804.397 us | 0.15% | 790.633 us | 0.06% |   1.353T |    654x | 796.144 us |
-|             SoftFloat | 1069547520 |    498x |   1.980 ms | 0.10% |   1.967 ms | 0.08% | 543.809G |    498x |   1.971 ms |
-|          Mesa_float64 | 1069547520 |    336x |   2.052 ms | 0.22% |   2.038 ms | 0.21% | 524.722G |    336x |   2.039 ms |
-|  uFP64_Exact_DualPipe |  802160640 |    300x | 406.973 us | 0.31% | 393.176 us | 0.12% |   2.040T |   1319x | 400.439 us |
-|             BFP64_58b | 1069547520 |    206x | 319.099 us | 0.45% | 305.328 us | 0.19% |   3.503T |   1704x | 301.698 us |
-|        BFP64_DualPipe | 1604321280 |   1096x | 393.848 us | 0.39% | 380.272 us | 0.25% |   4.219T |   1373x | 376.796 us |
-|      CCCL_fp64emu_mid | 1069547520 |    380x | 788.665 us | 0.20% | 774.936 us | 0.13% |   1.380T |    666x | 778.935 us |
-|     CCCL_fp64emu_high | 1069547520 |    710x |   1.918 ms | 0.10% |   1.904 ms | 0.08% | 561.729G |    710x |   1.911 ms |
-|  CCCL_fp64emu_unp_mid | 1069547520 |    364x | 473.024 us | 0.28% | 459.203 us | 0.19% |   2.329T |   1127x | 460.915 us |
-| CCCL_fp64emu_unp_high | 1069547520 |    306x | 908.485 us | 0.19% | 894.878 us | 0.12% |   1.195T |    580x | 901.351 us |
+|           Native_FP64 | 1069547520 |    312x |   1.325 ms | 0.48% |   1.312 ms | 0.49% | 815.501G |    401x |   1.306 ms |
+|              DF64_48b | 1069547520 |    474x | 171.213 us | 0.69% | 157.783 us | 0.36% |   6.779T |   3241x | 161.356 us |
+|      CCCL_fp32mp2_mid | 1069547520 |    176x | 191.404 us | 0.39% | 178.303 us | 0.27% |   5.998T |   2893x | 180.383 us |
+|              TF72_72b | 1069547520 |    420x |   1.119 ms | 0.24% |   1.106 ms | 0.20% | 967.309G |    473x |   1.111 ms |
+|         TF64_Anchored | 1069547520 |     10x | 560.817 us | 0.18% | 546.816 us | 0.00% |   1.956T |    940x | 542.729 us |
+|         TF64_DualPipe |  701890560 |    386x | 294.612 us | 1.85% | 281.001 us | 1.74% |   2.498T |   1863x | 287.677 us |
+|             uFP64_61b | 1069547520 |    352x | 376.619 us | 1.28% | 362.681 us | 1.31% |   2.949T |   1431x | 368.001 us |
+|        uFP64_DualPipe | 1069547520 |     22x | 365.670 us | 0.26% | 352.349 us | 0.12% |   3.035T |   1477x | 351.039 us |
+|           uFP64_Exact | 1069547520 |    328x | 804.057 us | 0.13% | 790.527 us | 0.08% |   1.353T |    658x | 796.280 us |
+|      uFP64_Exact_Pure | 1069547520 |    472x | 806.737 us | 0.15% | 793.219 us | 0.12% |   1.348T |    654x | 799.040 us |
+|             SoftFloat | 1069547520 |    364x |   1.987 ms | 0.10% |   1.973 ms | 0.08% | 542.052G |    364x |   1.977 ms |
+|          Mesa_float64 | 1069547520 |    326x |   2.058 ms | 0.25% |   2.044 ms | 0.24% | 523.237G |    326x |   2.045 ms |
+|  uFP64_Exact_DualPipe |  802160640 |    394x | 408.052 us | 0.30% | 394.521 us | 0.25% |   2.033T |   1316x | 401.823 us |
+|             BFP64_58b | 1069547520 |    176x | 331.746 us | 0.54% | 317.970 us | 0.31% |   3.364T |   1615x | 322.768 us |
+|        BFP64_DualPipe | 1604321280 |     22x | 398.709 us | 0.30% | 385.116 us | 0.11% |   4.166T |   1348x | 380.766 us |
+|      CCCL_fp64emu_mid | 1069547520 |    338x | 791.306 us | 0.24% | 777.707 us | 0.18% |   1.375T |    664x | 782.654 us |
+|     CCCL_fp64emu_high | 1069547520 |    306x |   1.924 ms | 0.09% |   1.910 ms | 0.07% | 559.943G |    306x |   1.915 ms |
+|  CCCL_fp64emu_unp_mid | 1069547520 |     58x | 475.300 us | 0.27% | 460.836 us | 0.06% |   2.321T |   1124x | 462.353 us |
+| CCCL_fp64emu_unp_high | 1069547520 |    496x | 910.624 us | 0.19% | 897.133 us | 0.13% |   1.192T |    577x | 904.444 us |
 
 ## bench_fma
 
@@ -581,30 +809,30 @@ Pass: Batch: 1.444759ms GPU, 0.52s total GPU, 0.52s total wall, 361x
 
 |          Method           |    FMAs    | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
 |---------------------------|------------|---------|------------|-------|------------|-------|----------|---------|------------|
-|               Native_FP64 | 1069547520 |    304x |   1.325 ms | 0.35% |   1.311 ms | 0.36% | 815.824G |    401x |   1.307 ms |
-|          DF64_Kouya26_48b | 1069547520 |    966x | 381.183 us | 1.07% | 367.641 us | 1.08% |   2.909T |   1389x | 379.880 us |
-|              DF64_Opt_48b | 1069547520 |    556x | 361.334 us | 1.87% | 347.806 us | 1.94% |   3.075T |   1498x | 352.456 us |
-|             DF64_Lazy_48b | 1069547520 |    452x | 228.401 us | 1.54% | 214.767 us | 1.50% |   4.980T |   2425x | 218.410 us |
-|          CCCL_fp32mp2_mid | 1069547520 |    492x | 343.248 us | 2.20% | 329.368 us | 2.31% |   3.247T |   1638x | 331.686 us |
-|          CCCL_fp32mp2_low | 1069547520 |    374x | 307.009 us | 0.58% | 293.402 us | 0.53% |   3.645T |   1762x | 299.604 us |
-|          TF72_Kouya26_72b | 1069547520 |    388x |   1.627 ms | 0.26% |   1.613 ms | 0.25% | 663.089G |    388x |   1.624 ms |
-|                 uFP64_61b | 1069547520 |    608x | 874.157 us | 1.71% | 860.523 us | 1.71% |   1.243T |    608x | 872.170 us |
-|            uFP64_DualPipe | 1336934400 |    318x | 752.684 us | 0.15% | 738.905 us | 0.12% |   1.809T |    704x | 745.388 us |
-|               uFP64_Exact | 1069547520 |    334x |   1.288 ms | 0.12% |   1.275 ms | 0.09% | 838.987G |    409x |   1.282 ms |
-|          uFP64_Exact_Pure | 1069547520 |    312x |   1.280 ms | 0.10% |   1.266 ms | 0.08% | 844.763G |    412x |   1.272 ms |
-|                 SoftFloat | 1069547520 |    324x |   3.552 ms | 0.17% |   3.538 ms | 0.17% | 302.303G |    324x |   3.539 ms |
-|      uFP64_Exact_DualPipe | 1069547520 |    430x | 745.192 us | 0.32% | 731.292 us | 0.30% |   1.463T |    708x | 739.011 us |
-|        BFP64_SplitAcc_58b | 1069547520 |     22x | 255.236 us | 0.46% | 241.757 us | 0.18% |   4.424T |   2149x | 238.363 us |
-|            BFP64_DualPipe | 2406481920 |    512x | 502.303 us | 0.33% | 488.564 us | 0.26% |   4.926T |   1065x | 489.861 us |
-|            TC_FP64_MMA_S8 | 1069547520 |     96x | 158.148 us | 0.58% | 145.045 us | 0.54% |   7.374T |   3622x | 140.613 us |
-|             Ozaki2_CRT_S8 | 4278190080 |     10x | 157.236 us | 0.69% | 143.360 us | 0.00% |  29.842T |   3602x | 142.287 us |
-|           Ozaki2_DualPipe | 2197585920 |     40x |  88.780 us | 0.62% |  75.775 us | 0.01% |  29.001T |  20583x |  72.660 us |
-|     TriPipe_TC_BFP_Native | 2673868800 |     10x | 427.451 us | 0.15% | 413.696 us | 0.00% |   6.463T |   1263x | 409.832 us |
-|      CCCL_fp64emu_mid_mad | 1069547520 |    374x |   2.451 ms | 0.55% |   2.437 ms | 0.55% | 438.827G |    374x |   2.448 ms |
-|     CCCL_fp64emu_high_fma | 1069547520 |    304x |   4.284 ms | 0.05% |   4.271 ms | 0.05% | 250.450G |    304x |   4.275 ms |
-|  CCCL_fp64emu_unp_mid_mad | 1069547520 |    300x |   1.368 ms | 0.10% |   1.355 ms | 0.08% | 789.474G |    386x |   1.361 ms |
-|  CCCL_fp64emu_unp_mid_fma | 1069547520 |    312x |   3.235 ms | 0.07% |   3.221 ms | 0.05% | 332.049G |    312x |   3.225 ms |
-| CCCL_fp64emu_unp_high_fma | 1069547520 |    360x |   3.234 ms | 0.08% |   3.220 ms | 0.06% | 332.135G |    360x |   3.224 ms |
+|               Native_FP64 | 1069547520 |    324x |   1.326 ms | 0.50% |   1.312 ms | 0.50% | 815.080G |    401x |   1.307 ms |
+|          DF64_Kouya26_48b | 1069547520 |    916x | 381.450 us | 1.17% | 367.957 us | 1.16% |   2.907T |   1382x | 380.710 us |
+|              DF64_Opt_48b | 1069547520 |    458x | 362.241 us | 2.01% | 348.772 us | 2.08% |   3.067T |   1486x | 353.487 us |
+|             DF64_Lazy_48b | 1069547520 |    458x | 228.233 us | 1.32% | 214.821 us | 1.39% |   4.979T |   2430x | 219.009 us |
+|          CCCL_fp32mp2_mid | 1069547520 |    498x | 343.006 us | 2.45% | 329.354 us | 2.46% |   3.247T |   1576x | 332.730 us |
+|          CCCL_fp32mp2_low | 1069547520 |    370x | 307.224 us | 1.11% | 293.582 us | 0.55% |   3.643T |   1766x | 300.383 us |
+|          TF72_Kouya26_72b | 1069547520 |    380x |   1.631 ms | 0.30% |   1.617 ms | 0.28% | 661.316G |    380x |   1.631 ms |
+|                 uFP64_61b | 1069547520 |    592x | 876.573 us | 1.76% | 863.134 us | 1.79% |   1.239T |    599x | 874.392 us |
+|            uFP64_DualPipe | 1336934400 |    360x | 754.251 us | 0.17% | 740.669 us | 0.13% |   1.805T |    702x | 747.170 us |
+|               uFP64_Exact | 1069547520 |    340x |   1.291 ms | 0.10% |   1.278 ms | 0.09% | 836.881G |    408x |   1.285 ms |
+|          uFP64_Exact_Pure | 1069547520 |    334x |   1.282 ms | 0.12% |   1.268 ms | 0.09% | 843.210G |    412x |   1.275 ms |
+|                 SoftFloat | 1069547520 |    332x |   3.557 ms | 0.17% |   3.544 ms | 0.16% | 301.802G |    332x |   3.545 ms |
+|      uFP64_Exact_DualPipe | 1069547520 |    420x | 746.020 us | 0.30% | 732.398 us | 0.28% |   1.460T |    706x | 740.513 us |
+|        BFP64_SplitAcc_58b | 1069547520 |     42x | 254.876 us | 0.34% | 241.762 us | 0.18% |   4.424T |   2146x | 238.691 us |
+|            BFP64_DualPipe | 2406481920 |     10x | 504.809 us | 0.20% | 491.520 us | 0.00% |   4.896T |   1059x | 491.272 us |
+|            TC_FP64_MMA_S8 | 1069547520 |    100x | 159.655 us | 0.81% | 145.163 us | 0.46% |   7.368T |   3638x | 140.937 us |
+|             Ozaki2_CRT_S8 | 4278190080 |     10x | 157.308 us | 0.79% | 143.360 us | 0.00% |  29.842T |   3621x | 142.220 us |
+|           Ozaki2_DualPipe | 2197585920 |     10x |  89.114 us | 0.92% |  75.776 us | 0.00% |  29.001T |  20532x |  72.657 us |
+|     TriPipe_TC_BFP_Native | 2673868800 |     52x | 429.835 us | 0.29% | 415.942 us | 0.15% |   6.428T |   1250x | 410.938 us |
+|      CCCL_fp64emu_mid_mad | 1069547520 |    342x |   2.454 ms | 0.49% |   2.441 ms | 0.49% | 438.229G |    342x |   2.452 ms |
+|     CCCL_fp64emu_high_fma | 1069547520 |    374x |   4.290 ms | 0.06% |   4.276 ms | 0.05% | 250.128G |    374x |   4.282 ms |
+|  CCCL_fp64emu_unp_mid_mad | 1069547520 |    372x |   1.370 ms | 0.10% |   1.356 ms | 0.10% | 788.626G |    385x |   1.363 ms |
+|  CCCL_fp64emu_unp_mid_fma | 1069547520 |    330x |   3.241 ms | 0.07% |   3.227 ms | 0.05% | 331.441G |    330x |   3.231 ms |
+| CCCL_fp64emu_unp_high_fma | 1069547520 |    542x |   3.238 ms | 0.06% |   3.225 ms | 0.05% | 331.656G |    542x |   3.229 ms |
 
 ## bench_div_sqrt
 
@@ -612,113 +840,189 @@ Pass: Batch: 1.444759ms GPU, 0.52s total GPU, 0.52s total wall, 361x
 
 |  Op   |        Method        |    Ops    | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
 |-------|----------------------|-----------|---------|------------|-------|------------|-------|----------|---------|------------|
-|   div |          Native_FP64 | 267386880 |    300x |   2.459 ms | 0.35% |   2.446 ms | 0.35% | 109.331G |    300x |   2.441 ms |
-|  sqrt |          Native_FP64 | 267386880 |    306x |   2.466 ms | 0.06% |   2.452 ms | 0.03% | 109.034G |    306x |   2.450 ms |
-| rsqrt |          Native_FP64 | 267386880 |    322x |   1.935 ms | 0.67% |   1.920 ms | 0.05% | 139.232G |    322x |   1.918 ms |
-|   div |         DF64_Opt_48b | 267386880 |     10x | 103.400 us | 0.47% |  90.112 us | 0.00% |   2.967T |   5685x |  95.837 us |
-|   div |     CCCL_fp32mp2_mid | 267386880 |    476x | 108.190 us | 3.59% |  94.095 us | 3.11% |   2.842T |   5530x |  97.424 us |
-|  sqrt |     CCCL_fp32mp2_mid | 267386880 |    554x | 107.045 us | 4.56% |  93.635 us | 4.79% |   2.856T |   5693x |  91.944 us |
-| rsqrt |     CCCL_fp32mp2_mid | 267386880 |    332x | 155.118 us | 0.75% | 141.766 us | 0.60% |   1.886T |   3623x | 144.776 us |
-|   div |      uFP64_Cubic_60b | 267386880 |     22x | 380.808 us | 0.36% | 366.685 us | 0.12% | 729.200G |   1415x | 369.013 us |
-|  sqrt |      uFP64_Cubic_60b | 267386880 |    502x | 266.537 us | 0.61% | 252.882 us | 0.41% |   1.057T |   2030x | 258.028 us |
-| rsqrt |      uFP64_Cubic_60b | 267386880 |    572x | 260.259 us | 0.54% | 246.833 us | 0.42% |   1.083T |   2068x | 251.762 us |
-|   div |       uFP64_DualPipe | 150405120 |    520x | 205.856 us | 0.53% | 192.260 us | 0.37% | 782.299G |   2682x | 198.519 us |
-|   div |          uFP64_Exact | 267386880 |    300x | 509.425 us | 0.21% | 495.758 us | 0.11% | 539.349G |   1049x | 501.909 us |
-|  sqrt |          uFP64_Exact | 267386880 |    326x | 366.215 us | 0.34% | 352.327 us | 0.11% | 758.917G |   1470x | 358.261 us |
-| rsqrt |          uFP64_Exact | 267386880 |     40x | 271.806 us | 0.39% | 258.407 us | 0.31% |   1.035T |   1996x | 262.811 us |
-|   div |     uFP64_Exact_Pure | 267386880 |    162x | 511.413 us | 0.23% | 497.726 us | 0.06% | 537.217G |   1042x | 504.037 us |
-|  sqrt |     uFP64_Exact_Pure | 267386880 |    130x | 366.155 us | 0.31% | 352.339 us | 0.13% | 758.892G |   1472x | 358.292 us |
-| rsqrt |     uFP64_Exact_Pure | 267386880 |    144x | 272.284 us | 0.59% | 258.366 us | 0.30% |   1.035T |   1977x | 262.642 us |
-|   div |            SoftFloat | 267386880 |    372x |   1.106 ms | 0.29% |   1.092 ms | 0.28% | 244.856G |    477x |   1.093 ms |
-|  sqrt |            SoftFloat | 267386880 |    420x | 805.314 us | 0.27% | 791.630 us | 0.23% | 337.768G |    651x | 796.763 us |
-|  sqrt |         Mesa_float64 | 267386880 |    428x |   1.442 ms | 1.19% |   1.428 ms | 1.20% | 187.187G |    428x |   1.448 ms |
-|   div | uFP64_Exact_DualPipe | 158760960 |    390x | 285.947 us | 0.37% | 272.421 us | 0.10% | 582.779G |   1905x | 279.501 us |
-|   div |    CCCL_fp64emu_high | 267386880 |    322x |   1.199 ms | 0.18% |   1.185 ms | 0.15% | 225.549G |    439x |   1.190 ms |
-|  sqrt |    CCCL_fp64emu_high | 267386880 |    370x |   1.062 ms | 0.23% |   1.049 ms | 0.20% | 255.013G |    494x |   1.053 ms |
-| rsqrt |    CCCL_fp64emu_high | 267386880 |    358x |   2.233 ms | 0.13% |   2.219 ms | 0.11% | 120.504G |    358x |   2.222 ms |
-|   div | CCCL_fp64emu_unp_mid | 267386880 |    368x |   1.060 ms | 0.21% |   1.047 ms | 0.18% | 255.441G |    495x |   1.051 ms |
-|  sqrt | CCCL_fp64emu_unp_mid | 267386880 |    378x | 962.885 us | 0.38% | 949.096 us | 0.17% | 281.728G |    548x | 949.982 us |
-| rsqrt | CCCL_fp64emu_unp_mid | 267386880 |    332x |   1.892 ms | 0.16% |   1.878 ms | 0.15% | 142.360G |    332x |   1.882 ms |
+|   div |          Native_FP64 | 267386880 |    302x |   2.460 ms | 0.38% |   2.447 ms | 0.38% | 109.284G |    302x |   2.441 ms |
+|  sqrt |          Native_FP64 | 267386880 |    374x |   2.466 ms | 0.05% |   2.453 ms | 0.03% | 109.004G |    374x |   2.450 ms |
+| rsqrt |          Native_FP64 | 267386880 |     10x |   1.597 ms | 0.08% |   1.583 ms | 0.00% | 168.900G |    332x |   1.580 ms |
+|   div |         DF64_Opt_48b | 267386880 |    320x | 103.683 us | 1.01% |  90.127 us | 0.13% |   2.967T |   5665x |  96.288 us |
+|   div |     CCCL_fp32mp2_mid | 267386880 |     26x | 112.307 us | 1.38% |  98.462 us | 0.57% |   2.716T |  15105x |  98.142 us |
+|  sqrt |     CCCL_fp32mp2_mid | 267386880 |    410x | 107.847 us | 3.94% |  94.332 us | 4.63% |   2.835T |   5738x |  92.195 us |
+| rsqrt |     CCCL_fp32mp2_mid | 267386880 |     10x |  99.886 us | 1.02% |  86.016 us | 0.00% |   3.109T |   5867x |  87.827 us |
+|   div |      uFP64_Cubic_60b | 267386880 |    344x | 376.786 us | 0.44% | 363.263 us | 0.28% | 736.070G |   1424x | 369.450 us |
+|  sqrt |      uFP64_Cubic_60b | 267386880 |    566x | 266.572 us | 0.57% | 253.071 us | 0.42% |   1.057T |   2038x | 258.345 us |
+| rsqrt |      uFP64_Cubic_60b | 267386880 |    646x | 260.536 us | 0.60% | 246.979 us | 0.41% |   1.083T |   2090x | 252.078 us |
+|   div |       uFP64_DualPipe | 150405120 |    316x | 206.269 us | 0.53% | 192.494 us | 0.16% | 781.351G |   2689x | 198.761 us |
+|   div |          uFP64_Exact | 267386880 |    302x | 509.739 us | 0.25% | 496.144 us | 0.18% | 538.930G |   1046x | 502.386 us |
+|  sqrt |          uFP64_Exact | 267386880 |    274x | 365.991 us | 0.33% | 352.389 us | 0.14% | 758.784G |   1445x | 358.550 us |
+| rsqrt |          uFP64_Exact | 267386880 |    156x | 271.739 us | 0.52% | 258.314 us | 0.28% |   1.035T |   1995x | 263.007 us |
+|   div |     uFP64_Exact_Pure | 267386880 |    132x | 511.830 us | 0.27% | 497.983 us | 0.16% | 536.940G |   1045x | 504.378 us |
+|  sqrt |     uFP64_Exact_Pure | 267386880 |    160x | 366.454 us | 0.37% | 352.536 us | 0.21% | 758.466G |   1471x | 358.543 us |
+| rsqrt |     uFP64_Exact_Pure | 267386880 |    186x | 272.356 us | 0.65% | 258.369 us | 0.30% |   1.035T |   1995x | 262.916 us |
+|   div |            SoftFloat | 267386880 |    394x |   1.107 ms | 0.31% |   1.093 ms | 0.29% | 244.614G |    474x |   1.094 ms |
+|  sqrt |            SoftFloat | 267386880 |    384x | 806.945 us | 0.25% | 793.333 us | 0.21% | 337.042G |    651x | 798.358 us |
+|  sqrt |         Mesa_float64 | 267386880 |    380x |   1.441 ms | 1.27% |   1.427 ms | 1.29% | 187.373G |    380x |   1.447 ms |
+|   div | uFP64_Exact_DualPipe | 158760960 |    300x | 285.946 us | 0.36% | 272.391 us | 0.08% | 582.841G |   1894x | 279.533 us |
+|   div |    CCCL_fp64emu_high | 267386880 |    348x |   1.199 ms | 0.18% |   1.186 ms | 0.15% | 225.506G |    439x |   1.190 ms |
+|  sqrt |    CCCL_fp64emu_high | 267386880 |    344x |   1.063 ms | 0.23% |   1.049 ms | 0.20% | 254.825G |    494x |   1.053 ms |
+| rsqrt |    CCCL_fp64emu_high | 267386880 |    348x |   2.234 ms | 0.11% |   2.220 ms | 0.10% | 120.427G |    348x |   2.224 ms |
+|   div | CCCL_fp64emu_unp_mid | 267386880 |    532x |   1.061 ms | 0.18% |   1.048 ms | 0.16% | 255.229G |    532x |   1.053 ms |
+|  sqrt | CCCL_fp64emu_unp_mid | 267386880 |    402x | 963.091 us | 0.22% | 949.534 us | 0.16% | 281.598G |    548x | 950.752 us |
+| rsqrt | CCCL_fp64emu_unp_mid | 267386880 |    346x |   1.895 ms | 0.16% |   1.881 ms | 0.14% | 142.118G |    346x |   1.885 ms |
 
 ## bench_math
 
 ### [0] NVIDIA GeForce RTX 5090
 
-|  Op   |      Method      |    Ops    | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
-|-------|------------------|-----------|---------|------------|-------|------------|-------|----------|---------|------------|
-|   log |      Native_FP64 | 133693440 |    300x |   4.788 ms | 0.24% |   4.775 ms | 0.24% |  28.001G |    300x |   4.770 ms |
-|  log2 |      Native_FP64 | 133693440 |    380x |   5.112 ms | 0.03% |   5.098 ms | 0.02% |  26.223G |    380x |   5.096 ms |
-| log10 |      Native_FP64 | 133693440 |    312x |   5.111 ms | 0.03% |   5.098 ms | 0.02% |  26.226G |    312x |   5.095 ms |
-| log1p |      Native_FP64 | 133693440 |    526x |   3.636 ms | 0.03% |   3.623 ms | 0.02% |  36.906G |    526x |   3.620 ms |
-|   exp |      Native_FP64 | 133693440 |    304x |   2.608 ms | 0.11% |   2.594 ms | 0.10% |  51.530G |    304x |   2.591 ms |
-|  exp2 |      Native_FP64 | 133693440 |    342x |   2.769 ms | 0.05% |   2.755 ms | 0.03% |  48.521G |    342x |   2.753 ms |
-| expm1 |      Native_FP64 | 133693440 |    438x |   3.214 ms | 0.04% |   3.200 ms | 0.03% |  41.775G |    438x |   3.198 ms |
-|   sin |      Native_FP64 | 133693440 |    342x |   3.197 ms | 0.05% |   3.184 ms | 0.04% |  41.990G |    342x |   3.181 ms |
-|   cos |      Native_FP64 | 133693440 |    326x |   3.197 ms | 0.04% |   3.183 ms | 0.03% |  42.000G |    326x |   3.181 ms |
-|   tan |      Native_FP64 | 133693440 |    492x |   4.342 ms | 0.03% |   4.328 ms | 0.01% |  30.889G |    492x |   4.325 ms |
-|  atan |      Native_FP64 | 133693440 |    312x |   4.043 ms | 0.03% |   4.030 ms | 0.02% |  33.177G |    312x |   4.027 ms |
-| atan2 |      Native_FP64 | 133693440 |    422x |   5.872 ms | 0.03% |   5.858 ms | 0.02% |  22.821G |    422x |   5.856 ms |
-|   pow |      Native_FP64 | 133693440 |    306x |  13.460 ms | 0.01% |  13.447 ms | 0.01% |   9.943G |    306x |  13.443 ms |
-|  cbrt |      Native_FP64 | 133693440 |    302x |   2.185 ms | 0.06% |   2.171 ms | 0.03% |  61.570G |    302x |   2.169 ms |
-| hypot |      Native_FP64 | 133693440 |    506x |   2.413 ms | 0.06% |   2.399 ms | 0.04% |  55.724G |    506x |   2.397 ms |
-|  sinh |      Native_FP64 | 133693440 |    430x |   1.620 ms | 0.09% |   1.607 ms | 0.06% |  83.197G |    430x |   1.604 ms |
-|  cosh |      Native_FP64 | 133693440 |    396x |   3.368 ms | 0.03% |   3.354 ms | 0.02% |  39.857G |    396x |   3.352 ms |
-|  tanh |      Native_FP64 | 133693440 |    520x |   2.454 ms | 0.36% |   2.440 ms | 0.03% |  54.789G |    520x |   2.438 ms |
-|  erfc |      Native_FP64 | 133693440 |    448x |   9.970 ms | 0.01% |   9.956 ms | 0.01% |  13.428G |    448x |   9.954 ms |
-|   log |      uFP64_Exact | 133693440 |    530x |   1.293 ms | 1.47% |   1.279 ms | 1.48% | 104.496G |    530x |   1.302 ms |
-|  log2 |      uFP64_Exact | 133693440 |    348x |   1.304 ms | 0.17% |   1.290 ms | 0.13% | 103.611G |    403x |   1.295 ms |
-| log10 |      uFP64_Exact | 133693440 |    344x |   1.324 ms | 0.18% |   1.311 ms | 0.14% | 101.995G |    397x |   1.316 ms |
-| log1p |      uFP64_Exact | 133693440 |    356x |   1.284 ms | 0.25% |   1.271 ms | 0.20% | 105.223G |    409x |   1.275 ms |
-|   exp |      uFP64_Exact | 133693440 |    346x |   1.109 ms | 0.28% |   1.095 ms | 0.23% | 122.045G |    474x |   1.098 ms |
-|  exp2 |      uFP64_Exact | 133693440 |    352x |   1.118 ms | 0.25% |   1.104 ms | 0.22% | 121.083G |    470x |   1.106 ms |
-| expm1 |      uFP64_Exact | 133693440 |    372x |   1.142 ms | 0.25% |   1.129 ms | 0.22% | 118.455G |    459x |   1.132 ms |
-|   sin |      uFP64_Exact | 133693440 |    342x |   1.135 ms | 0.23% |   1.122 ms | 0.20% | 119.205G |    463x |   1.124 ms |
-|   cos |      uFP64_Exact | 133693440 |    362x |   1.131 ms | 0.21% |   1.118 ms | 0.19% | 119.622G |    464x |   1.120 ms |
-|   tan |      uFP64_Exact | 133693440 |    334x |   1.750 ms | 0.18% |   1.736 ms | 0.16% |  77.005G |    334x |   1.741 ms |
-|  atan |      uFP64_Exact | 133693440 |    326x |   1.811 ms | 0.18% |   1.797 ms | 0.16% |  74.393G |    326x |   1.805 ms |
-| atan2 |      uFP64_Exact | 133693440 |    332x |   1.559 ms | 0.22% |   1.545 ms | 0.20% |  86.530G |    336x |   1.550 ms |
-|   pow |      uFP64_Exact | 133693440 |    378x |   3.284 ms | 0.21% |   3.270 ms | 0.11% |  40.884G |    378x |   3.277 ms |
-|  cbrt |      uFP64_Exact | 133693440 |    362x | 950.469 us | 0.23% | 936.784 us | 0.21% | 142.715G |    550x | 939.364 us |
-| hypot |      uFP64_Exact | 133693440 |    338x | 841.643 us | 0.22% | 828.089 us | 0.18% | 161.448G |    622x | 831.017 us |
-|  sinh |      uFP64_Exact | 133693440 |    380x | 923.477 us | 0.24% | 909.959 us | 0.21% | 146.922G |    566x | 914.799 us |
-|  cosh |      uFP64_Exact | 133693440 |    340x | 927.744 us | 0.19% | 914.155 us | 0.15% | 146.248G |    566x | 915.961 us |
-|  tanh |      uFP64_Exact | 133693440 |    330x |   1.453 ms | 0.26% |   1.440 ms | 0.24% |  92.864G |    361x |   1.445 ms |
-|  erfc |      uFP64_Exact | 133693440 |    336x |   1.356 ms | 0.21% |   1.342 ms | 0.18% |  99.634G |    387x |   1.347 ms |
-|   log | uFP64_Exact_Pure | 133693440 |    348x |   1.333 ms | 0.14% |   1.319 ms | 0.11% | 101.340G |    394x |   1.324 ms |
-|  log2 | uFP64_Exact_Pure | 133693440 |    364x |   1.315 ms | 0.16% |   1.301 ms | 0.12% | 102.740G |    399x |   1.306 ms |
-| log10 | uFP64_Exact_Pure | 133693440 |    340x |   1.342 ms | 0.16% |   1.328 ms | 0.13% | 100.667G |    392x |   1.333 ms |
-| log1p | uFP64_Exact_Pure | 133693440 |    336x |   1.296 ms | 0.19% |   1.282 ms | 0.17% | 104.269G |    405x |   1.286 ms |
-|   exp | uFP64_Exact_Pure | 133693440 |    350x |   1.121 ms | 0.23% |   1.108 ms | 0.20% | 120.711G |    468x |   1.110 ms |
-|  exp2 | uFP64_Exact_Pure | 133693440 |    378x |   1.127 ms | 0.20% |   1.114 ms | 0.16% | 120.047G |    465x |   1.116 ms |
-| expm1 | uFP64_Exact_Pure | 133693440 |    372x |   1.155 ms | 0.26% |   1.141 ms | 0.24% | 117.159G |    454x |   1.146 ms |
-|   sin | uFP64_Exact_Pure | 133693440 |    318x |   1.131 ms | 0.22% |   1.117 ms | 0.18% | 119.668G |    463x |   1.120 ms |
-|   cos | uFP64_Exact_Pure | 133693440 |    328x |   1.132 ms | 0.23% |   1.119 ms | 0.20% | 119.515G |    464x |   1.122 ms |
-|   tan | uFP64_Exact_Pure | 133693440 |    338x |   1.756 ms | 0.17% |   1.743 ms | 0.15% |  76.714G |    338x |   1.747 ms |
-|  atan | uFP64_Exact_Pure | 133693440 |    318x |   1.808 ms | 0.15% |   1.794 ms | 0.12% |  74.535G |    318x |   1.799 ms |
-| atan2 | uFP64_Exact_Pure | 133693440 |    350x |   1.561 ms | 0.19% |   1.548 ms | 0.18% |  86.386G |    350x |   1.552 ms |
-|   pow | uFP64_Exact_Pure | 133693440 |    308x |   3.305 ms | 0.10% |   3.291 ms | 0.09% |  40.622G |    308x |   3.296 ms |
-|  cbrt | uFP64_Exact_Pure | 133693440 |    376x | 952.437 us | 0.26% | 938.856 us | 0.22% | 142.400G |    550x | 942.214 us |
-| hypot | uFP64_Exact_Pure | 133693440 |    376x | 842.960 us | 0.26% | 829.438 us | 0.22% | 161.186G |    619x | 834.300 us |
-|  sinh | uFP64_Exact_Pure | 133693440 |    404x | 923.591 us | 0.24% | 910.002 us | 0.21% | 146.916G |    568x | 914.749 us |
-|  cosh | uFP64_Exact_Pure | 133693440 |     10x | 933.821 us | 0.11% | 919.552 us | 0.00% | 145.390G |    562x | 918.953 us |
-|  tanh | uFP64_Exact_Pure | 133693440 |    346x |   1.452 ms | 0.22% |   1.438 ms | 0.20% |  92.954G |    362x |   1.443 ms |
-|  erfc | uFP64_Exact_Pure | 133693440 |    348x |   1.360 ms | 0.20% |   1.346 ms | 0.18% |  99.312G |    385x |   1.351 ms |
-|   log |       uFP64_Fast | 133693440 |     10x |   1.191 ms | 0.08% |   1.176 ms | 0.00% | 113.728G |    442x |   1.179 ms |
-|  log2 |       uFP64_Fast | 133693440 |    320x |   1.179 ms | 0.11% |   1.166 ms | 0.08% | 114.695G |    446x |   1.170 ms |
-| log10 |       uFP64_Fast | 133693440 |    322x |   1.231 ms | 0.14% |   1.217 ms | 0.11% | 109.829G |    427x |   1.222 ms |
-| log1p |       uFP64_Fast | 133693440 |    370x |   1.317 ms | 0.18% |   1.304 ms | 0.15% | 102.553G |    399x |   1.308 ms |
-|   exp |       uFP64_Fast | 133693440 |    372x |   1.230 ms | 1.48% |   1.215 ms | 0.23% | 110.050G |    426x |   1.219 ms |
-|  exp2 |       uFP64_Fast | 133693440 |    340x |   1.228 ms | 0.20% |   1.214 ms | 0.17% | 110.118G |    428x |   1.216 ms |
-| expm1 |       uFP64_Fast | 133693440 |    360x |   1.250 ms | 0.21% |   1.236 ms | 0.19% | 108.160G |    421x |   1.241 ms |
-|   sin |       uFP64_Fast | 133693440 |    374x | 937.426 us | 0.24% | 923.900 us | 0.21% | 144.706G |    552x | 927.763 us |
-|   cos |       uFP64_Fast | 133693440 |    372x | 934.624 us | 0.27% | 921.083 us | 0.23% | 145.148G |    561x | 925.464 us |
-|   tan |       uFP64_Fast | 133693440 |    336x |   1.547 ms | 0.13% |   1.533 ms | 0.10% |  87.192G |    339x |   1.538 ms |
-|  atan |       uFP64_Fast | 133693440 |    324x |   1.636 ms | 0.12% |   1.622 ms | 0.10% |  82.408G |    324x |   1.627 ms |
-| atan2 |       uFP64_Fast | 133693440 |    338x |   1.384 ms | 0.18% |   1.370 ms | 0.15% |  97.566G |    379x |   1.375 ms |
-|   pow |       uFP64_Fast | 133693440 |    314x |   3.730 ms | 0.10% |   3.716 ms | 0.09% |  35.975G |    314x |   3.722 ms |
-|  cbrt |       uFP64_Fast | 133693440 |     10x | 810.078 us | 0.08% | 796.672 us | 0.00% | 167.815G |    649x | 798.318 us |
-| hypot |       uFP64_Fast | 133693440 |    392x | 796.691 us | 0.50% | 783.026 us | 0.16% | 170.739G |    661x | 784.928 us |
-|  sinh |       uFP64_Fast | 133693440 |    348x | 726.315 us | 0.21% | 712.726 us | 0.15% | 187.580G |    728x | 718.553 us |
-|  cosh |       uFP64_Fast | 133693440 |    394x | 736.396 us | 0.27% | 722.747 us | 0.21% | 184.980G |    711x | 727.942 us |
-|  tanh |       uFP64_Fast | 133693440 |    314x |   1.268 ms | 0.15% |   1.254 ms | 0.13% | 106.573G |    415x |   1.259 ms |
-|  erfc |       uFP64_Fast | 133693440 |    334x |   1.454 ms | 0.16% |   1.440 ms | 0.14% |  92.827G |    361x |   1.445 ms |
+|  Op   | Domain |      Method      |    Ops    | Samples |  CPU Time  | Noise |  GPU Time  | Noise |  Elem/s  | Samples | Batch GPU  |
+|-------|--------|------------------|-----------|---------|------------|-------|------------|-------|----------|---------|------------|
+|   log | Narrow |      Native_FP64 | 133693440 |    300x |   4.789 ms | 0.24% |   4.775 ms | 0.24% |  27.997G |    300x |   4.771 ms |
+|  log2 | Narrow |      Native_FP64 | 133693440 |    386x |   5.112 ms | 0.03% |   5.099 ms | 0.02% |  26.221G |    386x |   5.096 ms |
+| log10 | Narrow |      Native_FP64 | 133693440 |    430x |   5.112 ms | 0.02% |   5.098 ms | 0.02% |  26.223G |    430x |   5.096 ms |
+| log1p | Narrow |      Native_FP64 | 133693440 |    334x |   3.636 ms | 0.04% |   3.622 ms | 0.02% |  36.907G |    334x |   3.620 ms |
+|   exp | Narrow |      Native_FP64 | 133693440 |    304x |   2.621 ms | 0.05% |   2.608 ms | 0.03% |  51.270G |    304x |   2.605 ms |
+|  exp2 | Narrow |      Native_FP64 | 133693440 |    412x |   2.783 ms | 0.04% |   2.770 ms | 0.03% |  48.265G |    412x |   2.753 ms |
+| expm1 | Narrow |      Native_FP64 | 133693440 |    340x |   3.214 ms | 0.04% |   3.201 ms | 0.02% |  41.772G |    340x |   3.198 ms |
+|   sin | Narrow |      Native_FP64 | 133693440 |    316x |   3.198 ms | 0.05% |   3.184 ms | 0.03% |  41.987G |    316x |   3.182 ms |
+|   cos | Narrow |      Native_FP64 | 133693440 |    324x |   3.197 ms | 0.04% |   3.183 ms | 0.03% |  41.998G |    324x |   3.181 ms |
+|   tan | Narrow |      Native_FP64 | 133693440 |    394x |   4.342 ms | 0.03% |   4.328 ms | 0.02% |  30.887G |    394x |   4.326 ms |
+|  atan | Narrow |      Native_FP64 | 133693440 |    326x |   4.043 ms | 0.03% |   4.030 ms | 0.02% |  33.176G |    326x |   4.027 ms |
+| atan2 | Narrow |      Native_FP64 | 133693440 |    330x |   5.872 ms | 0.02% |   5.859 ms | 0.02% |  22.820G |    330x |   5.856 ms |
+|   pow | Narrow |      Native_FP64 | 133693440 |    442x |  13.460 ms | 0.01% |  13.446 ms | 0.01% |   9.943G |    442x |  13.443 ms |
+|  cbrt | Narrow |      Native_FP64 | 133693440 |    380x |   2.185 ms | 0.04% |   2.171 ms | 0.03% |  61.573G |    380x |   2.169 ms |
+| hypot | Narrow |      Native_FP64 | 133693440 |    508x |   2.413 ms | 0.05% |   2.399 ms | 0.04% |  55.724G |    508x |   2.397 ms |
+|  sinh | Narrow |      Native_FP64 | 133693440 |    330x |   1.620 ms | 0.09% |   1.607 ms | 0.06% |  83.195G |    330x |   1.604 ms |
+|  cosh | Narrow |      Native_FP64 | 133693440 |    414x |   3.368 ms | 0.03% |   3.354 ms | 0.02% |  39.856G |    414x |   3.352 ms |
+|  tanh | Narrow |      Native_FP64 | 133693440 |    626x |   2.454 ms | 0.05% |   2.440 ms | 0.03% |  54.788G |    626x |   2.438 ms |
+|  erfc | Narrow |      Native_FP64 | 133693440 |    346x |   9.970 ms | 0.01% |   9.956 ms | 0.01% |  13.428G |    346x |   9.954 ms |
+|   log |   Wide |      Native_FP64 | 133693440 |    336x |   4.930 ms | 0.03% |   4.916 ms | 0.02% |  27.194G |    336x |   4.914 ms |
+|  log2 |   Wide |      Native_FP64 | 133693440 |    364x |   5.251 ms | 0.14% |   5.237 ms | 0.02% |  25.531G |    364x |   5.234 ms |
+| log10 |   Wide |      Native_FP64 | 133693440 |    304x |   5.250 ms | 0.03% |   5.237 ms | 0.02% |  25.531G |    304x |   5.234 ms |
+| log1p |   Wide |      Native_FP64 | 133693440 |    306x |   8.671 ms | 0.02% |   8.657 ms | 0.01% |  15.443G |    306x |   8.655 ms |
+|   exp |   Wide |      Native_FP64 | 133693440 |    322x |   2.765 ms | 0.05% |   2.751 ms | 0.03% |  48.597G |    322x |   2.748 ms |
+|  exp2 |   Wide |      Native_FP64 | 133693440 |    312x |   2.928 ms | 0.04% |   2.914 ms | 0.02% |  45.873G |    312x |   2.912 ms |
+| expm1 |   Wide |      Native_FP64 | 133693440 |    412x |   3.700 ms | 0.04% |   3.687 ms | 0.02% |  36.264G |    412x |   3.684 ms |
+|   sin |   Wide |      Native_FP64 | 133693440 |    460x |   3.366 ms | 0.05% |   3.352 ms | 0.04% |  39.883G |    460x |   3.349 ms |
+|   cos |   Wide |      Native_FP64 | 133693440 |    308x |   3.365 ms | 0.05% |   3.352 ms | 0.04% |  39.890G |    308x |   3.349 ms |
+|   tan |   Wide |      Native_FP64 | 133693440 |    340x |   5.460 ms | 0.02% |   5.447 ms | 0.01% |  24.546G |    340x |   5.444 ms |
+|  atan |   Wide |      Native_FP64 | 133693440 |    330x |   4.806 ms | 0.03% |   4.793 ms | 0.02% |  27.895G |    330x |   4.790 ms |
+| atan2 |   Wide |      Native_FP64 | 133693440 |    310x |   6.038 ms | 0.02% |   6.025 ms | 0.02% |  22.191G |    310x |   6.022 ms |
+|   pow |   Wide |      Native_FP64 | 133693440 |    410x |  13.627 ms | 0.01% |  13.614 ms | 0.01% |   9.821G |    410x |  13.610 ms |
+|  cbrt |   Wide |      Native_FP64 | 133693440 |    388x |   2.352 ms | 0.05% |   2.338 ms | 0.03% |  57.174G |    388x |   2.336 ms |
+| hypot |   Wide |      Native_FP64 | 133693440 |    320x |   2.575 ms | 0.05% |   2.561 ms | 0.03% |  52.198G |    320x |   2.558 ms |
+|  sinh |   Wide |      Native_FP64 | 133693440 |    344x |   6.472 ms | 0.02% |   6.458 ms | 0.01% |  20.702G |    344x |   6.455 ms |
+|  cosh |   Wide |      Native_FP64 | 133693440 |    334x |   3.530 ms | 0.29% |   3.516 ms | 0.02% |  38.020G |    334x |   3.514 ms |
+|  tanh |   Wide |      Native_FP64 | 133693440 |    466x |   6.218 ms | 0.02% |   6.205 ms | 0.01% |  21.547G |    466x |   6.203 ms |
+|  erfc |   Wide |      Native_FP64 | 133693440 |    328x |  10.136 ms | 0.01% |  10.122 ms | 0.01% |  13.208G |    328x |  10.120 ms |
+|   log | Narrow |      uFP64_Exact | 133693440 |    532x |   1.290 ms | 1.41% |   1.277 ms | 1.43% | 104.713G |    532x |   1.299 ms |
+|  log2 | Narrow |      uFP64_Exact | 133693440 |    366x |   1.302 ms | 0.18% |   1.288 ms | 0.14% | 103.765G |    404x |   1.293 ms |
+| log10 | Narrow |      uFP64_Exact | 133693440 |    366x |   1.321 ms | 0.22% |   1.308 ms | 0.18% | 102.229G |    397x |   1.313 ms |
+| log1p | Narrow |      uFP64_Exact | 133693440 |    350x |   1.281 ms | 0.24% |   1.267 ms | 0.21% | 105.481G |    409x |   1.272 ms |
+|   exp | Narrow |      uFP64_Exact | 133693440 |    352x |   1.107 ms | 0.28% |   1.093 ms | 0.26% | 122.298G |    476x |   1.095 ms |
+|  exp2 | Narrow |      uFP64_Exact | 133693440 |    366x |   1.116 ms | 0.27% |   1.103 ms | 0.25% | 121.240G |    471x |   1.104 ms |
+| expm1 | Narrow |      uFP64_Exact | 133693440 |    342x |   1.140 ms | 0.26% |   1.126 ms | 0.24% | 118.696G |    462x |   1.129 ms |
+|   sin | Narrow |      uFP64_Exact | 133693440 |    374x |   1.133 ms | 0.24% |   1.120 ms | 0.22% | 119.409G |    464x |   1.122 ms |
+|   cos | Narrow |      uFP64_Exact | 133693440 |    354x |   1.130 ms | 0.25% |   1.116 ms | 0.22% | 119.792G |    465x |   1.118 ms |
+|   tan | Narrow |      uFP64_Exact | 133693440 |    326x |   1.746 ms | 0.17% |   1.732 ms | 0.16% |  77.172G |    326x |   1.737 ms |
+|  atan | Narrow |      uFP64_Exact | 133693440 |    320x |   1.807 ms | 0.19% |   1.794 ms | 0.17% |  74.537G |    320x |   1.798 ms |
+| atan2 | Narrow |      uFP64_Exact | 133693440 |    342x |   1.553 ms | 0.20% |   1.540 ms | 0.19% |  86.805G |    342x |   1.544 ms |
+|   pow | Narrow |      uFP64_Exact | 133693440 |    390x |   3.268 ms | 0.10% |   3.255 ms | 0.09% |  41.076G |    390x |   3.262 ms |
+|  cbrt | Narrow |      uFP64_Exact | 133693440 |    358x | 947.769 us | 0.26% | 934.252 us | 0.22% | 143.102G |    546x | 936.679 us |
+| hypot | Narrow |      uFP64_Exact | 133693440 |    332x | 838.662 us | 0.24% | 825.318 us | 0.22% | 161.990G |    625x | 828.259 us |
+|  sinh | Narrow |      uFP64_Exact | 133693440 |    396x | 920.063 us | 0.23% | 906.730 us | 0.22% | 147.446G |    570x | 911.035 us |
+|  cosh | Narrow |      uFP64_Exact | 133693440 |    448x | 923.527 us | 0.40% | 909.868 us | 0.22% | 146.937G |    571x | 913.806 us |
+|  tanh | Narrow |      uFP64_Exact | 133693440 |    334x |   1.450 ms | 0.25% |   1.437 ms | 0.23% |  93.050G |    362x |   1.441 ms |
+|  erfc | Narrow |      uFP64_Exact | 133693440 |    308x |   1.353 ms | 0.23% |   1.339 ms | 0.18% |  99.842G |    387x |   1.344 ms |
+|   log |   Wide |      uFP64_Exact | 133693440 |    316x |   1.640 ms | 0.27% |   1.626 ms | 0.26% |  82.209G |    321x |   1.625 ms |
+|  log2 |   Wide |      uFP64_Exact | 133693440 |    332x |   1.635 ms | 0.46% |   1.622 ms | 0.45% |  82.433G |    332x |   1.622 ms |
+| log10 |   Wide |      uFP64_Exact | 133693440 |    358x |   1.690 ms | 0.57% |   1.676 ms | 0.07% |  79.772G |    358x |   1.677 ms |
+| log1p |   Wide |      uFP64_Exact | 133693440 |    316x |   2.202 ms | 0.15% |   2.188 ms | 0.13% |  61.092G |    316x |   2.188 ms |
+|   exp |   Wide |      uFP64_Exact | 133693440 |    412x |   1.185 ms | 0.23% |   1.171 ms | 0.22% | 114.137G |    441x |   1.176 ms |
+|  exp2 |   Wide |      uFP64_Exact | 133693440 |    438x |   1.211 ms | 0.15% |   1.198 ms | 0.11% | 111.619G |    438x |   1.201 ms |
+| expm1 |   Wide |      uFP64_Exact | 133693440 |    310x |   2.275 ms | 0.19% |   2.261 ms | 0.17% |  59.132G |    310x |   2.259 ms |
+|   sin |   Wide |      uFP64_Exact | 133693440 |    338x |   3.223 ms | 0.07% |   3.209 ms | 0.06% |  41.657G |    338x |   3.212 ms |
+|   cos |   Wide |      uFP64_Exact | 133693440 |    310x |   3.202 ms | 0.07% |   3.188 ms | 0.06% |  41.931G |    310x |   3.189 ms |
+|   tan |   Wide |      uFP64_Exact | 133693440 |    304x |   3.699 ms | 0.05% |   3.685 ms | 0.04% |  36.276G |    304x |   3.686 ms |
+|  atan |   Wide |      uFP64_Exact | 133693440 |    316x |   2.758 ms | 0.14% |   2.744 ms | 0.13% |  48.717G |    316x |   2.745 ms |
+| atan2 |   Wide |      uFP64_Exact | 133693440 |    312x |   3.250 ms | 0.06% |   3.237 ms | 0.05% |  41.304G |    312x |   3.239 ms |
+|   pow |   Wide |      uFP64_Exact | 133693440 |    426x |   6.905 ms | 0.32% |   6.891 ms | 0.31% |  19.401G |    426x |   6.884 ms |
+|  cbrt |   Wide |      uFP64_Exact | 133693440 |    510x |   1.032 ms | 1.47% |   1.018 ms | 1.49% | 131.305G |    510x |   1.037 ms |
+| hypot |   Wide |      uFP64_Exact | 133693440 |    342x | 891.275 us | 0.17% | 877.677 us | 0.12% | 152.326G |    589x | 881.563 us |
+|  sinh |   Wide |      uFP64_Exact | 133693440 |    312x |   2.100 ms | 0.19% |   2.086 ms | 0.18% |  64.085G |    312x |   2.085 ms |
+|  cosh |   Wide |      uFP64_Exact | 133693440 |    384x |   1.957 ms | 0.08% |   1.944 ms | 0.05% |  68.789G |    384x |   1.945 ms |
+|  tanh |   Wide |      uFP64_Exact | 133693440 |    326x |   1.993 ms | 0.19% |   1.979 ms | 0.18% |  67.544G |    326x |   1.979 ms |
+|  erfc |   Wide |      uFP64_Exact | 133693440 |    398x |   5.216 ms | 0.04% |   5.203 ms | 0.03% |  25.697G |    398x |   5.200 ms |
+|   log | Narrow | uFP64_Exact_Pure | 133693440 |    496x |   1.322 ms | 1.30% |   1.308 ms | 1.31% | 102.178G |    496x |   1.327 ms |
+|  log2 | Narrow | uFP64_Exact_Pure | 133693440 |    332x |   1.317 ms | 0.44% |   1.304 ms | 0.12% | 102.555G |    399x |   1.308 ms |
+| log10 | Narrow | uFP64_Exact_Pure | 133693440 |    376x |   1.344 ms | 0.15% |   1.331 ms | 0.11% | 100.482G |    391x |   1.335 ms |
+| log1p | Narrow | uFP64_Exact_Pure | 133693440 |    332x |   1.299 ms | 0.16% |   1.285 ms | 0.14% | 104.035G |    405x |   1.289 ms |
+|   exp | Narrow | uFP64_Exact_Pure | 133693440 |    356x |   1.124 ms | 0.25% |   1.110 ms | 0.21% | 120.444G |    467x |   1.113 ms |
+|  exp2 | Narrow | uFP64_Exact_Pure | 133693440 |    342x |   1.130 ms | 0.20% |   1.116 ms | 0.18% | 119.767G |    464x |   1.119 ms |
+| expm1 | Narrow | uFP64_Exact_Pure | 133693440 |    378x |   1.158 ms | 0.23% |   1.145 ms | 0.21% | 116.775G |    453x |   1.149 ms |
+|   sin | Narrow | uFP64_Exact_Pure | 133693440 |    348x |   1.133 ms | 0.24% |   1.120 ms | 0.21% | 119.378G |    462x |   1.123 ms |
+|   cos | Narrow | uFP64_Exact_Pure | 133693440 |    350x |   1.135 ms | 0.22% |   1.122 ms | 0.21% | 119.181G |    462x |   1.126 ms |
+|   tan | Narrow | uFP64_Exact_Pure | 133693440 |    342x |   1.761 ms | 0.15% |   1.747 ms | 0.13% |  76.518G |    342x |   1.751 ms |
+|  atan | Narrow | uFP64_Exact_Pure | 133693440 |    328x |   1.812 ms | 0.12% |   1.799 ms | 0.10% |  74.331G |    328x |   1.802 ms |
+| atan2 | Narrow | uFP64_Exact_Pure | 133693440 |    342x |   1.566 ms | 0.18% |   1.552 ms | 0.15% |  86.129G |    342x |   1.557 ms |
+|   pow | Narrow | uFP64_Exact_Pure | 133693440 |    322x |   3.311 ms | 0.10% |   3.298 ms | 0.09% |  40.542G |    322x |   3.302 ms |
+|  cbrt | Narrow | uFP64_Exact_Pure | 133693440 |    392x | 954.761 us | 0.26% | 941.249 us | 0.22% | 142.038G |    550x | 945.316 us |
+| hypot | Narrow | uFP64_Exact_Pure | 133693440 |    392x | 845.132 us | 0.25% | 831.540 us | 0.21% | 160.778G |    621x | 836.300 us |
+|  sinh | Narrow | uFP64_Exact_Pure | 133693440 |    402x | 926.156 us | 0.21% | 912.679 us | 0.18% | 146.485G |    567x | 917.908 us |
+|  cosh | Narrow | uFP64_Exact_Pure | 133693440 |    358x | 931.331 us | 0.23% | 917.663 us | 0.17% | 145.689G |    562x | 920.397 us |
+|  tanh | Narrow | uFP64_Exact_Pure | 133693440 |    346x |   1.458 ms | 0.17% |   1.444 ms | 0.15% |  92.577G |    360x |   1.448 ms |
+|  erfc | Narrow | uFP64_Exact_Pure | 133693440 |    338x |   1.364 ms | 0.16% |   1.350 ms | 0.14% |  99.020G |    385x |   1.355 ms |
+|   log |   Wide | uFP64_Exact_Pure | 133693440 |    324x |   1.649 ms | 0.28% |   1.636 ms | 0.27% |  81.716G |    324x |   1.636 ms |
+|  log2 |   Wide | uFP64_Exact_Pure | 133693440 |    328x |   1.647 ms | 0.21% |   1.633 ms | 0.20% |  81.853G |    328x |   1.633 ms |
+| log10 |   Wide | uFP64_Exact_Pure | 133693440 |    334x |   1.697 ms | 0.13% |   1.684 ms | 0.11% |  79.400G |    334x |   1.685 ms |
+| log1p |   Wide | uFP64_Exact_Pure | 133693440 |    328x |   2.565 ms | 0.13% |   2.552 ms | 0.12% |  52.391G |    328x |   2.551 ms |
+|   exp |   Wide | uFP64_Exact_Pure | 133693440 |    386x |   1.189 ms | 0.23% |   1.175 ms | 0.24% | 113.772G |    441x |   1.180 ms |
+|  exp2 |   Wide | uFP64_Exact_Pure | 133693440 |    302x |   1.211 ms | 0.13% |   1.197 ms | 0.09% | 111.667G |    433x |   1.200 ms |
+| expm1 |   Wide | uFP64_Exact_Pure | 133693440 |    310x |   2.286 ms | 0.16% |   2.273 ms | 0.15% |  58.817G |    310x |   2.271 ms |
+|   sin |   Wide | uFP64_Exact_Pure | 133693440 |    336x |   3.232 ms | 0.07% |   3.218 ms | 0.07% |  41.541G |    336x |   3.219 ms |
+|   cos |   Wide | uFP64_Exact_Pure | 133693440 |    320x |   3.210 ms | 0.07% |   3.196 ms | 0.06% |  41.825G |    320x |   3.197 ms |
+|   tan |   Wide | uFP64_Exact_Pure | 133693440 |    320x |   3.711 ms | 0.08% |   3.697 ms | 0.07% |  36.158G |    320x |   3.702 ms |
+|  atan |   Wide | uFP64_Exact_Pure | 133693440 |    326x |   2.771 ms | 0.21% |   2.757 ms | 0.10% |  48.487G |    326x |   2.757 ms |
+| atan2 |   Wide | uFP64_Exact_Pure | 133693440 |    416x |   3.249 ms | 0.06% |   3.235 ms | 0.05% |  41.324G |    416x |   3.236 ms |
+|   pow |   Wide | uFP64_Exact_Pure | 133693440 |    428x |   6.975 ms | 0.46% |   6.962 ms | 0.46% |  19.204G |    428x |   6.942 ms |
+|  cbrt |   Wide | uFP64_Exact_Pure | 133693440 |    490x |   1.035 ms | 1.58% |   1.022 ms | 1.58% | 130.875G |    501x |   1.040 ms |
+| hypot |   Wide | uFP64_Exact_Pure | 133693440 |    282x | 896.577 us | 0.15% | 882.895 us | 0.08% | 151.426G |    588x | 886.746 us |
+|  sinh |   Wide | uFP64_Exact_Pure | 133693440 |    320x |   2.102 ms | 0.18% |   2.089 ms | 0.17% |  64.003G |    320x |   2.087 ms |
+|  cosh |   Wide | uFP64_Exact_Pure | 133693440 |    394x |   1.970 ms | 0.08% |   1.956 ms | 0.06% |  68.338G |    394x |   1.957 ms |
+|  tanh |   Wide | uFP64_Exact_Pure | 133693440 |    318x |   1.999 ms | 0.19% |   1.985 ms | 0.17% |  67.338G |    318x |   1.985 ms |
+|  erfc |   Wide | uFP64_Exact_Pure | 133693440 |    428x |   5.215 ms | 0.04% |   5.202 ms | 0.03% |  25.703G |    428x |   5.199 ms |
+|   log | Narrow |       uFP64_Fast | 133693440 |    542x |   1.181 ms | 1.40% |   1.167 ms | 1.42% | 114.567G |    542x |   1.184 ms |
+|  log2 | Narrow |       uFP64_Fast | 133693440 |    304x |   1.183 ms | 0.11% |   1.170 ms | 0.08% | 114.300G |    444x |   1.175 ms |
+| log10 | Narrow |       uFP64_Fast | 133693440 |    336x |   1.235 ms | 0.13% |   1.221 ms | 0.09% | 109.467G |    426x |   1.227 ms |
+| log1p | Narrow |       uFP64_Fast | 133693440 |    338x |   1.323 ms | 0.13% |   1.310 ms | 0.12% | 102.091G |    397x |   1.314 ms |
+|   exp | Narrow |       uFP64_Fast | 133693440 |    368x |   1.235 ms | 0.20% |   1.222 ms | 0.19% | 109.442G |    421x |   1.226 ms |
+|  exp2 | Narrow |       uFP64_Fast | 133693440 |    334x |   1.232 ms | 0.21% |   1.219 ms | 0.19% | 109.676G |    424x |   1.222 ms |
+| expm1 | Narrow |       uFP64_Fast | 133693440 |    520x |   1.256 ms | 0.17% |   1.242 ms | 0.14% | 107.623G |    520x |   1.247 ms |
+|   sin | Narrow |       uFP64_Fast | 133693440 |    394x | 942.309 us | 0.41% | 928.674 us | 0.18% | 143.962G |    556x | 934.061 us |
+|   cos | Narrow |       uFP64_Fast | 133693440 |    390x | 939.615 us | 0.22% | 926.168 us | 0.19% | 144.351G |    558x | 931.055 us |
+|   tan | Narrow |       uFP64_Fast | 133693440 |    330x |   1.553 ms | 0.12% |   1.540 ms | 0.09% |  86.812G |    338x |   1.545 ms |
+|  atan | Narrow |       uFP64_Fast | 133693440 |    308x |   1.643 ms | 0.12% |   1.630 ms | 0.09% |  82.021G |    320x |   1.635 ms |
+| atan2 | Narrow |       uFP64_Fast | 133693440 |    342x |   1.391 ms | 0.13% |   1.378 ms | 0.11% |  97.049G |    377x |   1.382 ms |
+|   pow | Narrow |       uFP64_Fast | 133693440 |    380x |   3.751 ms | 0.08% |   3.737 ms | 0.07% |  35.775G |    380x |   3.740 ms |
+|  cbrt | Narrow |       uFP64_Fast | 133693440 |    388x | 809.743 us | 0.23% | 796.258 us | 0.19% | 167.902G |    649x | 801.611 us |
+| hypot | Narrow |       uFP64_Fast | 133693440 |    378x | 799.105 us | 0.26% | 785.471 us | 0.19% | 170.208G |    657x | 788.402 us |
+|  sinh | Narrow |       uFP64_Fast | 133693440 |    436x | 729.035 us | 0.21% | 715.599 us | 0.14% | 186.827G |    725x | 721.409 us |
+|  cosh | Narrow |       uFP64_Fast | 133693440 |    416x | 739.458 us | 0.22% | 726.015 us | 0.18% | 184.147G |    712x | 731.733 us |
+|  tanh | Narrow |       uFP64_Fast | 133693440 |    302x |   1.273 ms | 0.16% |   1.259 ms | 0.11% | 106.171G |    412x |   1.264 ms |
+|  erfc | Narrow |       uFP64_Fast | 133693440 |    332x |   1.460 ms | 0.14% |   1.447 ms | 0.12% |  92.408G |    360x |   1.451 ms |
+|   log |   Wide |       uFP64_Fast | 133693440 |    424x |   1.405 ms | 0.14% |   1.392 ms | 0.12% |  96.074G |    424x |   1.392 ms |
+|  log2 |   Wide |       uFP64_Fast | 133693440 |    354x |   1.392 ms | 0.16% |   1.378 ms | 0.14% |  96.998G |    378x |   1.377 ms |
+| log10 |   Wide |       uFP64_Fast | 133693440 |    338x |   1.451 ms | 0.14% |   1.438 ms | 0.12% |  92.982G |    364x |   1.437 ms |
+| log1p |   Wide |       uFP64_Fast | 133693440 |    314x |   1.952 ms | 0.19% |   1.939 ms | 0.17% |  68.962G |    314x |   1.938 ms |
+|   exp |   Wide |       uFP64_Fast | 133693440 |    540x |   1.376 ms | 0.13% |   1.362 ms | 0.10% |  98.138G |    540x |   1.365 ms |
+|  exp2 |   Wide |       uFP64_Fast | 133693440 |    310x |   1.376 ms | 0.13% |   1.363 ms | 0.10% |  98.122G |    383x |   1.365 ms |
+| expm1 |   Wide |       uFP64_Fast | 133693440 |    324x |   2.311 ms | 0.27% |   2.297 ms | 0.15% |  58.203G |    324x |   2.295 ms |
+|   sin |   Wide |       uFP64_Fast | 133693440 |    328x |   3.038 ms | 0.06% |   3.024 ms | 0.05% |  44.209G |    328x |   3.024 ms |
+|   cos |   Wide |       uFP64_Fast | 133693440 |    318x |   2.981 ms | 0.07% |   2.967 ms | 0.06% |  45.057G |    318x |   2.966 ms |
+|   tan |   Wide |       uFP64_Fast | 133693440 |    318x |   3.563 ms | 0.10% |   3.549 ms | 0.10% |  37.670G |    318x |   3.551 ms |
+|  atan |   Wide |       uFP64_Fast | 133693440 |    314x |   2.501 ms | 0.11% |   2.488 ms | 0.10% |  53.738G |    314x |   2.487 ms |
+| atan2 |   Wide |       uFP64_Fast | 133693440 |    316x |   2.977 ms | 0.11% |   2.963 ms | 0.10% |  45.120G |    316x |   2.964 ms |
+|   pow |   Wide |       uFP64_Fast | 133693440 |    320x |   5.666 ms | 0.25% |   5.653 ms | 0.24% |  23.651G |    320x |   5.651 ms |
+|  cbrt |   Wide |       uFP64_Fast | 133693440 |    602x | 881.928 us | 1.36% | 868.446 us | 1.38% | 153.946G |    602x | 881.445 us |
+| hypot |   Wide |       uFP64_Fast | 133693440 |    306x | 817.155 us | 0.18% | 803.701 us | 0.13% | 166.347G |    642x | 807.258 us |
+|  sinh |   Wide |       uFP64_Fast | 133693440 |    320x |   1.850 ms | 0.16% |   1.836 ms | 0.16% |  72.814G |    320x |   1.834 ms |
+|  cosh |   Wide |       uFP64_Fast | 133693440 |    304x |   1.677 ms | 0.09% |   1.663 ms | 0.06% |  80.371G |    314x |   1.663 ms |
+|  tanh |   Wide |       uFP64_Fast | 133693440 |    348x |   1.602 ms | 0.19% |   1.588 ms | 0.18% |  84.174G |    348x |   1.589 ms |
+|  erfc |   Wide |       uFP64_Fast | 133693440 |    310x |   4.750 ms | 0.05% |   4.737 ms | 0.04% |  28.224G |    310x |   4.739 ms |
