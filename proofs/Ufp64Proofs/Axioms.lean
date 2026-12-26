@@ -48,9 +48,9 @@ axioms.
 #print axioms Ufp64Proofs.Cmp.ufp64IsInf_correct
 #print axioms Ufp64Proofs.Cmp.ufp64IsFinite_correct
 #print axioms Ufp64Proofs.Cmp.ufp64Signbit_correct
-#print axioms Ufp64Proofs.Cmp.exactMagKey_zero_iff
-#print axioms Ufp64Proofs.Cmp.exactMagKey_inf_iff
-#print axioms Ufp64Proofs.Cmp.exactMagKey_finite_cmp
+#print axioms Ufp64Proofs.Cmp.makeExactOrdKey_zero_iff
+#print axioms Ufp64Proofs.Cmp.makeExactOrdKey_inf_iff
+#print axioms Ufp64Proofs.Cmp.makeExactOrdKey_finite_cmp
 #print axioms Ufp64Proofs.Cmp.ufp64Eq_correct
 #print axioms Ufp64Proofs.Cmp.ufp64Lt_correct
 #print axioms Ufp64Proofs.Cmp.ufp64Le_correct

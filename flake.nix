@@ -49,6 +49,27 @@
             enable = true;
             indent_size = 2;
           };
+          programs.shellcheck = {
+            enable = true;
+            includes = [ "*.sh" ];
+          };
+          programs.ruff-check.enable = true;
+          programs.ruff-format.enable = true;
+          # The scripts name uv to fetch their imports, which the sandbox of a check cannot.
+          settings.formatter.ty = {
+            command = pkgs.lib.getExe pkgs.ty;
+            includes = [
+              "*.py"
+              "*.pyi"
+            ];
+            options = [
+              "check"
+              "--python"
+              "${pkgs.python3.withPackages (packages: [ packages.typer ])}"
+              "--config"
+              ''project-manager.script = "none"''
+            ];
+          };
           programs.prettier.enable = true;
           programs.taplo.enable = true;
           programs.cmake-format.enable = true;

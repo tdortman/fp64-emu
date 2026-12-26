@@ -9,3 +9,4 @@ build/
 .envrc
 /results/
 proofs/.lake/
+__pycache__

@@ -6,12 +6,13 @@ import Ufp64Proofs.Mul
 
 Models `smul61_top64`, `smul62_by_q30`, `ufp64_rcp_q60`, `ufp64_round_quotient`,
 `ufp64_rcp`, `ufp64_div`, `ufp64_sqrt_estimate`, `ufp64_sqrt`, `ufp64_rsqrt_estimate`,
-and `ufp64_rsqrt` (`include/fp64_emu/ufp64.cuh` lines 449–663).
+and `ufp64_rsqrt` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 16–209,
+plus `ptx::smul61_top64` in `include/fp64_emu/detail/ptx.cuh` line 220).
 
 Hardware FP32 MUFU seed accuracy (`rcp.approx.ftz.f32`, `rsqrt.approx.ftz.f32`) and
 FP32 second-order correction rounding are stated as explicit, clean hypotheses
 (`RcpSeedValid`, `SqrtSeedValid`, `RsqrtSeedValid`) that hold with ≥ 2x–4x safety
-margin over the exhaustively verified `sm_120` (RTX 5070 Ti) measurements
+margin over the exhaustive `sm_120` (RTX 5070 Ti) sweep in `tests/verify_mufu_seeds.cu`
 (`rcp` max rel err `9.83e-8 < 2^-23`, `rsqrt` max rel err `1.25e-7 < 2^-22`).
 
 Main theorems:
@@ -43,7 +44,7 @@ def mulHiS32 (a b : BitVec 32) : BitVec 32 := hi32 (mulWideS32 a b)
 /-- CUDA `__umulhi(uint32_t, uint32_t)`: high 32 bits of unsigned 32×32 product. -/
 def mulHiU32 (a b : BitVec 32) : BitVec 32 := hi32 (mulWideU32 a b)
 
-/-- Exact model of `smul61_top64` (`ufp64.cuh` lines 453–464). -/
+/-- Exact model of `ptx::smul61_top64` (`include/fp64_emu/detail/ptx.cuh` line 220). -/
 def smul61Top64 (a b : BitVec 64) : BitVec 64 :=
   let a0 := lo32 a
   let a1 := hi32 (a + 0x80000000#64)
@@ -52,7 +53,7 @@ def smul61Top64 (a b : BitVec 64) : BitVec 64 :=
   let mid := mulWideS32 a1 b0 + mulWideS32 a0 b1
   (hi32 mid).signExtend 64 + mulWideS32 a1 b1
 
-/-- Exact model of `smul62_by_q30` (`ufp64.cuh` lines 468–475). -/
+/-- Exact model of `smul62_by_q30` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 16–24). -/
 def smul62ByQ30 (a : BitVec 64) (r_q30 : BitVec 32) : BitVec 64 :=
   let a0 := lo32 a
   let a1 := hi32 (a + 0x80000000#64)
@@ -60,7 +61,7 @@ def smul62ByQ30 (a : BitVec 64) (r_q30 : BitVec 32) : BitVec 64 :=
   let prod_hi := mulWideS32 a1 r_q30
   (prod_hi <<< 2) + (mid.sshiftRight 30)
 
-/-- Exact model of `ufp64_rcp_q60` (`ufp64.cuh` lines 501–513), parameterized by the
+/-- Exact model of `rcp_q60` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 58–71), parameterized by the
 Q2.30 seed `r0_q30` from `ufp64_rcp_seed_q30`. -/
 def ufp64RcpQ60 (b : BitVec 64) (r0_q30 : BitVec 32) : BitVec 64 :=
   let e_q60 := (1#64 <<< 60) - smul62ByQ30 b r0_q30
@@ -72,7 +73,7 @@ def ufp64RcpQ60 (b : BitVec 64) (r0_q30 : BitVec 32) : BitVec 64 :=
   let y := lo.sshiftRight 30
   y + mulWideS32 r0_q30 ((1#32 <<< 30) + (d1 <<< 2))
 
-/-- Exact model of `ufp64_round_quotient` (`ufp64.cuh` lines 488–498). -/
+/-- Exact model of `round_quotient` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 44–54). -/
 def ufp64RoundQuotient (P : Policy) (m : BitVec 64) (k : Nat) (e : Exp)
     (a b : Ufp64) (warpCold : Bool) : Ufp64 :=
   let mid := (m &&& ~~~0xFF#64) ||| 0x80#64
@@ -92,7 +93,7 @@ def ufp64RcpCold (b : Ufp64) (r0_q30 : BitVec 32) : Bool :=
   let e := (if k ≠ 0 then Exp.finite (-1) else Exp.finite 0).sub b.exp
   !(e.absLt 1022)
 
-/-- Exact model of `ufp64_rcp` (`ufp64.cuh` lines 515–520). -/
+/-- Exact model of `rcp` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 73–79). -/
 def ufp64Rcp (P : Policy) (b : Ufp64) (r0_q30 : BitVec 32) (warpCold : Bool) : Ufp64 :=
   let y := ufp64RcpQ60 b.m r0_q30
   let k : Nat := if (hi32 y + 0x10000000#32).toNat < 0x20000000 then 1 else 0
@@ -107,7 +108,7 @@ def ufp64DivCold (a b : Ufp64) (r0_q30 : BitVec 32) : Bool :=
   let e := if k ≠ 0 then e0.add (.finite (-1)) else e0
   !(e.absLt 1022)
 
-/-- Exact model of `ufp64_div` (`ufp64.cuh` lines 522–528). -/
+/-- Exact model of `div` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 81–88). -/
 def ufp64Div (P : Policy) (a b : Ufp64) (r0_q30 : BitVec 32) (warpCold : Bool) : Ufp64 :=
   let top := smul61Top64 a.m (ufp64RcpQ60 b.m r0_q30)
   let k : Nat := if (hi32 top + 0x01000000#32).toNat < 0x02000000 then 1 else 0
@@ -127,7 +128,7 @@ def expOdd : Exp → Nat
   | .finite e => (e % 2).toNat
   | _ => 0
 
-/-- Exact integer model of `ufp64_sqrt_estimate` (`ufp64.cuh` lines 600–629), parameterized
+/-- Exact integer model of `sqrt_estimate` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 160–192), parameterized
 by the Q23 MUFU seed `y0_q23`, Q23 initial root `s0_q23`, and FP32 second-order term `second`. -/
 def ufp64SqrtEstimate (a : Ufp64) (y0_q23 s0_q23 : Nat) (second : Int) : Ufp64 :=
   let odd := expOdd a.exp
@@ -143,7 +144,7 @@ def ufp64SqrtEstimate (a : Ufp64) (y0_q23 s0_q23 : Nat) (second : Int) : Ufp64 :
   let invalid : Bool := a.m.msb && a.exp.gtNegInf
   ⟨p, if invalid then .nan else half⟩
 
-/-- Exact model of `ufp64_sqrt` (`ufp64.cuh` lines 633–644). -/
+/-- Exact model of `sqrt` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 196–209). -/
 def ufp64Sqrt (a : Ufp64) (y0_q23 s0_q23 : Nat) (second : Int) : Ufp64 :=
   let odd := expOdd a.exp
   let r := ufp64SqrtEstimate a y0_q23 s0_q23 second
@@ -155,7 +156,7 @@ def ufp64Sqrt (a : Ufp64) (y0_q23 s0_q23 : Nat) (second : Int) : Ufp64 :=
   let keep := a.m.msb || !(a.exp.absLtInf)
   ⟨if keep then a.m else rm, r.exp⟩
 
-/-- Exact model of `ufp64_rsqrt_estimate` (`ufp64.cuh` lines 545–589), parameterized
+/-- Exact model of `rsqrt_estimate` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 103–147), parameterized
 by the Q23 MUFU seed `y0_q23` and FP32 second-order term `d2`. -/
 def ufp64RsqrtEstimate (a : Ufp64) (y0_q23 : Nat) (d2 : Int) : Ufp64 :=
   let odd := expOdd a.exp
@@ -181,7 +182,7 @@ def ufp64RsqrtEstimate (a : Ufp64) (y0_q23 : Nat) (d2 : Int) : Ufp64 :=
   else
     ⟨p, e_fin⟩
 
-/-- Exact model of `ufp64_rsqrt` (`ufp64.cuh` lines 592–595). -/
+/-- Exact model of `rsqrt` (`include/fp64_emu/detail/ufp64/divsqrt.cuh` lines 150–154). -/
 def ufp64Rsqrt (a : Ufp64) (y0_q23 : Nat) (d2 : Int) : Ufp64 :=
   let r := ufp64RsqrtEstimate a y0_q23 d2
   ⟨(r.m + 0x80#64) &&& ~~~0xFF#64, r.exp⟩

@@ -4,9 +4,9 @@ import Ufp64Proofs.Spec
 # Formal proof of `detail/ufp64/cmp.cuh`
 
 Models and verifies predicates (`isnan`, `iszero`, `isinf`, `isfinite`, `signbit`,
-`sign`), `exact_mag_key`, comparisons (`eq`, `lt`, `le`), `abs`, `copysign`, and
-`fmin`/`fmax` against `IEEEFloat.Spec` for every `StdPolicy P` and valid exact
-`Ufp64`.
+`sign`), `exact_ord_key` / `make_exact_ord_key`, comparisons (`eq`, `lt`, `le`),
+`abs`, `copysign`, and `fmin`/`fmax` against `IEEEFloat.Spec` for every `StdPolicy P`
+and valid exact `Ufp64`.
 -/
 
 namespace Ufp64Proofs.Cmp
@@ -107,46 +107,44 @@ def ufp64Copysign (mag sgn : Ufp64) : Ufp64 :=
   let m := if mag.m.toInt < 0 then -mag.m else mag.m
   ⟨if sgn.m.toInt < 0 then -m else m, mag.exp⟩
 
-/-- Exact model of `detail::unpacked::exact_mag_key` (mod `2^64`). -/
-def exactMagKey (a : Ufp64) : BitVec 64 :=
-  let mag := if a.m.toInt < 0 then 0#64 - a.m else a.m
-  match a.exp with
-  | .negInf => 0#64
-  | .posInf => BitVec.ofNat 64 (2099 * 2 ^ 52)
-  | .nan => 0#64
-  | .finite e =>
-      ((BitVec.ofInt 32 (e + 1074)).setWidth 64 <<< 52) + (mag >>> 8)
+/-- Exact model of `detail::unpacked::exact_ord_key` (`cmp.cuh:105-108`). -/
+structure ExactOrdKey where
+  se : Exp
+  m : BitVec 64
+  deriving DecidableEq, Repr
+
+/-- Exact model of `detail::unpacked::make_exact_ord_key` (`cmp.cuh:111-125`). -/
+def makeExactOrdKey (a : Ufp64) : ExactOrdKey :=
+  let hi := hi32 a.m
+  let lo := lo32 a.m
+  let carry : Bool := ((hi &&& 0x1FFFFFFF#32) ||| lo) == 0#32
+  let cm : BitVec 64 := if carry then makeI64 lo (hi.sshiftRight 1) else a.m
+  let ce : Exp := if carry then a.exp.add (.finite 1) else a.exp
+  let ep : Exp := (ce.add (.finite 2048)).maxNaN (.finite 0)
+  let se : Exp :=
+    if hi.msb then
+      match ep with
+      | .finite e => .finite (-e)
+      | .negInf => .posInf
+      | .posInf => .negInf
+      | .nan => .nan
+    else ep
+  ⟨se, cm⟩
 
 def ufp64Eq (a b : Ufp64) : Bool :=
-  if ufp64IsNaN a || ufp64IsNaN b then false
-  else
-    let ua := exactMagKey a
-    let ub := exactMagKey b
-    let na := a.m.msb && (ua != 0#64)
-    let nb := b.m.msb && (ub != 0#64)
-    (na == nb) && (ua == ub)
+  let ka := makeExactOrdKey a
+  let kb := makeExactOrdKey b
+  ka.se.eq kb.se && (ka.se.eq (.finite 0) || (ka.m == kb.m))
 
 def ufp64Lt (a b : Ufp64) : Bool :=
-  if ufp64IsNaN a || ufp64IsNaN b then false
-  else
-    let ua := exactMagKey a
-    let ub := exactMagKey b
-    let na := a.m.msb && (ua != 0#64)
-    let nb := b.m.msb && (ub != 0#64)
-    if na != nb then na
-    else if na then ub.ult ua
-    else ua.ult ub
+  let ka := makeExactOrdKey a
+  let kb := makeExactOrdKey b
+  ka.se.lt kb.se || (ka.se.eq kb.se && !ka.se.eq (.finite 0) && ka.m.slt kb.m)
 
 def ufp64Le (a b : Ufp64) : Bool :=
-  if ufp64IsNaN a || ufp64IsNaN b then false
-  else
-    let ua := exactMagKey a
-    let ub := exactMagKey b
-    let na := a.m.msb && (ua != 0#64)
-    let nb := b.m.msb && (ub != 0#64)
-    if na != nb then na
-    else if na then ub.ule ua
-    else ua.ule ub
+  let ka := makeExactOrdKey a
+  let kb := makeExactOrdKey b
+  ka.se.lt kb.se || (ka.se.eq kb.se && (ka.se.eq (.finite 0) || ka.m.sle kb.m))
 
 def ufp64Fmin (a b : Ufp64) : Ufp64 :=
   if ufp64IsNaN a then b
@@ -253,70 +251,143 @@ theorem ufp64Signbit_correct {a : Ufp64} (ha : a.Valid) (hnn : ufp64IsNaN a = fa
   | finite e =>
     exact (ufp64ToDouble_finite_isFinite ha he).2.2.symm
 
-/-! ## `exactMagKey` algebraic characterization -/
+/-! ## `makeExactOrdKey` algebraic characterization -/
 
-theorem exactMagKey_finite_toNat {a : Ufp64} {e : Int} (hv : a.Valid) (he : a.exp = .finite e) :
-    (exactMagKey a).toNat = ((e + 1074) * 2 ^ 52 + (a.m.toInt.natAbs / 256 : Int)).toNat := by
-  unfold Ufp64.Valid at hv; rw [he] at hv
-  rcases hv with ⟨hlo, hhi, hlow, helo, hehi, h1023, hsub⟩
-  have h256 := (ufp64_low8_zero_iff a.m).mp hlow
-  unfold exactMagKey; simp only [he]
-  have hm_eq : (if a.m.toInt < 0 then 0#64 - a.m else a.m).toNat = a.m.toInt.natAbs := by
-    have hti := BitVec.toInt_eq_toNat_cond a.m
-    split <;> (try rw [BitVec.toNat_sub]) <;> simp_all <;> omega
-  have hsh : ((if a.m.toInt < 0 then 0#64 - a.m else a.m) >>> 8).toNat = a.m.toInt.natAbs / 256 := by
-    rw [BitVec.toNat_ushiftRight, hm_eq, Nat.shiftRight_eq_div_pow]
-  rw [BitVec.toNat_add, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth, BitVec.toNat_ofInt, hsh]
-  by_cases hneg1 : e = -1075
-  · subst hneg1
-    have hdiv := hsub (by omega)
-    have h61 : 2 ^ 61 ∣ a.m.toInt.natAbs := by
-      simpa [show (-1014 - (-1075 : Int)).toNat = 61 by decide] using hdiv
-    have hm61 : a.m.toInt.natAbs = 2 ^ 61 := by omega
-    rw [hm61]; decide
-  · have hmod : ((e + 1074) % ((2 ^ 32 : Nat) : Int)).toNat = (e + 1074).toNat := by omega
-    rw [hmod, Nat.mod_eq_of_lt (by omega : (e + 1074).toNat < 2 ^ 64), Nat.shiftLeft_eq,
-        Nat.mod_eq_of_lt (by omega : (e + 1074).toNat * 2 ^ 52 < 2 ^ 64),
-        Nat.mod_eq_of_lt (by omega : (e + 1074).toNat * 2 ^ 52 + a.m.toInt.natAbs / 256 < 2 ^ 64)]
-    omega
+private theorem hi32_msb_eq (m : BitVec 64) : (hi32 m).msb = m.msb := by
+  simp [hi32, BitVec.msb_eq_getLsbD_last]
 
-theorem exactMagKey_finite_bounds {a : Ufp64} {e : Int} (hv : a.Valid) (he : a.exp = .finite e) :
-    2 ^ 52 ≤ (exactMagKey a).toNat ∧ (exactMagKey a).toNat < 2099 * 2 ^ 52 := by
-  rw [exactMagKey_finite_toNat hv he]
-  unfold Ufp64.Valid at hv; rw [he] at hv
-  rcases hv with ⟨hlo, hhi, hlow, helo, hehi, h1023, hsub⟩
-  by_cases hneg1 : e = -1075
-  · subst hneg1
-    have hdiv := hsub (by omega)
-    have h61 : 2 ^ 61 ∣ a.m.toInt.natAbs := by
-      simpa [show (-1014 - (-1075 : Int)).toNat = 61 by decide] using hdiv
-    have hm61 : a.m.toInt.natAbs = 2 ^ 61 := by omega
-    rw [hm61]; omega
-  · by_cases htop : e = 1023
-    · subst htop; have := h1023 rfl; omega
-    · omega
+private theorem carry_iff_eq_pow61 {m : BitVec 64}
+    (hlo : 2 ^ 60 ≤ m.toInt.natAbs) (hhi : m.toInt.natAbs ≤ 2 ^ 61) :
+    (((hi32 m &&& 0x1FFFFFFF#32) ||| lo32 m) == 0#32) = true ↔
+      m = 0x2000000000000000#64 ∨ m = 0xE000000000000000#64 := by
+  have hti := BitVec.toInt_eq_toNat_cond m
+  have hlt := m.isLt
+  have hhi_nat : (hi32 m).toNat = m.toNat / 2 ^ 32 := by
+    have h1 : (hi32 m).toNat = (m.toNat >>> 32) % 2 ^ 32 := by simp [hi32, BitVec.extractLsb'_toNat]
+    rw [h1, Nat.shiftRight_eq_div_pow]
+    exact Nat.mod_eq_of_lt (by omega)
+  have hlo_nat : (lo32 m).toNat = m.toNat % 2 ^ 32 := by
+    simp [lo32, BitVec.extractLsb'_toNat]
+  have hand_nat : (hi32 m &&& 0x1FFFFFFF#32).toNat = (hi32 m).toNat % 2 ^ 29 := by
+    rw [BitVec.toNat_and]
+    simpa [show (0x1FFFFFFF#32).toNat = 2 ^ 29 - 1 by decide] using
+      Nat.and_two_pow_sub_one_eq_mod (hi32 m).toNat 29
+  have hbv0 : ∀ x : BitVec 32, x = 0#32 ↔ x.toNat = 0 := fun x => by
+    constructor
+    · intro h; rw [h]; rfl
+    · intro h; exact BitVec.eq_of_toNat_eq (by simpa using h)
+  rw [beq_iff_eq, hbv0, BitVec.toNat_or, hand_nat, hhi_nat, hlo_nat]
+  have hzero : ∀ x y : Nat, (x ||| y) = 0 ↔ x = 0 ∧ y = 0 := fun x y => by
+    constructor
+    · intro h
+      have ht : ∀ i, x.testBit i = false ∧ y.testBit i = false := fun i => by
+        have := congrArg (·.testBit i) h
+        simp [Nat.testBit_or] at this
+        exact this
+      constructor
+      · exact Nat.eq_of_testBit_eq fun i => by simp [(ht i).1]
+      · exact Nat.eq_of_testBit_eq fun i => by simp [(ht i).2]
+    · rintro ⟨rfl, rfl⟩; rfl
+  rw [hzero]
+  constructor
+  · rintro ⟨h1, h2⟩
+    have hm_div : m.toNat % 2 ^ 61 = 0 := by omega
+    by_cases hneg : 2 * m.toNat < 2 ^ 64
+    · left; exact BitVec.eq_of_toNat_eq (by
+        have : m.toInt = m.toNat := by simp [hneg] at hti; omega
+        change m.toNat = 0x2000000000000000; omega)
+    · right; exact BitVec.eq_of_toNat_eq (by
+        have : m.toInt = m.toNat - 2 ^ 64 := by simp [hneg] at hti; omega
+        change m.toNat = 0xE000000000000000; omega)
+  · rintro (rfl | rfl) <;> decide
 
-theorem exactMagKey_zero_iff {a : Ufp64} (hv : a.Valid) (hnn : ufp64IsNaN a = false) :
-    exactMagKey a = 0#64 ↔ ufp64IsZero a = true := by
+private theorem makeExactOrdKey_carry_cm {m : BitVec 64}
+    (hlo : 2 ^ 60 ≤ m.toInt.natAbs) (hhi : m.toInt.natAbs ≤ 2 ^ 61)
+    (hc : (((hi32 m &&& 0x1FFFFFFF#32) ||| lo32 m) == 0#32) = true) :
+    makeI64 (lo32 m) ((hi32 m).sshiftRight 1) =
+      if m.msb then 0xF000000000000000#64 else 0x1000000000000000#64 := by
+  rcases (carry_iff_eq_pow61 hlo hhi).mp hc with rfl | rfl <;> decide
+
+/-- Canonical-mantissa invariant for `±Inf`, required by `make_exact_ord_key`-based
+`eq`/`lt`/`le` in `cmp.cuh:128-162` (which only masks `ka.m == kb.m` for `ka.se == 0.0f`).
+`ufp64FromDouble` and all arithmetic paths emit `±kUfp64One` (`±2^60`) for `±Inf`;
+`make_exact_ord_key` also collapses `±2^61` onto `±2^60`. -/
+def CanonicalInf (u : Ufp64) : Prop :=
+  u.exp = .posInf → u.m.toInt.natAbs = 2 ^ 60 ∨ u.m.toInt.natAbs = 2 ^ 61
+
+private theorem makeExactOrdKey_posInf_se {a : Ufp64} (he : a.exp = .posInf) :
+    (makeExactOrdKey a).se = (if a.m.msb then .negInf else .posInf) := by
+  unfold makeExactOrdKey; dsimp only
+  rw [hi32_msb_eq, he]
+  split <;> (cases a.m.msb <;> simp [Exp.add, Exp.maxNaN])
+
+private theorem makeExactOrdKey_posInf_m {a : Ufp64} (he : a.exp = .posInf)
+    (hi : CanonicalInf a) :
+    (makeExactOrdKey a).m = if a.m.msb then -kUfp64One else kUfp64One := by
+  have hcm := hi he
+  have hti := BitVec.toInt_eq_toNat_cond a.m
+  have hlt := a.m.isLt
+  have hcases : a.m = 0x1000000000000000#64 ∨ a.m = 0xF000000000000000#64 ∨
+      a.m = 0x2000000000000000#64 ∨ a.m = 0xE000000000000000#64 := by
+    by_cases hneg : 2 * a.m.toNat < 2 ^ 64
+    · have : a.m.toInt = a.m.toNat := by simp [hneg] at hti; omega
+      rcases hcm with h | h
+      · left; exact BitVec.eq_of_toNat_eq (by change a.m.toNat = 0x1000000000000000; omega)
+      · right; right; left; exact BitVec.eq_of_toNat_eq (by change a.m.toNat = 0x2000000000000000; omega)
+    · have : a.m.toInt = a.m.toNat - 2 ^ 64 := by simp [hneg] at hti; omega
+      rcases hcm with h | h
+      · right; left; exact BitVec.eq_of_toNat_eq (by change a.m.toNat = 0xF000000000000000; omega)
+      · right; right; right; exact BitVec.eq_of_toNat_eq (by change a.m.toNat = 0xE000000000000000; omega)
+  unfold makeExactOrdKey; dsimp only
+  rcases hcases with hm | hm | hm | hm <;> simp [hm, kUfp64One] <;> decide
+
+theorem makeExactOrdKey_zero_iff {a : Ufp64} (hv : a.Valid) (hnn : ufp64IsNaN a = false) :
+    (makeExactOrdKey a).se = .finite 0 ↔ ufp64IsZero a = true := by
   cases he : a.exp with
   | nan => simp [ufp64IsNaN, he] at hnn
-  | negInf => simp [exactMagKey, ufp64IsZero, he]
-  | posInf => simp [exactMagKey, ufp64IsZero, he]
+  | negInf =>
+    unfold makeExactOrdKey ufp64IsZero; dsimp only
+    rw [hi32_msb_eq, he]
+    split <;> (cases a.m.msb <;> simp [Exp.add, Exp.maxNaN])
+  | posInf =>
+    have hse := makeExactOrdKey_posInf_se he
+    simp only [ufp64IsZero, he, Bool.false_eq_true, iff_false, hse]
+    cases a.m.msb <;> decide
   | finite e =>
-    have hb := (exactMagKey_finite_bounds hv he).1
-    simp only [ufp64IsZero, he, Bool.false_eq_true, iff_false]
-    intro h0; rw [h0] at hb; simp at hb
+    unfold Ufp64.Valid at hv; rw [he] at hv
+    rcases hv with ⟨hlo, hhi, hlow, helo, hehi, h1023, hsub⟩
+    unfold makeExactOrdKey ufp64IsZero; dsimp only
+    rw [hi32_msb_eq, he]
+    simp only [Bool.false_eq_true, iff_false]
+    by_cases hc : (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) = true
+    · simp only [hc, ↓reduceIte, Exp.add, Exp.maxNaN]
+      rw [show max (e + 1 + 2048) 0 = e + 1 + 2048 by omega]
+      cases a.m.msb <;> simp <;> omega
+    · have hcf : (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) = false :=
+        Bool.eq_false_iff.mpr hc
+      simp only [hcf, Bool.false_eq_true, ↓reduceIte, Exp.add, Exp.maxNaN]
+      rw [show max (e + 2048) 0 = e + 2048 by omega]
+      cases a.m.msb <;> simp <;> omega
 
-theorem exactMagKey_inf_iff {a : Ufp64} (hv : a.Valid) (hnn : ufp64IsNaN a = false) :
-    (exactMagKey a).toNat = 2099 * 2 ^ 52 ↔ ufp64IsInf a = true := by
+theorem makeExactOrdKey_inf_iff {a : Ufp64} (_hv : a.Valid) (hnn : ufp64IsNaN a = false) :
+    ((makeExactOrdKey a).se = .negInf ∨ (makeExactOrdKey a).se = .posInf) ↔
+      ufp64IsInf a = true := by
   cases he : a.exp with
   | nan => simp [ufp64IsNaN, he] at hnn
-  | negInf => simp [exactMagKey, ufp64IsInf, he]
-  | posInf => simp [exactMagKey, ufp64IsInf, he]
+  | negInf =>
+    unfold makeExactOrdKey ufp64IsInf; dsimp only
+    rw [hi32_msb_eq, he]
+    split <;> (cases a.m.msb <;> simp [Exp.add, Exp.maxNaN])
+  | posInf =>
+    have hse := makeExactOrdKey_posInf_se he
+    simp only [ufp64IsInf, he, iff_true, hse]
+    cases a.m.msb <;> simp
   | finite e =>
-    have hb := (exactMagKey_finite_bounds hv he).2
-    simp only [ufp64IsInf, he, Bool.false_eq_true, iff_false]
-    omega
+    unfold makeExactOrdKey ufp64IsInf; dsimp only
+    rw [hi32_msb_eq, he]
+    simp only [Bool.false_eq_true, iff_false]
+    cases (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) <;>
+      cases a.m.msb <;> simp [Exp.add, Exp.maxNaN]
 
 private theorem finite_abs_rat {u : Ufp64} {e : Int} (hu : u.Valid) (heu : u.exp = .finite e) :
     ratAbs (decode (f := Format.binary64) (ufp64ToDouble u)).rat =
@@ -502,322 +573,477 @@ private theorem rat_binade_lt {e1 e2 : Int} {q1 q2 : Nat}
   rw [hs2] at hs1; rw [hs4] at hs3
   exact Rat.not_le.mp fun h => Rat.not_le.mpr hs1 (Rat.le_trans hs3 (Rat.le_trans hs5 h))
 
-theorem exactMagKey_finite_cmp {a b : Ufp64} {ea eb : Int}
+private theorem makeExactOrdKey_finite_spec {a : Ufp64} {e : Int}
+    (ha : a.Valid) (hea : a.exp = .finite e) :
+    let ca := canonSig e (a.m.toInt.natAbs / 256)
+    (makeExactOrdKey a).se = .finite (if a.m.msb then -(ca.1 + 2048) else ca.1 + 2048) ∧
+    (makeExactOrdKey a).m.toInt =
+      (if a.m.msb then -((ca.2 * 256 : Nat) : Int) else ((ca.2 * 256 : Nat) : Int)) ∧
+    974 ≤ ca.1 + 2048 ∧ ca.1 + 2048 ≤ 3071 := by
+  have hb := sig_div256_bounds ha hea
+  unfold Ufp64.Valid at ha; rw [hea] at ha
+  rcases ha with ⟨hlo, hhi, hlow, helo, hehi, h1023, hsub⟩
+  have h256 := (ufp64_low8_zero_iff a.m).mp hlow
+  have hq_iff : (a.m.toInt.natAbs / 256 = 2 ^ 53) ↔ a.m.toInt.natAbs = 2 ^ 61 := by
+    have : 2 ^ 53 * 256 = 2 ^ 61 := by decide
+    have hmul := Nat.div_mul_cancel h256
+    omega
+  have hc_iff : (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) = true ↔
+      a.m.toInt.natAbs / 256 = 2 ^ 53 := by
+    rw [carry_iff_eq_pow61 hlo hhi, hq_iff]
+    constructor
+    · rintro (h | h) <;> (rw [h]; decide)
+    · intro h2
+      have hti := BitVec.toInt_eq_toNat_cond a.m
+      have hlt := a.m.isLt
+      by_cases hneg : 2 * a.m.toNat < 2 ^ 64
+      · left; exact BitVec.eq_of_toNat_eq (by
+          have : a.m.toInt = a.m.toNat := by simp [hneg] at hti; omega
+          change a.m.toNat = 0x2000000000000000; omega)
+      · right; exact BitVec.eq_of_toNat_eq (by
+          have : a.m.toInt = a.m.toNat - 2 ^ 64 := by simp [hneg] at hti; omega
+          change a.m.toNat = 0xE000000000000000; omega)
+  unfold makeExactOrdKey canonSig; dsimp only
+  rw [hi32_msb_eq, hea]
+  by_cases hq : a.m.toInt.natAbs / 256 = 2 ^ 53
+  · have hc : (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) = true := hc_iff.mpr hq
+    have hne1023 : e ≠ 1023 := by
+      intro heq; have hlt := h1023 heq; have := hq_iff.mp hq; omega
+    have hcm := makeExactOrdKey_carry_cm hlo hhi hc
+    simp only [hc, hq, ↓reduceIte, Exp.add, Exp.maxNaN, hcm]
+    rw [show max (e + 1 + 2048) 0 = e + 1 + 2048 by omega]
+    refine ⟨by cases a.m.msb <;> simp, ?_, by omega, by omega⟩
+    cases a.m.msb <;> decide
+  · have hcf : (((hi32 a.m &&& 0x1FFFFFFF#32) ||| lo32 a.m) == 0#32) = false :=
+      Bool.eq_false_iff.mpr fun hc => hq (hc_iff.mp hc)
+    have hne1075 : e ≠ -1075 := fun heq => hq (hb.2.2 heq)
+    simp only [hcf, hq, Bool.false_eq_true, ↓reduceIte, Exp.add, Exp.maxNaN]
+    rw [show max (e + 2048) 0 = e + 2048 by omega]
+    refine ⟨by cases a.m.msb <;> simp, ?_, by omega, by omega⟩
+    have hmul : a.m.toInt.natAbs / 256 * 256 = a.m.toInt.natAbs := Nat.div_mul_cancel h256
+    rw [hmul]
+    cases hs : a.m.msb
+    · have hnn := (ufp64_m_msb_false_iff a.m).mp hs; simp; omega
+    · have hng := (ufp64_m_msb_iff a.m).mp hs; simp; omega
+
+private theorem rat_binade_cmp {e1 e2 : Int} {q1 q2 : Nat}
+    (hq1_lo : 2 ^ 52 ≤ q1) (hq1_hi : q1 < 2 ^ 53)
+    (hq2_lo : 2 ^ 52 ≤ q2) (hq2_hi : q2 < 2 ^ 53) :
+    let r1 := (q1 : Rat) * (2 : Rat) ^ (e1 - 52)
+    let r2 := (q2 : Rat) * (2 : Rat) ^ (e2 - 52)
+    (r1 < r2 ↔ e1 < e2 ∨ (e1 = e2 ∧ q1 < q2)) ∧
+    (r1 = r2 ↔ e1 = e2 ∧ q1 = q2) := by
+  have hmul_lt : ∀ {a b : Nat} {e : Int},
+      a < b → (a : Rat) * (2 : Rat) ^ (e - 52) < (b : Rat) * (2 : Rat) ^ (e - 52) := fun h =>
+    rat_mul_lt_mul_right (by exact_mod_cast h) (RoundInterval.zpow_pos' (by decide) _)
+  constructor
+  · constructor
+    · intro hrl
+      by_cases he : e1 < e2
+      · exact Or.inl he
+      · by_cases he2 : e2 < e1
+        · exfalso; exact Rat.not_lt.mpr (Rat.le_of_lt hrl) (rat_binade_lt hq2_hi hq1_lo he2)
+        · have heq : e1 = e2 := by omega
+          rw [heq] at hrl; refine Or.inr ⟨heq, ?_⟩
+          by_cases h : q1 < q2
+          · exact h
+          · exfalso
+            have hle : ((q2 : Nat) : Rat) ≤ ((q1 : Nat) : Rat) := by exact_mod_cast (by omega : q2 ≤ q1)
+            have hp := RoundInterval.zpow_pos' (by decide : (0 : Rat) < 2) (e2 - 52)
+            exact Rat.not_lt.mpr (rat_mul_le_mul_right hle (Rat.le_of_lt hp)) hrl
+    · rintro (he | ⟨heq, hqlt⟩)
+      · exact rat_binade_lt hq1_hi hq2_lo he
+      · rw [heq]; exact hmul_lt hqlt
+  · constructor
+    · intro hrq
+      by_cases he : e1 < e2
+      · exfalso; have := rat_binade_lt hq1_hi hq2_lo he; grind
+      · by_cases he2 : e2 < e1
+        · exfalso; have := rat_binade_lt hq2_hi hq1_lo he2; grind
+        · have heq : e1 = e2 := by omega
+          rw [heq] at hrq; refine ⟨heq, ?_⟩
+          by_cases h1 : q1 < q2
+          · exfalso; have := hmul_lt (e := e2) h1; grind
+          · by_cases h2 : q2 < q1
+            · exfalso; have := hmul_lt (e := e2) h2; grind
+            · omega
+    · rintro ⟨heq, hqq⟩; rw [heq, hqq]
+
+private theorem finite_decode_isFinite_val {u : Ufp64} {e : Int}
+    (hu : u.Valid) (he : u.exp = .finite e) :
+    ∃ s be m, decode (f := Format.binary64) (ufp64ToDouble u) = Value.finite s be m := by
+  have hf := (ufp64ToDouble_finite_isFinite hu he).1
+  unfold Bits.isFinite at hf
+  cases hd : decode (f := Format.binary64) (ufp64ToDouble u) with
+  | finite s be m => exact ⟨s, be, m, rfl⟩
+  | inf _ | nan _ _ => simp [hd, Value.isFinite] at hf
+
+theorem makeExactOrdKey_finite_cmp {a b : Ufp64} {ea eb : Int}
     (ha : a.Valid) (hb : b.Valid) (hea : a.exp = .finite ea) (heb : b.exp = .finite eb) :
-    let ra := ratAbs (decode (f := Format.binary64) (ufp64ToDouble a)).rat
-    let rb := ratAbs (decode (f := Format.binary64) (ufp64ToDouble b)).rat
-    ((exactMagKey a).toNat < (exactMagKey b).toNat ↔ ra < rb) ∧
-    ((exactMagKey a).toNat = (exactMagKey b).toNat ↔ ra = rb) := by
-  have hba := sig_div256_bounds ha hea
-  have hbb := sig_div256_bounds hb heb
-  have hva := ha; have hvb := hb
-  unfold Ufp64.Valid at ha hb; rw [hea] at ha; rw [heb] at hb
-  rw [finite_abs_rat hva hea, finite_abs_rat hvb heb,
-      exactMagKey_finite_toNat hva hea, exactMagKey_finite_toNat hvb heb]
-  rw [show (256 : Int) = ((256 : Nat) : Int) from rfl, ← Int.natCast_ediv, ← Int.natCast_ediv]
-  rw [canonSig_key ea _ ha.2.2.2.1 hba.1 hba.2.1 hba.2.2,
-      canonSig_key eb _ hb.2.2.2.1 hbb.1 hbb.2.1 hbb.2.2,
-      canonSig_rat ea _, canonSig_rat eb _]
+    let ka := makeExactOrdKey a
+    let kb := makeExactOrdKey b
+    let ra := (decode (f := Format.binary64) (ufp64ToDouble a)).rat
+    let rb := (decode (f := Format.binary64) (ufp64ToDouble b)).rat
+    ((ka.se.eq kb.se && (ka.se.eq (.finite 0) || (ka.m == kb.m))) = true ↔ ra = rb) ∧
+    ((ka.se.lt kb.se || (ka.se.eq kb.se && !ka.se.eq (.finite 0) && ka.m.slt kb.m)) = true ↔ ra < rb) ∧
+    ((ka.se.lt kb.se || (ka.se.eq kb.se && (ka.se.eq (.finite 0) || ka.m.sle kb.m))) = true ↔ ra ≤ rb) := by
+  have hka := makeExactOrdKey_finite_spec ha hea
+  have hkb := makeExactOrdKey_finite_spec hb heb
   let ca := canonSig ea (a.m.toInt.natAbs / 256)
   let cb := canonSig eb (b.m.toInt.natAbs / 256)
-  have hca_e : -1074 ≤ ca.1 := by dsimp [ca, canonSig]; split <;> (try rename_i h) <;> omega
-  have hcb_e : -1074 ≤ cb.1 := by dsimp [cb, canonSig]; split <;> (try rename_i h) <;> omega
+  have hba := sig_div256_bounds ha hea
+  have hbb := sig_div256_bounds hb heb
   have hca_q1 : 2 ^ 52 ≤ ca.2 := by dsimp [ca, canonSig]; split <;> omega
   have hca_q2 : ca.2 < 2 ^ 53 := by dsimp [ca, canonSig]; split <;> omega
   have hcb_q1 : 2 ^ 52 ≤ cb.2 := by dsimp [cb, canonSig]; split <;> omega
   have hcb_q2 : cb.2 < 2 ^ 53 := by dsimp [cb, canonSig]; split <;> omega
-  have h253 : 2 ^ 53 = 2 ^ 52 + 2 ^ 52 := by rw [Nat.pow_succ, Nat.mul_two]
-  have hmul_lt : ∀ {q1 q2 : Nat} {e : Int},
-      q1 < q2 → (q1 : Rat) * (2 : Rat) ^ (e - 52) < (q2 : Rat) * (2 : Rat) ^ (e - 52) := fun h =>
-    rat_mul_lt_mul_right (by exact_mod_cast h) (RoundInterval.zpow_pos' (by decide) _)
-  have hlt_iff : ((ca.1 + 1075).toNat * 2 ^ 52 + (ca.2 - 2 ^ 52) <
-      (cb.1 + 1075).toNat * 2 ^ 52 + (cb.2 - 2 ^ 52)) ↔ ca.1 < cb.1 ∨ (ca.1 = cb.1 ∧ ca.2 < cb.2) := by
-    rw [lex_nat_lt (by omega) (by omega)]; omega
-  have heq_iff : ((ca.1 + 1075).toNat * 2 ^ 52 + (ca.2 - 2 ^ 52) =
-      (cb.1 + 1075).toNat * 2 ^ 52 + (cb.2 - 2 ^ 52)) ↔ ca.1 = cb.1 ∧ ca.2 = cb.2 := by
-    constructor
-    · intro h
-      have hnl1 : ¬ (ca.1 < cb.1 ∨ (ca.1 = cb.1 ∧ ca.2 < cb.2)) := by
-        intro hc; have := hlt_iff.mpr hc; omega
-      have hnl2 : ¬ (cb.1 < ca.1 ∨ (cb.1 = ca.1 ∧ cb.2 < ca.2)) := by
-        have hlt2 : ((cb.1 + 1075).toNat * 2 ^ 52 + (cb.2 - 2 ^ 52) <
-            (ca.1 + 1075).toNat * 2 ^ 52 + (ca.2 - 2 ^ 52)) ↔ cb.1 < ca.1 ∨ (cb.1 = ca.1 ∧ cb.2 < ca.2) := by
-          rw [lex_nat_lt (by omega) (by omega)]; omega
-        intro hc; have := hlt2.mpr hc; omega
-      omega
-    · rintro ⟨heq, hqq⟩; rw [heq, hqq]
-  rw [hlt_iff, heq_iff]
-  constructor
-  · constructor
-    · rintro (he | ⟨heq, hqlt⟩)
-      · exact rat_binade_lt hca_q2 hcb_q1 he
-      · rw [heq]; exact hmul_lt hqlt
-    · intro hrl
-      by_cases he : ca.1 < cb.1
-      · exact Or.inl he
-      · by_cases he2 : cb.1 < ca.1
-        · exfalso; have := rat_binade_lt hcb_q2 hca_q1 he2
-          exact Rat.not_lt.mpr (Rat.le_of_lt hrl) this
-        · have heq : ca.1 = cb.1 := by omega
-          rw [heq] at hrl
-          refine Or.inr ⟨heq, ?_⟩
-          by_cases h : ca.2 < cb.2
-          · exact h
-          · exfalso
-            have hge : ((cb.2 : Nat) : Rat) ≤ ((ca.2 : Nat) : Rat) := by
-              exact_mod_cast (by omega : cb.2 ≤ ca.2)
-            have hp := RoundInterval.zpow_pos' (by decide : (0 : Rat) < 2) (cb.1 - 52)
-            exact Rat.not_lt.mpr (rat_mul_le_mul_right hge (Rat.le_of_lt hp)) hrl
-  · constructor
-    · rintro ⟨heq, hqeq⟩; rw [heq, hqeq]
-    · intro hrq
-      by_cases he : ca.1 < cb.1
-      · exfalso; have := rat_binade_lt hca_q2 hcb_q1 he; grind
-      · by_cases he2 : cb.1 < ca.1
-        · exfalso; have := rat_binade_lt hcb_q2 hca_q1 he2; grind
-        · have heq : ca.1 = cb.1 := by omega
-          rw [heq] at hrq
-          refine ⟨heq, ?_⟩
-          by_cases h1 : ca.2 < cb.2
-          · exfalso; have := hmul_lt (e := cb.1) h1; grind
-          · by_cases h2 : cb.2 < ca.2
-            · exfalso; have := hmul_lt (e := cb.1) h2; grind
-            · omega
+  have hra_abs : ratAbs (decode (f := Format.binary64) (ufp64ToDouble a)).rat =
+      (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) := by
+    rw [finite_abs_rat ha hea]
+    have hdiv : ((a.m.toInt.natAbs / 256 : Nat) : Rat) = ((a.m.toInt.natAbs / 256 : Nat) : Rat) := rfl
+    exact canonSig_rat ea (a.m.toInt.natAbs / 256)
+  have hrb_abs : ratAbs (decode (f := Format.binary64) (ufp64ToDouble b)).rat =
+      (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) := by
+    rw [finite_abs_rat hb heb]
+    exact canonSig_rat eb (b.m.toInt.natAbs / 256)
+  have hbc := rat_binade_cmp (e1 := ca.1) (e2 := cb.1) hca_q1 hca_q2 hcb_q1 hcb_q2
+  have hra_nz := finite_rat_ne_zero ha hea
+  have hrb_nz := finite_rat_ne_zero hb heb
+  have hsa := finite_neg_iff ha hea
+  have hsb := finite_neg_iff hb heb
+  have hka_se : (makeExactOrdKey a).se =
+      .finite (if a.m.msb then -(ca.1 + 2048) else ca.1 + 2048) := hka.1
+  have hkb_se : (makeExactOrdKey b).se =
+      .finite (if b.m.msb then -(cb.1 + 2048) else cb.1 + 2048) := hkb.1
+  have hka_m : (makeExactOrdKey a).m.toInt =
+      if a.m.msb then -((ca.2 * 256 : Nat) : Int) else ((ca.2 * 256 : Nat) : Int) := hka.2.1
+  have hkb_m : (makeExactOrdKey b).m.toInt =
+      if b.m.msb then -((cb.2 * 256 : Nat) : Int) else ((cb.2 * 256 : Nat) : Int) := hkb.2.1
+  have hka_pos : 974 ≤ ca.1 + 2048 := hka.2.2.1
+  have hkb_pos : 974 ≤ cb.1 + 2048 := hkb.2.2.1
+  have hbeq_int : ((makeExactOrdKey a).m == (makeExactOrdKey b).m) = true ↔
+      (makeExactOrdKey a).m.toInt = (makeExactOrdKey b).m.toInt := by
+    rw [beq_iff_eq]; exact ⟨congrArg BitVec.toInt, BitVec.eq_of_toInt_eq⟩
+  have hslt_int : (makeExactOrdKey a).m.slt (makeExactOrdKey b).m = true ↔
+      (makeExactOrdKey a).m.toInt < (makeExactOrdKey b).m.toInt := by
+    simp [BitVec.slt]
+  have hsle_int : (makeExactOrdKey a).m.sle (makeExactOrdKey b).m = true ↔
+      (makeExactOrdKey a).m.toInt ≤ (makeExactOrdKey b).m.toInt := by
+    simp [BitVec.sle]
+  have hse_nz : (makeExactOrdKey a).se.eq (.finite 0) = false := by
+    rw [hka_se]; unfold Exp.eq; cases a.m.msb <;> simp <;> omega
+  dsimp only
+  simp only [hse_nz, Bool.not_false, Bool.false_or,
+             Bool.or_eq_true, Bool.and_eq_true, hbeq_int, hslt_int, hsle_int]
+  rw [hka_se, hkb_se, hka_m, hkb_m]
+  cases hma : a.m.msb <;> cases hmb : b.m.msb <;> simp only [↓reduceIte, Bool.false_eq_true, Exp.eq, Exp.lt, decide_eq_true_eq, and_true]
+  · have hra_pos : 0 < (decode (f := Format.binary64) (ufp64ToDouble a)).rat := by
+      have : ¬ (decode (f := Format.binary64) (ufp64ToDouble a)).rat < 0 := by simp [hma] at hsa; exact hsa
+      grind
+    have hrb_pos : 0 < (decode (f := Format.binary64) (ufp64ToDouble b)).rat := by
+      have : ¬ (decode (f := Format.binary64) (ufp64ToDouble b)).rat < 0 := by simp [hmb] at hsb; exact hsb
+      grind
+    have heqa : (decode (f := Format.binary64) (ufp64ToDouble a)).rat =
+        (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) := by
+      rw [← ratAbs_of_pos hra_pos, hra_abs]
+    have heqb : (decode (f := Format.binary64) (ufp64ToDouble b)).rat =
+        (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) := by
+      rw [← ratAbs_of_pos hrb_pos, hrb_abs]
+    rw [heqa, heqb]
+    have hm_eq : (ca.2 * 256 : Nat) = cb.2 * 256 ↔ ca.2 = cb.2 := by omega
+    have hm_lt : (ca.2 * 256 : Nat) < cb.2 * 256 ↔ ca.2 < cb.2 := by omega
+    have hm_le : (ca.2 * 256 : Nat) ≤ cb.2 * 256 ↔ ca.2 ≤ cb.2 := by omega
+    simp only [Int.ofNat_inj, Int.ofNat_lt, Int.ofNat_le, hm_eq, hm_lt, hm_le]
+    refine ⟨?_, ?_, ?_⟩
+    · rw [hbc.2]; omega
+    · rw [hbc.1]; omega
+    · have hle_r : (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) ≤ (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) ↔
+          (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) < (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) ∨
+          (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) = (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) := by
+        grind
+      rw [hle_r, hbc.1, hbc.2]; omega
+  · have hra_pos : 0 < (decode (f := Format.binary64) (ufp64ToDouble a)).rat := by
+      have : ¬ (decode (f := Format.binary64) (ufp64ToDouble a)).rat < 0 := by simp [hma] at hsa; exact hsa
+      grind
+    have hrb_neg : (decode (f := Format.binary64) (ufp64ToDouble b)).rat < 0 := hsb.mpr hmb
+    have hp1 : 974 ≤ ca.1 + 2048 := by dsimp [ca]; exact hka_pos
+    have hp2 : 974 ≤ cb.1 + 2048 := by dsimp [cb]; exact hkb_pos
+    have hnot_eq : ¬ ca.1 + 2048 = -(cb.1 + 2048) := by omega
+    have hnot_lt : ¬ ca.1 + 2048 < -(cb.1 + 2048) := by omega
+    refine ⟨⟨fun h => (hnot_eq h.1).elim, by grind⟩,
+            ⟨fun hc => by rcases hc with h | ⟨h, _⟩; exact (hnot_lt h).elim; exact (hnot_eq h).elim, by grind⟩,
+            ⟨fun hc => by rcases hc with h | ⟨h, _⟩; exact (hnot_lt h).elim; exact (hnot_eq h).elim, by grind⟩⟩
+  · have hra_neg : (decode (f := Format.binary64) (ufp64ToDouble a)).rat < 0 := hsa.mpr hma
+    have hrb_pos : 0 < (decode (f := Format.binary64) (ufp64ToDouble b)).rat := by
+      have : ¬ (decode (f := Format.binary64) (ufp64ToDouble b)).rat < 0 := by simp [hmb] at hsb; exact hsb
+      grind
+    have hp1 : 974 ≤ ca.1 + 2048 := by dsimp [ca]; exact hka_pos
+    have hp2 : 974 ≤ cb.1 + 2048 := by dsimp [cb]; exact hkb_pos
+    refine ⟨⟨by intro h; omega, by grind⟩,
+            ⟨fun _ => by grind, fun _ => Or.inl (by omega)⟩,
+            ⟨fun _ => by grind, fun _ => Or.inl (by omega)⟩⟩
+  · have hra_neg : (decode (f := Format.binary64) (ufp64ToDouble a)).rat < 0 := hsa.mpr hma
+    have hrb_neg : (decode (f := Format.binary64) (ufp64ToDouble b)).rat < 0 := hsb.mpr hmb
+    have heqa : (decode (f := Format.binary64) (ufp64ToDouble a)).rat =
+        -((ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52)) := by
+      have := ratAbs_of_neg hra_neg; rw [hra_abs] at this; grind
+    have heqb : (decode (f := Format.binary64) (ufp64ToDouble b)).rat =
+        -((cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52)) := by
+      have := ratAbs_of_neg hrb_neg; rw [hrb_abs] at this; grind
+    rw [heqa, heqb]
+    have hbc_rev := rat_binade_cmp (e1 := cb.1) (e2 := ca.1) hcb_q1 hcb_q2 hca_q1 hca_q2
+    simp only [Int.neg_inj, Int.neg_lt_neg_iff, Int.neg_le_neg_iff,
+               Int.ofNat_inj, Int.ofNat_lt, Int.ofNat_le]
+    have hm_eq : (ca.2 * 256 : Nat) = cb.2 * 256 ↔ ca.2 = cb.2 := by omega
+    have hm_lt : (cb.2 * 256 : Nat) < ca.2 * 256 ↔ cb.2 < ca.2 := by omega
+    have hm_le : (cb.2 * 256 : Nat) ≤ ca.2 * 256 ↔ cb.2 ≤ ca.2 := by omega
+    simp only [hm_eq, hm_lt, hm_le]
+    refine ⟨?_, ?_, ?_⟩
+    · have : -((ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52)) = -((cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52)) ↔
+          (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) = (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) := by grind
+      rw [this, hbc.2]; omega
+    · have : -((ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52)) < -((cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52)) ↔
+          (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) < (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) := by grind
+      rw [this, hbc_rev.1]; omega
+    · have : -((ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52)) ≤ -((cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52)) ↔
+          (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) < (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) ∨
+          (ca.2 : Rat) * (2 : Rat) ^ (ca.1 - 52) = (cb.2 : Rat) * (2 : Rat) ^ (cb.1 - 52) := by grind
+      have h1 := hbc_rev.1; have h2 := hbc.2; rw [this, h1, h2]; constructor <;> intro h <;> omega
 
 /-! ## IEEE-754 comparison correctness -/
 
-private theorem ufp64_cmp_equiv {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+private theorem bool_eq_iff_true {x y : Bool} : x = y ↔ (x = true ↔ y = true) := by
+  cases x <;> cases y <;> simp
+
+private theorem zero_rat_val (s : Bool) :
+    (Value.finite s 0 0 : Value Format.binary64).rat = 0 := by
+  simp [Value.rat, Value.toRat?, Value.sig]
+
+private theorem ufp64_cmp_equiv {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     let c := Spec.cmp Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)
     ufp64Eq a b = (c == .eq) ∧
     ufp64Lt a b = (c == .lt) ∧
     ufp64Le a b = (c == .lt || c == .eq) := by
-  have hna := ufp64IsNaN_correct ha
-  have hnb := ufp64IsNaN_correct hb
+  have hfin_se : ∀ {u : Ufp64} {e : Int}, u.Valid → u.exp = .finite e →
+      ∃ s : Int, (makeExactOrdKey u).se = .finite s ∧ (974 ≤ s ∨ s ≤ -974) := by
+    intro u e hu heu
+    have hs := makeExactOrdKey_finite_spec hu heu
+    refine ⟨if u.m.msb then -((canonSig e (u.m.toInt.natAbs / 256)).1 + 2048)
+            else (canonSig e (u.m.toInt.natAbs / 256)).1 + 2048, hs.1, ?_⟩
+    cases u.m.msb <;> simp <;> omega
+  have hzero_se : ∀ {u : Ufp64}, u.Valid → u.exp = .negInf →
+      (makeExactOrdKey u).se = .finite 0 := fun hu heu =>
+    (makeExactOrdKey_zero_iff hu (by simp [ufp64IsNaN, heu])).mpr (by simp [ufp64IsZero, heu])
+  have hinf_m : ∀ {u : Ufp64}, u.exp = .posInf → CanonicalInf u →
+      (makeExactOrdKey u).se = (if u.m.msb then .negInf else .posInf) ∧
+      (makeExactOrdKey u).m = if u.m.msb then -kUfp64One else kUfp64One :=
+    fun he hi => ⟨makeExactOrdKey_posInf_se he, makeExactOrdKey_posInf_m he hi⟩
+  have hnan_se : ∀ {u : Ufp64}, u.exp = .nan → (makeExactOrdKey u).se = .nan := by
+    intro u heu; unfold makeExactOrdKey; dsimp only; rw [heu]
+    cases (hi32 u.m).msb <;> simp [Exp.add, Exp.maxNaN]
+  have hnan_dec : ∀ {u : Ufp64}, u.Valid → u.exp = .nan →
+      (decode (f := Format.binary64) (ufp64ToDouble u)).isNaN = true := by
+    intro u hu heu
+    have h := ufp64IsNaN_correct hu
+    simp only [ufp64IsNaN, heu, Bits.isNaN] at h; exact h.symm
   unfold ufp64Eq ufp64Lt ufp64Le Spec.cmp
-  by_cases han : ufp64IsNaN a = true
-  · have hdn : (decode (f := Format.binary64) (ufp64ToDouble a)).isNaN = true := by
-      have := hna; rw [han] at this; simpa [Bits.isNaN] using this.symm
-    simp [han, hdn]
-  by_cases hbn : ufp64IsNaN b = true
-  · have hdn : (decode (f := Format.binary64) (ufp64ToDouble b)).isNaN = true := by
-      have := hnb; rw [hbn] at this; simpa [Bits.isNaN] using this.symm
-    simp [han, hbn, hdn]
-  have hanf : ufp64IsNaN a = false := Bool.eq_false_iff.mpr han
-  have hbnf : ufp64IsNaN b = false := Bool.eq_false_iff.mpr hbn
-  have hdn_a : (decode (f := Format.binary64) (ufp64ToDouble a)).isNaN = false := by
-    have := hna; rw [hanf] at this; simpa [Bits.isNaN] using this.symm
-  have hdn_b : (decode (f := Format.binary64) (ufp64ToDouble b)).isNaN = false := by
-    have := hnb; rw [hbnf] at this; simpa [Bits.isNaN] using this.symm
-  simp only [hanf, hbnf, hdn_a, hdn_b, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
-  have hkey_a_nz : (exactMagKey a != 0#64) = !ufp64IsZero a := by
-    have := exactMagKey_zero_iff ha hanf
-    cases h : exactMagKey a == 0#64 <;> simp_all
-  have hkey_b_nz : (exactMagKey b != 0#64) = !ufp64IsZero b := by
-    have := exactMagKey_zero_iff hb hbnf
-    cases h : exactMagKey b == 0#64 <;> simp_all
-  simp only [hkey_a_nz, hkey_b_nz]
-  have hbeq : ∀ x y : BitVec 64, (x == y) = decide (x.toNat = y.toNat) := fun x y => by
-    apply Bool.eq_iff_iff.mpr
-    simp [BitVec.toNat_eq]
-  have hbeq_eq : ∀ x y : BitVec 64, (x == y) = true ↔ x.toNat = y.toNat := fun x y => by
-    simp [BitVec.toNat_eq]
-  have hbeq_c : (Spec.Cmp.eq == Spec.Cmp.eq) = true ∧ (Spec.Cmp.lt == Spec.Cmp.lt) = true ∧
-      (Spec.Cmp.lt == Spec.Cmp.eq) = false ∧ (Spec.Cmp.gt == Spec.Cmp.eq) = false ∧
-      (Spec.Cmp.gt == Spec.Cmp.lt) = false ∧ (Spec.Cmp.eq == Spec.Cmp.lt) = false := by decide
+  dsimp only
   cases hea : a.exp with
-  | nan => simp [ufp64IsNaN, hea] at hanf
-  | finite ea =>
-    cases heb : b.exp with
-    | nan => simp [ufp64IsNaN, heb] at hbnf
-    | finite eb =>
-      have hda_fin := (ufp64ToDouble_finite_isFinite ha hea).1
-      have hdb_fin := (ufp64ToDouble_finite_isFinite hb heb).1
-      have hcmp := exactMagKey_finite_cmp ha hb hea heb
-      have hcmp_r := exactMagKey_finite_cmp hb ha heb hea
-      have hneg_a := finite_neg_iff ha hea
-      have hneg_b := finite_neg_iff hb heb
-      have hnz_a := finite_rat_ne_zero ha hea
-      have hnz_b := finite_rat_ne_zero hb heb
-      cases hda : decode (f := Format.binary64) (ufp64ToDouble a) with
-      | inf _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | nan _ _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | finite sa bea ma =>
-        cases hdb : decode (f := Format.binary64) (ufp64ToDouble b) with
-        | inf _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-        | nan _ _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-        | finite sb beb mb =>
-          rw [hda] at hcmp hcmp_r hneg_a hnz_a
-          rw [hdb] at hcmp hcmp_r hneg_b hnz_b
-          dsimp only at hcmp hcmp_r
-          simp only [ufp64IsZero, hea, heb, BitVec.ult, BitVec.ule, hbeq]
-          let ra := (Value.finite sa bea ma : Value Format.binary64).rat
-          let rb := (Value.finite sb beb mb : Value Format.binary64).rat
-          cases ha_s : a.m.msb <;> cases hb_s : b.m.msb
-          · have hpa : 0 < ra := by have := mt hneg_a.mp (by simp [ha_s]); grind
-            have hpb : 0 < rb := by have := mt hneg_b.mp (by simp [hb_s]); grind
-            rw [ratAbs_of_pos hpa, ratAbs_of_pos hpb] at hcmp hcmp_r
-            by_cases h1 : (exactMagKey a).toNat < (exactMagKey b).toNat
-            · have hr := hcmp.1.mp h1
-              have hne : (exactMagKey a).toNat ≠ (exactMagKey b).toNat := Nat.ne_of_lt h1
-              simp only [ra, rb] at hr
-              simp [h1, hr, Nat.le_of_lt h1, hne, hbeq_c]
-            · by_cases h2 : (exactMagKey b).toNat < (exactMagKey a).toNat
-              · have hr := hcmp_r.1.mp h2
-                have hne : (exactMagKey a).toNat ≠ (exactMagKey b).toNat := Nat.ne_of_gt h2
-                have hnr : ¬ ra < rb := Rat.not_lt.mpr (Rat.le_of_lt hr)
-                simp only [ra, rb] at hr hnr
-                simp [h1, hr, hnr, Nat.not_le_of_gt h2, hne, hbeq_c]
-              · have heq : (exactMagKey a).toNat = (exactMagKey b).toNat := by omega
-                have hre := hcmp.2.mp heq
-                simp only [ra, rb] at hre
-                simp [heq, hre, hbeq_c]
-          · have hpa : 0 < ra := by have := mt hneg_a.mp (by simp [ha_s]); grind
-            have hnb := hneg_b.mpr hb_s
-            have hlt' : rb < ra := by grind
-            have hnr : ¬ ra < rb := Rat.not_lt.mpr (Rat.le_of_lt hlt')
-            simp only [ra, rb] at hlt' hnr
-            simp [hlt', hnr, hbeq_c]
-          · have hna := hneg_a.mpr ha_s
-            have hpb : 0 < rb := by have := mt hneg_b.mp (by simp [hb_s]); grind
-            have hlt' : ra < rb := by grind
-            simp only [ra, rb] at hlt'
-            simp [hlt', hbeq_c]
-          · have hna := hneg_a.mpr ha_s
-            have hnb := hneg_b.mpr hb_s
-            rw [ratAbs_of_neg hna, ratAbs_of_neg hnb] at hcmp hcmp_r
-            by_cases h1 : (exactMagKey b).toNat < (exactMagKey a).toNat
-            · have hr : ra < rb := by have := hcmp_r.1.mp h1; grind
-              have hne : (exactMagKey a).toNat ≠ (exactMagKey b).toNat := Nat.ne_of_gt h1
-              simp only [ra, rb] at hr
-              simp [h1, hr, Nat.le_of_lt h1, hne, hbeq_c]
-            · by_cases h2 : (exactMagKey a).toNat < (exactMagKey b).toNat
-              · have hr : rb < ra := by have := hcmp.1.mp h2; grind
-                have hne : (exactMagKey a).toNat ≠ (exactMagKey b).toNat := Nat.ne_of_lt h2
-                have hnr : ¬ ra < rb := Rat.not_lt.mpr (Rat.le_of_lt hr)
-                simp only [ra, rb] at hr hnr
-                simp [h1, hr, hnr, Nat.not_le_of_gt h2, hne, hbeq_c]
-              · have heq : (exactMagKey a).toNat = (exactMagKey b).toNat := by omega
-                have hre : ra = rb := by have := hcmp.2.mp heq; grind
-                simp only [ra, rb] at hre
-                simp [heq, hre, hbeq_c]
-    | negInf =>
-      have hda_fin := (ufp64ToDouble_finite_isFinite ha hea).1
-      have hka := exactMagKey_finite_bounds ha hea
-      have hneg_a := finite_neg_iff ha hea
-      have hnz_a := finite_rat_ne_zero ha hea
-      rw [ufp64ToDouble_negInf hb heb, decode_b64_zero]
-      cases hda : decode (f := Format.binary64) (ufp64ToDouble a) with
-      | inf _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | nan _ _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | finite sa bea ma =>
-        rw [hda] at hneg_a hnz_a
-        have hkb0 : (exactMagKey b).toNat = 0 := by simp [exactMagKey, heb]
-        have hka_pos : 0 < (exactMagKey a).toNat := by omega
-        have hne : (exactMagKey a).toNat ≠ 0 := Nat.ne_of_gt hka_pos
-        have hz0 : (Value.finite b.m.msb 0 0 : Value Format.binary64).rat = 0 := by
-          simp [Value.rat, Value.toRat?, Value.sig]
-        simp only [ufp64IsZero, hea, heb, BitVec.ult, BitVec.ule, hz0, hbeq]
-        cases hm : a.m.msb
-        · have hp : (0 : Rat) < (Value.finite sa bea ma : Value Format.binary64).rat := by
-            have := mt hneg_a.mp (by simp [hm]); grind
-          simp [hkb0, hne, hp, Rat.not_lt.mpr (Rat.le_of_lt hp), hbeq_c]
-        · have hn := hneg_a.mpr hm
-          simp [hkb0, hne, hn, hbeq_c]
-    | posInf =>
-      have hda_fin := (ufp64ToDouble_finite_isFinite ha hea).1
-      have hka := exactMagKey_finite_bounds ha hea
-      rw [ufp64ToDouble_posInf hb heb, decode_b64_inf]
-      cases hda : decode (f := Format.binary64) (ufp64ToDouble a) with
-      | inf _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | nan _ _ => simp [Bits.isFinite, hda, Value.isFinite] at hda_fin
-      | finite _ _ _ =>
-        have hkb_eq : (exactMagKey b).toNat = 9453055617850671104 := by simp [exactMagKey, heb]
-        have hka_lt : (exactMagKey a).toNat < 9453055617850671104 := by
-          have : 2099 * 2 ^ 52 = 9453055617850671104 := by decide
-          omega
-        have hne : (exactMagKey a).toNat ≠ 9453055617850671104 := Nat.ne_of_lt hka_lt
-        simp only [ufp64IsZero, hea, heb, BitVec.ult, BitVec.ule, hbeq]
-        cases a.m.msb <;> cases b.m.msb <;>
-          simp [hkb_eq, hka_lt, Nat.le_of_lt hka_lt, Nat.not_le_of_gt hka_lt, hne, hbeq_c]
+  | nan =>
+    simp [hnan_se hea, hnan_dec ha hea, Exp.eq, Exp.lt]
   | negInf =>
+    have hsea := hzero_se ha hea
+    have hda := ufp64ToDouble_negInf ha hea
     cases heb : b.exp with
-    | nan => simp [ufp64IsNaN, heb] at hbnf
+    | nan =>
+      simp [hsea, hnan_se heb, hnan_dec hb heb, Exp.eq, Exp.lt]
     | negInf =>
-      have hz1 : (Value.finite a.m.msb 0 0 : Value Format.binary64).rat = 0 := by
-        simp [Value.rat, Value.toRat?, Value.sig]
-      have hz2 : (Value.finite b.m.msb 0 0 : Value Format.binary64).rat = 0 := by
-        simp [Value.rat, Value.toRat?, Value.sig]
-      rw [ufp64ToDouble_negInf ha hea, ufp64ToDouble_negInf hb heb, decode_b64_zero, decode_b64_zero]
-      simp [ufp64IsZero, hea, heb, exactMagKey, hz1, hz2, BitVec.ult, BitVec.ule, hbeq_c]
+      have hseb := hzero_se hb heb
+      have hdb := ufp64ToDouble_negInf hb heb
+      have hd1 : decode (f := Format.binary64) (ufp64ToDouble a) = .finite a.m.msb 0 0 := by
+        rw [hda]; exact decode_b64_zero a.m.msb
+      have hd2 : decode (f := Format.binary64) (ufp64ToDouble b) = .finite b.m.msb 0 0 := by
+        rw [hdb]; exact decode_b64_zero b.m.msb
+      rw [hsea, hseb, hd1, hd2]
+      simp [Value.isNaN, Exp.eq, Exp.lt, zero_rat_val]
     | posInf =>
-      rw [ufp64ToDouble_negInf ha hea, ufp64ToDouble_posInf hb heb, decode_b64_zero, decode_b64_inf]
-      simp [ufp64IsZero, hea, heb, exactMagKey, BitVec.ult, BitVec.ule]
-      cases b.m.msb <;> simp [hbeq_c]
+      have hseb := (hinf_m heb hib).1
+      have hdb := ufp64ToDouble_posInf hb heb
+      have hd1 : decode (f := Format.binary64) (ufp64ToDouble a) = .finite a.m.msb 0 0 := by
+        rw [hda]; exact decode_b64_zero a.m.msb
+      have hd2 : decode (f := Format.binary64) (ufp64ToDouble b) = .inf b.m.msb := by
+        rw [hdb]; exact decode_b64_inf b.m.msb
+      rw [hsea, hseb, hd1, hd2]
+      cases b.m.msb <;> simp [Value.isNaN, Exp.eq, Exp.lt]
     | finite eb =>
-      have hdb_fin := (ufp64ToDouble_finite_isFinite hb heb).1
-      have hkb := exactMagKey_finite_bounds hb heb
-      have hneg_b := finite_neg_iff hb heb
-      have hnz_b := finite_rat_ne_zero hb heb
-      rw [ufp64ToDouble_negInf ha hea, decode_b64_zero]
-      cases hdb : decode (f := Format.binary64) (ufp64ToDouble b) with
-      | inf _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-      | nan _ _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-      | finite sb beb mb =>
-        rw [hdb] at hneg_b hnz_b
-        have hka0 : (exactMagKey a).toNat = 0 := by simp [exactMagKey, hea]
-        have hkb_pos : 0 < (exactMagKey b).toNat := by omega
-        have hne : 0 ≠ (exactMagKey b).toNat := Nat.ne_of_lt hkb_pos
-        have hz0 : (Value.finite a.m.msb 0 0 : Value Format.binary64).rat = 0 := by
-          simp [Value.rat, Value.toRat?, Value.sig]
-        simp only [ufp64IsZero, hea, heb, BitVec.ult, BitVec.ule, hz0, hbeq]
-        cases hm : b.m.msb
-        · have hp : (0 : Rat) < (Value.finite sb beb mb : Value Format.binary64).rat := by
-            have := mt hneg_b.mp (by simp [hm]); grind
-          simp [hka0, hkb_pos, hne, hp, hbeq_c]
-        · have hn := hneg_b.mpr hm
-          simp [hka0, hne, hn, Rat.not_lt.mpr (Rat.le_of_lt hn), hbeq_c]
+      obtain ⟨sb, hseb, _⟩ := hfin_se hb heb
+      obtain ⟨s, be, m, hdb⟩ := finite_decode_isFinite_val hb heb
+      have hrb_nz := finite_rat_ne_zero hb heb
+      have hsb_neg := finite_neg_iff hb heb
+      rw [hsea, hseb, hda, decode_b64_zero, hdb]
+      rw [hdb] at hrb_nz hsb_neg
+      simp only [Value.isNaN, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
+                 Exp.eq, Exp.lt, zero_rat_val]
+      cases hmb : b.m.msb
+      · have hsb_p : 0 < sb := by
+          have h1 := (makeExactOrdKey_finite_spec hb heb).1
+          have h2 := (makeExactOrdKey_finite_spec hb heb).2.2.1
+          rw [hseb, hmb] at h1; simp at h1; omega
+        have hrb_nlt : ¬ (Value.finite s be m : Value Format.binary64).rat < 0 := by
+          simp [hmb] at hsb_neg; exact hsb_neg
+        have hrb_p : 0 < (Value.finite s be m : Value Format.binary64).rat := by grind
+        simp [show ¬ (0 : Int) = sb by omega, show (0 : Int) < sb by omega, hrb_p]
+      · have hsb_n : sb < 0 := by
+          have h1 := (makeExactOrdKey_finite_spec hb heb).1
+          have h2 := (makeExactOrdKey_finite_spec hb heb).2.2.1
+          rw [hseb, hmb] at h1; simp at h1; omega
+        have hrb_n : (Value.finite s be m : Value Format.binary64).rat < 0 := hsb_neg.mpr hmb
+        simp [show ¬ (0 : Int) = sb by omega, show ¬ (0 : Int) < sb by omega,
+              show ¬ (0 : Rat) < (Value.finite s be m : Value Format.binary64).rat by grind, hrb_n]
   | posInf =>
+    obtain ⟨hsea, hma_eq⟩ := hinf_m hea hia
+    have hda := ufp64ToDouble_posInf ha hea
     cases heb : b.exp with
-    | nan => simp [ufp64IsNaN, heb] at hbnf
+    | nan =>
+      rw [hsea, hnan_se heb, hnan_dec hb heb]
+      cases a.m.msb <;> simp [Exp.eq, Exp.lt]
     | negInf =>
-      rw [ufp64ToDouble_posInf ha hea, ufp64ToDouble_negInf hb heb, decode_b64_inf, decode_b64_zero]
-      simp [ufp64IsZero, hea, heb, exactMagKey, BitVec.ult, BitVec.ule]
-      cases a.m.msb <;> simp [hbeq_c]
+      have hseb := hzero_se hb heb
+      have hdb := ufp64ToDouble_negInf hb heb
+      have hd1 : decode (f := Format.binary64) (ufp64ToDouble a) = .inf a.m.msb := by
+        rw [hda]; exact decode_b64_inf a.m.msb
+      have hd2 : decode (f := Format.binary64) (ufp64ToDouble b) = .finite b.m.msb 0 0 := by
+        rw [hdb]; exact decode_b64_zero b.m.msb
+      rw [hsea, hseb, hd1, hd2]
+      cases a.m.msb <;> simp [Value.isNaN, Exp.eq, Exp.lt]
     | posInf =>
-      rw [ufp64ToDouble_posInf ha hea, ufp64ToDouble_posInf hb heb, decode_b64_inf, decode_b64_inf]
-      simp [ufp64IsZero, hea, heb, exactMagKey, BitVec.ult, BitVec.ule]
-      cases a.m.msb <;> cases b.m.msb <;> simp [hbeq_c]
+      obtain ⟨hseb, hmb_eq⟩ := hinf_m heb hib
+      have hdb := ufp64ToDouble_posInf hb heb
+      have hd1 : decode (f := Format.binary64) (ufp64ToDouble a) = .inf a.m.msb := by
+        rw [hda]; exact decode_b64_inf a.m.msb
+      have hd2 : decode (f := Format.binary64) (ufp64ToDouble b) = .inf b.m.msb := by
+        rw [hdb]; exact decode_b64_inf b.m.msb
+      rw [hsea, hseb, hma_eq, hmb_eq, hd1, hd2]
+      cases a.m.msb <;> cases b.m.msb <;> simp [Value.isNaN, Exp.eq, Exp.lt, kUfp64One] <;> decide
     | finite eb =>
-      have hdb_fin := (ufp64ToDouble_finite_isFinite hb heb).1
-      have hkb := exactMagKey_finite_bounds hb heb
-      rw [ufp64ToDouble_posInf ha hea, decode_b64_inf]
-      cases hdb : decode (f := Format.binary64) (ufp64ToDouble b) with
-      | inf _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-      | nan _ _ => simp [Bits.isFinite, hdb, Value.isFinite] at hdb_fin
-      | finite _ _ _ =>
-        have hka_eq : (exactMagKey a).toNat = 9453055617850671104 := by simp [exactMagKey, hea]
-        have hkb_lt : (exactMagKey b).toNat < 9453055617850671104 := by
-          have : 2099 * 2 ^ 52 = 9453055617850671104 := by decide
-          omega
-        have hne : 9453055617850671104 ≠ (exactMagKey b).toNat := Nat.ne_of_gt hkb_lt
-        simp only [ufp64IsZero, hea, heb, BitVec.ult, BitVec.ule, hbeq]
-        cases a.m.msb <;> cases b.m.msb <;>
-          simp [hka_eq, hkb_lt, Nat.le_of_lt hkb_lt, Nat.not_le_of_gt hkb_lt, Nat.not_lt_of_gt hkb_lt, hne, hbeq_c]
+      obtain ⟨sb, hseb, _⟩ := hfin_se hb heb
+      obtain ⟨s, be, m, hdb⟩ := finite_decode_isFinite_val hb heb
+      rw [hsea, hseb, hda, decode_b64_inf, hdb]
+      cases a.m.msb <;> simp [Value.isNaN, Exp.eq, Exp.lt]
+  | finite ea =>
+    obtain ⟨sa, hsea, _⟩ := hfin_se ha hea
+    obtain ⟨s1, be1, m1, hda⟩ := finite_decode_isFinite_val ha hea
+    have hra_nz := finite_rat_ne_zero ha hea
+    have hsa_neg := finite_neg_iff ha hea
+    cases heb : b.exp with
+    | nan =>
+      simp [hsea, hnan_se heb, hnan_dec hb heb, Exp.eq, Exp.lt]
+    | negInf =>
+      have hseb := hzero_se hb heb
+      have hdb := ufp64ToDouble_negInf hb heb
+      rw [hsea, hseb, hda, hdb, decode_b64_zero]
+      rw [hda] at hra_nz hsa_neg
+      simp only [Value.isNaN, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
+                 Exp.eq, Exp.lt, zero_rat_val]
+      cases hma : a.m.msb
+      · have hsa_p : 0 < sa := by
+          have h1 := (makeExactOrdKey_finite_spec ha hea).1
+          have h2 := (makeExactOrdKey_finite_spec ha hea).2.2.1
+          rw [hsea, hma] at h1; simp at h1; omega
+        have hra_nlt : ¬ (Value.finite s1 be1 m1 : Value Format.binary64).rat < 0 := by
+          simp [hma] at hsa_neg; exact hsa_neg
+        have hra_p : 0 < (Value.finite s1 be1 m1 : Value Format.binary64).rat := by grind
+        simp [show ¬ sa = 0 by omega, show ¬ sa < 0 by omega, hra_nlt, hra_p]
+      · have hsa_n : sa < 0 := by
+          have h1 := (makeExactOrdKey_finite_spec ha hea).1
+          have h2 := (makeExactOrdKey_finite_spec ha hea).2.2.1
+          rw [hsea, hma] at h1; simp at h1; omega
+        have hra_n : (Value.finite s1 be1 m1 : Value Format.binary64).rat < 0 := hsa_neg.mpr hma
+        simp [show ¬ sa = 0 by omega, hsa_n, hra_n]
+    | posInf =>
+      have hseb := (hinf_m heb hib).1
+      have hdb := ufp64ToDouble_posInf hb heb
+      rw [hsea, hseb, hda, hdb, decode_b64_inf]
+      cases b.m.msb <;> simp [Value.isNaN, Exp.eq, Exp.lt]
+    | finite eb =>
+      obtain ⟨s2, be2, m2, hdb⟩ := finite_decode_isFinite_val hb heb
+      have hcmp := makeExactOrdKey_finite_cmp ha hb hea heb
+      rw [hda, hdb] at hcmp ⊢
+      simp only [Value.isNaN, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+      have heq_b : ((makeExactOrdKey a).se.eq (makeExactOrdKey b).se &&
+          ((makeExactOrdKey a).se.eq (.finite 0) || ((makeExactOrdKey a).m == (makeExactOrdKey b).m))) =
+          ((if (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+               (Value.finite s2 be2 m2 : Value Format.binary64).rat then Spec.Cmp.lt
+            else if (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+               (Value.finite s1 be1 m1 : Value Format.binary64).rat then Spec.Cmp.gt
+            else Spec.Cmp.eq) == .eq) := by
+        apply bool_eq_iff_true.mpr; rw [hcmp.1]
+        by_cases h1 : (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+            (Value.finite s2 be2 m2 : Value Format.binary64).rat
+        · simp [h1]; grind
+        · by_cases h2 : (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+              (Value.finite s1 be1 m1 : Value Format.binary64).rat
+          · simp [h1, h2]; grind
+          · simp [h1, h2]; grind
+      have hlt_b : ((makeExactOrdKey a).se.lt (makeExactOrdKey b).se ||
+          ((makeExactOrdKey a).se.eq (makeExactOrdKey b).se &&
+            !(makeExactOrdKey a).se.eq (.finite 0) &&
+            (makeExactOrdKey a).m.slt (makeExactOrdKey b).m)) =
+          ((if (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+               (Value.finite s2 be2 m2 : Value Format.binary64).rat then Spec.Cmp.lt
+            else if (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+               (Value.finite s1 be1 m1 : Value Format.binary64).rat then Spec.Cmp.gt
+            else Spec.Cmp.eq) == .lt) := by
+        apply bool_eq_iff_true.mpr; rw [hcmp.2.1]
+        by_cases h1 : (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+            (Value.finite s2 be2 m2 : Value Format.binary64).rat
+        · simp [h1]
+        · by_cases h2 : (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+              (Value.finite s1 be1 m1 : Value Format.binary64).rat
+          · simp [h1, h2]
+          · simp [h1, h2]
+      have hle_b : ((makeExactOrdKey a).se.lt (makeExactOrdKey b).se ||
+          ((makeExactOrdKey a).se.eq (makeExactOrdKey b).se &&
+            ((makeExactOrdKey a).se.eq (.finite 0) ||
+              (makeExactOrdKey a).m.sle (makeExactOrdKey b).m))) =
+          ((if (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+               (Value.finite s2 be2 m2 : Value Format.binary64).rat then Spec.Cmp.lt
+            else if (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+               (Value.finite s1 be1 m1 : Value Format.binary64).rat then Spec.Cmp.gt
+            else Spec.Cmp.eq) == .lt ||
+           (if (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+               (Value.finite s2 be2 m2 : Value Format.binary64).rat then Spec.Cmp.lt
+            else if (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+               (Value.finite s1 be1 m1 : Value Format.binary64).rat then Spec.Cmp.gt
+            else Spec.Cmp.eq) == .eq) := by
+        apply bool_eq_iff_true.mpr; rw [hcmp.2.2]
+        by_cases h1 : (Value.finite s1 be1 m1 : Value Format.binary64).rat <
+            (Value.finite s2 be2 m2 : Value Format.binary64).rat
+        · simp [h1]; grind
+        · by_cases h2 : (Value.finite s2 be2 m2 : Value Format.binary64).rat <
+              (Value.finite s1 be1 m1 : Value Format.binary64).rat
+          · simp [h1, h2]; grind
+          · simp [h1, h2]; grind
+      exact ⟨heq_b, hlt_b, hle_b⟩
 
-theorem ufp64Eq_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+theorem ufp64Eq_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     ufp64Eq a b = (Spec.eq P Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)).1 := by
   unfold Spec.eq Spec.compare Policy.unpack2
-  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb).1
+  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb hia hib).1
 
-theorem ufp64Lt_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+theorem ufp64Lt_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     ufp64Lt a b = (Spec.lt P Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)).1 := by
   unfold Spec.lt Spec.compare Policy.unpack2
-  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb).2.1
+  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb hia hib).2.1
 
-theorem ufp64Le_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+theorem ufp64Le_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     ufp64Le a b = (Spec.le P Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)).1 := by
   unfold Spec.le Spec.compare Policy.unpack2
-  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb).2.2
+  rw [hP.no_flush_in]; exact (ufp64_cmp_equiv ha hb hia hib).2.2
 
 /-! ## `fmin` and `fmax` correctness -/
 
@@ -999,7 +1225,8 @@ private theorem eq_bits_of_cmp_eq {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
       | finite _ _ _ =>
         cases ha_s : a.m.msb <;> simp [hdb, ha_s, Value.isNaN] at hc
 
-theorem ufp64Fmin_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+theorem ufp64Fmin_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     bitsEq (ufp64ToDouble (ufp64Fmin a b))
       (Spec.minimumNumber P Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)).1 := by
   unfold Spec.minimumNumber Spec.minMaxNumber754 Policy.unpack2 ufp64Fmin
@@ -1034,7 +1261,7 @@ theorem ufp64Fmin_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.
       · have hzf : (ufp64IsZero a && ufp64IsZero b) = false := by
           cases h1 : ufp64IsZero a <;> cases h2 : ufp64IsZero b <;> simp_all
         simp only [hzf, Bool.false_eq_true, ↓reduceIte]
-        have hlt := (ufp64_cmp_equiv ha hb).2.1
+        have hlt := (ufp64_cmp_equiv ha hb hia hib).2.1
         cases hc : Spec.cmp Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b) with
         | lt =>
           have h1 : ufp64Lt a b = true := by rw [hlt, hc]; rfl
@@ -1068,7 +1295,8 @@ theorem ufp64Fmin_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.
             exact hcmp_ne _ _ _ _ h
           exact hne hc
 
-theorem ufp64Fmax_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid) :
+theorem ufp64Fmax_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.Valid) (hb : b.Valid)
+    (hia : CanonicalInf a) (hib : CanonicalInf b) :
     bitsEq (ufp64ToDouble (ufp64Fmax a b))
       (Spec.maximumNumber P Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b)).1 := by
   unfold Spec.maximumNumber Spec.minMaxNumber754 Policy.unpack2 ufp64Fmax
@@ -1103,7 +1331,7 @@ theorem ufp64Fmax_correct {P : Policy} (hP : StdPolicy P) {a b : Ufp64} (ha : a.
       · have hzf : (ufp64IsZero a && ufp64IsZero b) = false := by
           cases h1 : ufp64IsZero a <;> cases h2 : ufp64IsZero b <;> simp_all
         simp only [hzf, Bool.false_eq_true, ↓reduceIte]
-        have hlt_r := (ufp64_cmp_equiv hb ha).2.1
+        have hlt_r := (ufp64_cmp_equiv hb ha hib hia).2.1
         have hswap : ∀ c1 c2,
             c1 = Spec.cmp Format.binary64 (ufp64ToDouble a) (ufp64ToDouble b) →
             c2 = Spec.cmp Format.binary64 (ufp64ToDouble b) (ufp64ToDouble a) →

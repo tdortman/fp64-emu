@@ -1,12 +1,21 @@
 import Ufp64Proofs.Fma
+import Ufp64Proofs.Round
 
 /-!
 # Bit-exactness proof for `ufp64_pure`'s exact integer FMA fallback
 
-Models `detail::ufp64_fma_exact_int` and `ufp64_fma(ufp64_pure, ufp64_pure, ufp64_pure)`
-in `include/fp64_emu/ufp64_pure.cuh`, factored into opaque helper stages:
+Models `detail::unpacked::fma_exact_int` and `fma(ufp64_pure, ufp64_pure, ufp64_pure)`
+in `include/fp64_emu/detail/ufp64/pure_fallback.cuh` and `include/fp64_emu/ufp64_pure.cuh`,
+factored into opaque helper stages:
 `normProd128Core`/`normProd128`, `align128`, `addSubW`/`addSub128`, `norm128`, and
 `roundNorm128Core`/`roundNorm128`.
+Models the integer subnormal rounding (`e_res < -1022`), normal RNE rounding
+(`-1022 ≤ e_res ≤ 1023`), and overflow to `±Inf` (`e_res ≥ 1024`) from
+`pure_fallback.cuh:150-189`. `ufp64PureFma` retains the `warpCold1` parameter for
+compatibility with `Main.lean` and `Axioms.lean`; `pure_fallback.cuh` invokes
+`pure_fma_fallback` (`fma_exact_int`) per lane (corresponding to
+`warpCold1 = ufp64FmaCold1 a b c`).
+
 Proves without `sorry` or custom axioms:
 - `ufp64FmaExactInt_valid` and `ufp64FmaExactInt_correct`
 - `ufp64PureFma_valid` and `ufp64PureFma_correct`
@@ -87,6 +96,14 @@ private theorem rat_two_pow_nat (k : Nat) :
   induction k with
   | zero => decide
   | succ k ih => rw [Nat.pow_succ, Rat.natCast_mul, ih, Rat.pow_succ]; rfl
+
+private theorem one_le_two_pow_rat (n : Nat) : (1 : Rat) ≤ (2 : Rat) ^ n := by
+  induction n with
+  | zero => decide
+  | succ m ih =>
+    rw [Rat.pow_succ]
+    have h := Rat.mul_le_mul_of_nonneg_right ih (by decide : (0 : Rat) ≤ 2)
+    grind
 
 private theorem rat_two_pow_neg_one : (2 : Rat) ^ (-1 : Int) = 1 / 2 := by
   have h1 : (2 : Rat) ^ (-1 : Int) * (2 : Rat) ^ (1 : Int) = (2 : Rat) ^ (0 : Int) := by
@@ -1129,6 +1146,31 @@ private theorem normC_spec (mc : Nat) (ec : Int) (hlo : 2 ^ 52 ≤ mc) (hhi : mc
         rat_two_pow_nat 72, Rat.mul_assoc, rat_two_pow_add]
     congr 2; omega
 
+/-- Signed `(m, exp)` constructor mirroring `s_res ? -m_u : m_u`. -/
+def packSignedUfp64 (s_res : Bool) (m_u : BitVec 64) (e : Exp) : Ufp64 :=
+  ⟨if s_res then 0#64 - m_u else m_u, e⟩
+
+/-- Exact model of the subnormal/underflow branch of `fma_exact_int` (`ufp64_pure.cuh:169-191`). -/
+def ufp64FmaExactIntSubnormal (r_hi r_lo : Nat) (stk s_res : Bool) (e_res0 : Int) : Ufp64 :=
+  let sub_sh := (-1022 - e_res0).toNat
+  if sub_sh > 53 then
+    packSignedUfp64 s_res kUfp64One .negInf
+  else
+    let rem_hi := r_hi % 2 ^ sub_sh
+    let sub_stk := stk || decide (r_lo ≠ 0) || decide (rem_hi ≠ 0)
+    let sub_hi := r_hi / 2 ^ sub_sh
+    let top0 := sub_hi / 2048
+    let round_bit := decide ((sub_hi &&& 0x400) ≠ 0)
+    let sticky_tail := decide ((sub_hi &&& 0x3FF) ≠ 0) || sub_stk
+    let top := if round_bit && (sticky_tail || decide ((top0 &&& 1) ≠ 0)) then top0 + 1 else top0
+    if top = 0 then
+      packSignedUfp64 s_res kUfp64One .negInf
+    else
+      let lz := clz64 (BitVec.ofNat 64 top)
+      let m_u := BitVec.ofNat 64 top <<< (lz - 3)
+      let e_sub : Int := -1074 + 63 - (lz : Int)
+      packSignedUfp64 s_res m_u (.finite e_sub)
+
 def ufp64FmaExactInt (P : Policy) (a b c : Ufp64) : Ufp64 :=
   let fallback := ufp64FromDouble ((Spec.fma P Format.binary64 .nearestEven
     (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1)
@@ -1163,12 +1205,16 @@ def ufp64FmaExactInt (P : Policy) (a b c : Ufp64) : Ufp64 :=
         ⟨kUfp64One, .negInf⟩
       else
         let (r_hi, r_lo, shift_total) := norm128 r_hi0 r_lo0
-        let (top, e_res) := roundNorm128 r_hi r_lo stk (e_big + 3 - (shift_total : Int))
-        if e_res ≤ -1022 || e_res ≥ 1022 then
-          fallback
+        let e_res0 := e_big + 3 - (shift_total : Int)
+        if e_res0 < -1022 then
+          ufp64FmaExactIntSubnormal r_hi r_lo stk s_res e_res0
         else
-          let m_u := BitVec.ofNat 64 (top * 256)
-          ⟨if s_res then 0#64 - m_u else m_u, .finite e_res⟩
+          let (top, e_res) := roundNorm128 r_hi r_lo stk e_res0
+          if e_res ≥ 1024 then
+            packSignedUfp64 s_res kUfp64One .posInf
+          else
+            let m_u := BitVec.ofNat 64 (top * 256)
+            packSignedUfp64 s_res m_u (.finite e_res)
   | _, _, _ => fallback
 
 /-- Exact model of `ufp64_fma(ufp64_pure, ufp64_pure, ufp64_pure)` (`ufp64_pure.cuh`). -/
@@ -1220,6 +1266,506 @@ private theorem cast_mag_eq (x : BitVec 64) (mx : Nat) (ex : Int)
       rw [show (x.toInt : Rat) = ((-(x.toInt.natAbs : Int) : Int) : Rat) by exact_mod_cast this,
           Rat.intCast_neg, Rat.intCast_natCast]; grind
   rw [hxi, hmx_r, Rat.mul_assoc, Rat.mul_assoc, rat_two_pow_add]; congr 3; omega
+
+private theorem ratAbs_eq_if (q : Rat) :
+    Ufp64Proofs.Cmp.ratAbs q = if q < 0 then -q else q := rfl
+
+private theorem packSigned_zero_spec (s_res : Bool) :
+    (packSignedUfp64 s_res kUfp64One .negInf).Valid ∧
+    ufp64ToDouble (packSignedUfp64 s_res kUfp64One .negInf) =
+      Spec.zero Format.binary64 s_res := by
+  have hv : (packSignedUfp64 s_res kUfp64One .negInf).Valid := by
+    cases s_res <;> simp [packSignedUfp64, Ufp64.Valid, kUfp64One] <;> decide
+  refine ⟨hv, ?_⟩
+  rw [ufp64ToDouble_negInf hv rfl]
+  have hmsb : (packSignedUfp64 s_res kUfp64One .negInf).m.msb = s_res := by
+    cases s_res <;> simp [packSignedUfp64, kUfp64One] <;> decide
+  rw [hmsb]
+
+private theorem packSigned_inf_spec (s_res : Bool) :
+    (packSignedUfp64 s_res kUfp64One .posInf).Valid ∧
+    ufp64ToDouble (packSignedUfp64 s_res kUfp64One .posInf) =
+      Spec.inf Format.binary64 s_res := by
+  have hv : (packSignedUfp64 s_res kUfp64One .posInf).Valid := by
+    cases s_res <;> simp [packSignedUfp64, Ufp64.Valid, kUfp64One] <;> decide
+  refine ⟨hv, ?_⟩
+  rw [ufp64ToDouble_posInf hv rfl]
+  have hmsb : (packSignedUfp64 s_res kUfp64One .posInf).m.msb = s_res := by
+    cases s_res <;> simp [packSignedUfp64, kUfp64One] <;> decide
+  rw [hmsb]
+
+private theorem ufp64ToDouble_eq_encode_of_rat {u : Ufp64} {e : Int}
+    (hv : u.Valid) (he : u.exp = .finite e) {s : Bool} {be frac : Nat}
+    (hval : (Value.finite s be frac : Value Format.binary64).Valid)
+    (hsig : (Value.finite s be frac : Value Format.binary64).sig ≠ 0)
+    (hrat : (decode (f := Format.binary64) (ufp64ToDouble u)).rat =
+            (Value.finite s be frac : Value Format.binary64).rat) :
+    ufp64ToDouble u = encode (Value.finite s be frac : Value Format.binary64) := by
+  have hf1 := (ufp64ToDouble_finite_isFinite hv he).1
+  have hsr : ∀ b : Bool, Value.signRat b = if b then -1 else 1 := fun b => by cases b <;> rfl
+  have hv_nz : (Value.finite s be frac : Value Format.binary64).rat ≠ 0 := by
+    have hp := Rat.mul_pos (rat_natCast_pos (Nat.pos_of_ne_zero hsig)) (rat_two_pow_pos (Value.finite s be frac : Value Format.binary64).qexp)
+    simp only [Value.rat, Value.toRat?, Option.getD_some, hsr]
+    cases s <;> simp <;> grind
+  have h1 := Ufp64Proofs.Round.roundBits_exact_f64 hf1 (by rwa [hrat])
+  have hd_enc : decode (f := Format.binary64) (encode (Value.finite s be frac : Value Format.binary64)) =
+      Value.finite s be frac := decode_encode hval
+  have hf2 : Bits.isFinite (f := Format.binary64) (encode (Value.finite s be frac : Value Format.binary64)) = true := by
+    simp [Bits.isFinite, hd_enc, Value.isFinite]
+  have h2 := Ufp64Proofs.Round.roundBits_exact_f64 hf2 (by rwa [hd_enc])
+  rw [hrat] at h1
+  rw [hd_enc] at h2
+  exact h1.symm.trans h2
+
+private theorem signed_mag_toInt (s_res : Bool) (m_u : BitVec 64)
+    (hpos : 0 < m_u.toNat) (hlt : m_u.toNat < 2 ^ 63) :
+    let m_out := if s_res then 0#64 - m_u else m_u
+    m_out.toInt = (if s_res then -(m_u.toNat : Int) else (m_u.toNat : Int)) ∧
+    m_out.toInt.natAbs = m_u.toNat := by
+  dsimp only; cases s_res
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    have h1 := BitVec.toInt_eq_toNat_cond m_u
+    have h2 : 2 * m_u.toNat < 2 ^ 64 := by omega
+    simp only [h2, ↓reduceIte] at h1
+    exact ⟨h1, by omega⟩
+  · simp only [↓reduceIte]
+    have h1 := BitVec.toInt_eq_toNat_cond (0#64 - m_u)
+    have h2 : (0#64 - m_u).toNat = (2 ^ 64 - m_u.toNat) % 2 ^ 64 := by
+      rw [BitVec.toNat_sub]; rfl
+    rw [h2, Nat.mod_eq_of_lt (by omega : 2 ^ 64 - m_u.toNat < 2 ^ 64)] at h1
+    have h3 : ¬ (2 * (2 ^ 64 - m_u.toNat) < 2 ^ 64) := by omega
+    simp only [h3, ↓reduceIte] at h1
+    exact ⟨by omega, by omega⟩
+
+private theorem ufp64FmaExactIntSubnormal_spec
+    (r_hi r_lo : Nat) (stk s_res : Bool) (e_res0 : Int) (δs q : Rat)
+    (hrhi_lo : 2 ^ 63 ≤ r_hi) (hrhi_hi : r_hi < 2 ^ 64) (_hrlo_hi : r_lo < 2 ^ 64)
+    (he_lt : e_res0 < -1022)
+    (hδ0 : stk = false → δs = 0) (hδpos : stk = true → 0 < δs)
+    (hδ_room : (r_lo : Rat) + δs < (2 : Rat) ^ (64 : Int))
+    (hq_eq : q = (if s_res then -1 else 1) *
+      ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127))) :
+    let r := ufp64FmaExactIntSubnormal r_hi r_lo stk s_res e_res0
+    r.Valid ∧ ufp64ToDouble r = (IEEEFloat.roundBits Format.binary64 .nearestEven q).1 := by
+  have h64p : (0 : Rat) < (2 : Rat) ^ (64 : Int) := rat_two_pow_pos 64
+  have hmag_pos : (0 : Rat) < (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) := by
+    have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδ0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδpos hs)
+    have hrp : 0 < r_hi * 2 ^ 64 + r_lo := by have := Nat.two_pow_pos 64; omega
+    have := rat_natCast_pos hrp; grind
+  have hmag_q_pos : (0 : Rat) < (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) :=
+    Rat.mul_pos hmag_pos (rat_two_pow_pos _)
+  have hq_ne : q ≠ 0 := by rw [hq_eq]; cases s_res <;> simp <;> grind
+  have hq_sgn : decide (q < 0) = s_res := by rw [hq_eq]; cases s_res <;> simp <;> grind
+  have hq_abs : Ufp64Proofs.Cmp.ratAbs q =
+      (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) := by
+    rw [ratAbs_eq_if, hq_eq]; cases s_res <;> simp <;> grind
+  have hq_emin : Format.binary64.emin - Format.binary64.fracBits = (-1074 : Int) := by decide
+  have hmag_lt_top : (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) < (2 : Rat) ^ (128 : Int) := by
+    have hrhi_le : (r_hi : Rat) + 1 ≤ (2 : Rat) ^ (64 : Int) := by
+      have := rat_two_pow_nat 64
+      have h1 : ((r_hi + 1 : Nat) : Rat) ≤ ((2 ^ 64 : Nat) : Rat) := rat_natCast_le hrhi_hi
+      rw [rat_natCast_add'] at h1; grind
+    have hsplit : ((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs =
+        (r_hi : Rat) * (2 : Rat) ^ (64 : Int) + ((r_lo : Rat) + δs) := by
+      rw [rat_natCast_add', Rat.natCast_mul, rat_two_pow_nat 64]; grind
+    have h128 : (2 : Rat) ^ (64 : Int) * (2 : Rat) ^ (64 : Int) = (2 : Rat) ^ (128 : Int) := by
+      rw [rat_two_pow_add]; rfl
+    have h2 : ((r_hi : Rat) + 1) * (2 : Rat) ^ (64 : Int) ≤ (2 : Rat) ^ (128 : Int) := by
+      rw [← h128]; exact Rat.mul_le_mul_of_nonneg_right hrhi_le (Rat.le_of_lt h64p)
+    grind
+  unfold ufp64FmaExactIntSubnormal; dsimp only
+  let sub_sh := (-1022 - e_res0).toNat
+  have hsub_ge1 : 1 ≤ sub_sh := by omega
+  by_cases hgt53 : sub_sh > 53
+  · rw [ite_eq_left (by simpa [sub_sh] using hgt53)]
+    have ⟨hv, hd⟩ := packSigned_zero_spec s_res
+    refine ⟨hv, ?_⟩
+    rw [hd, ← hq_sgn]
+    refine (Ufp64Proofs.Round.roundBits_ne_underflow Format.binary64_wf (q := q)
+      (by rw [hq_abs]; exact hmag_q_pos) ?_).symm
+    rw [hq_emin, hq_abs]
+    have hle_exp : (2 : Rat) ^ (128 : Int) * (2 : Rat) ^ (e_res0 - 127) ≤
+        (1 / 2 : Rat) * (2 : Rat) ^ (-1074 : Int) := by
+      rw [rat_two_pow_add, ← rat_two_pow_neg_one, rat_two_pow_add]
+      have hk : 0 ≤ (-1 + -1074) - (128 + (e_res0 - 127)) := by omega
+      have hsub_pow : (1 : Rat) ≤ (2 : Rat) ^ ((-1 + -1074) - (128 + (e_res0 - 127))) := by
+        obtain ⟨n, hn⟩ := Int.eq_ofNat_of_zero_le hk
+        rw [hn, Rat.zpow_natCast]
+        exact one_le_two_pow_rat n
+      have hmul := Rat.mul_le_mul_of_nonneg_left hsub_pow (Rat.le_of_lt (rat_two_pow_pos (128 + (e_res0 - 127))))
+      rw [rat_two_pow_add] at hmul
+      have heq_e : 128 + (e_res0 - 127) + (-1 + -1074 - (128 + (e_res0 - 127))) = -1 + -1074 := by omega
+      rw [heq_e] at hmul; grind
+    have hmul_lt := Rat.mul_lt_mul_of_pos_right hmag_lt_top (rat_two_pow_pos (e_res0 - 127))
+    exact Rat.le_trans (Rat.le_of_lt hmul_lt) hle_exp
+  · rw [ite_eq_right (by simpa [sub_sh] using hgt53)]
+    have hsub_le53 : sub_sh ≤ 53 := by omega
+    let rem_hi := r_hi % 2 ^ sub_sh
+    let sub_hi := r_hi / 2 ^ sub_sh
+    let sub_stk := stk || decide (r_lo ≠ 0) || decide (rem_hi ≠ 0)
+    let top0 := sub_hi / 2048
+    let round_bit := decide ((sub_hi &&& 0x400) ≠ 0)
+    let sticky_tail := decide ((sub_hi &&& 0x3FF) ≠ 0) || sub_stk
+    let top := if round_bit && (sticky_tail || decide ((top0 &&& 1) ≠ 0)) then top0 + 1 else top0
+    have hsub_hi_eq : r_hi = sub_hi * 2 ^ sub_sh + rem_hi := by
+      have := Nat.div_add_mod r_hi (2 ^ sub_sh)
+      rw [Nat.mul_comm] at this; exact this.symm
+    have hrem_hi_lt : rem_hi < 2 ^ sub_sh := Nat.mod_lt _ (Nat.two_pow_pos _)
+    have htop0_eq : sub_hi = top0 * 2048 + sub_hi % 2048 := by
+      have := Nat.div_add_mod sub_hi 2048; omega
+    have hsh75 : (2 : Nat) ^ (75 + sub_sh) = 2048 * 2 ^ (64 + sub_sh) := by
+      rw [show (75 + sub_sh) = 11 + (64 + sub_sh) by omega, Nat.pow_add]
+    have hsh64s : (2 : Nat) ^ (64 + sub_sh) = 2 ^ sub_sh * 2 ^ 64 := by
+      rw [Nat.add_comm, Nat.pow_add]
+    let rem_nat : Nat := sub_hi % 2048 * 2 ^ (64 + sub_sh) + rem_hi * 2 ^ 64 + r_lo
+    let frac : Rat := (rem_nat : Rat) + δs
+    have hfrac_nn : 0 ≤ frac := by
+      have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδ0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδpos hs)
+      have := rat_natCast_le (Nat.zero_le rem_nat); grind
+    have hden_pos : (0 : Rat) < (2 : Rat) ^ (75 + (sub_sh : Int)) := rat_two_pow_pos _
+    have hcast64s : ((2 ^ (64 + sub_sh) : Nat) : Rat) = (2 : Rat) ^ (64 + (sub_sh : Int)) := by
+      have := rat_two_pow_nat (64 + sub_sh); rwa [Int.natCast_add] at this
+    have hcast75s : ((2 ^ (75 + sub_sh) : Nat) : Rat) = (2 : Rat) ^ (75 + (sub_sh : Int)) := by
+      have := rat_two_pow_nat (75 + sub_sh); rwa [Int.natCast_add] at this
+    have hcast74s : ((2 ^ (74 + sub_sh) : Nat) : Rat) = (2 : Rat) ^ (74 + (sub_sh : Int)) := by
+      have := rat_two_pow_nat (74 + sub_sh); rwa [Int.natCast_add] at this
+    have hfrac_lt : frac < (2 : Rat) ^ (75 + (sub_sh : Int)) := by
+      have hsub_lt : (rem_hi : Rat) * (2 : Rat) ^ (64 : Int) + ((r_lo : Rat) + δs) <
+          (2 : Rat) ^ (64 + (sub_sh : Int)) := by
+        have h1 : ((rem_hi + 1 : Nat) : Rat) * (2 : Rat) ^ (64 : Int) ≤ (2 : Rat) ^ (64 + (sub_sh : Int)) := by
+          rw [← hcast64s, hsh64s, Rat.natCast_mul, rat_two_pow_nat 64]
+          exact Rat.mul_le_mul_of_nonneg_right (rat_natCast_le hrem_hi_lt) (Rat.le_of_lt h64p)
+        rw [rat_natCast_add'] at h1; grind
+      have htot : frac = ((sub_hi % 2048 : Nat) : Rat) * (2 : Rat) ^ (64 + (sub_sh : Int)) +
+          ((rem_hi : Rat) * (2 : Rat) ^ (64 : Int) + ((r_lo : Rat) + δs)) := by
+        dsimp only [frac, rem_nat]
+        rw [rat_natCast_add', rat_natCast_add', Rat.natCast_mul, Rat.natCast_mul,
+            hcast64s, rat_two_pow_nat 64]; grind
+      have hm_lt : sub_hi % 2048 < 2048 := Nat.mod_lt _ (by decide)
+      have h2 : ((sub_hi % 2048 + 1 : Nat) : Rat) * (2 : Rat) ^ (64 + (sub_sh : Int)) ≤
+          (2 : Rat) ^ (75 + (sub_sh : Int)) := by
+        rw [← hcast75s, hsh75, Rat.natCast_mul, hcast64s]
+        exact Rat.mul_le_mul_of_nonneg_right (rat_natCast_le hm_lt) (Rat.le_of_lt (rat_two_pow_pos _))
+      rw [rat_natCast_add'] at h2; grind
+    have hq_sub_eq : Ufp64Proofs.Cmp.ratAbs q / (2 : Rat) ^ (-1074 : Int) =
+        (top0 : Rat) + frac / (2 : Rat) ^ (75 + (sub_sh : Int)) := by
+      rw [hq_abs, show ∀ a b c : Rat, a * b / c = a * (b / c) by intro a b c; grind, rat_two_pow_sub]
+      have hexp_eq : e_res0 - 127 - (-1074) = -(75 + (sub_sh : Int)) := by omega
+      rw [hexp_eq, show (2 : Rat) ^ (-(75 + (sub_sh : Int))) = 1 / (2 : Rat) ^ (75 + (sub_sh : Int)) by
+        rw [show (1 : Rat) = (2 : Rat) ^ (0 : Int) from rfl, rat_two_pow_sub]; congr 1; omega]
+      have hnum : ((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs =
+          (top0 : Rat) * (2 : Rat) ^ (75 + (sub_sh : Int)) + frac := by
+        dsimp only [frac, rem_nat]
+        have hnat : r_hi * 2 ^ 64 + r_lo = top0 * 2 ^ (75 + sub_sh) +
+            (sub_hi % 2048 * 2 ^ (64 + sub_sh) + rem_hi * 2 ^ 64 + r_lo) := by
+          rw [hsh75, hsh64s]
+          calc r_hi * 2 ^ 64 + r_lo
+              = (sub_hi * 2 ^ sub_sh + rem_hi) * 2 ^ 64 + r_lo := by rw [hsub_hi_eq]
+            _ = ((top0 * 2048 + sub_hi % 2048) * 2 ^ sub_sh + rem_hi) * 2 ^ 64 + r_lo := by
+                  congr 4
+            _ = top0 * (2048 * (2 ^ sub_sh * 2 ^ 64)) +
+                (sub_hi % 2048 * (2 ^ sub_sh * 2 ^ 64) + rem_hi * 2 ^ 64 + r_lo) := by
+                  simp only [Nat.add_mul, Nat.mul_assoc, Nat.add_assoc]
+        rw [hnat, rat_natCast_add', Rat.natCast_mul, hcast75s]; grind
+      rw [hnum]
+      have hdp : (2 : Rat) ^ (75 + (sub_sh : Int)) ≠ 0 := by
+        have hp := rat_two_pow_pos (75 + (sub_sh : Int)); grind
+      grind
+    have hhalf_eq : (2 : Rat) ^ (74 + (sub_sh : Int)) / (2 : Rat) ^ (75 + (sub_sh : Int)) = 1 / 2 := by
+      rw [rat_two_pow_sub, show (74 + (sub_sh : Int)) - (75 + (sub_sh : Int)) = -1 by omega, rat_two_pow_neg_one]
+    have hhalf_nat : (2 : Nat) ^ (74 + sub_sh) = 1024 * 2 ^ (64 + sub_sh) := by
+      rw [show (74 + sub_sh) = 10 + (64 + sub_sh) by omega, Nat.pow_add]
+    have hrb_b : round_bit = true ↔ 1024 ≤ sub_hi % 2048 := by
+      dsimp only [round_bit]; rw [decide_eq_true_eq]
+      have hbit : (sub_hi &&& 0x400 ≠ 0) ↔ sub_hi.testBit 10 = true := by
+        constructor
+        · intro h; by_cases ht : sub_hi.testBit 10 = true
+          · exact ht
+          · exfalso; apply h; apply Nat.eq_of_testBit_eq; intro i
+            simp only [Nat.testBit_and, Nat.zero_testBit]
+            by_cases hi10 : i = 10
+            · subst hi10; simp [ht]
+            · have : (0x400 : Nat).testBit i = false := by
+                rw [show (0x400 : Nat) = 2 ^ 10 by decide, Nat.testBit_two_pow]
+                simp [show 10 ≠ i from fun h => hi10 h.symm]
+              simp [this]
+        · intro ht h0; have := congrArg (·.testBit 10) h0
+          simp [Nat.testBit_and, ht, show (0x400 : Nat).testBit 10 = true by rw [show (0x400 : Nat) = 2 ^ 10 by decide, Nat.testBit_two_pow]; simp] at this
+      rw [hbit, Nat.testBit_eq_decide_div_mod_eq]; simp only [decide_eq_true_eq]
+      have hd : sub_hi / 2 ^ 10 % 2 = 1 ↔ 1024 ≤ sub_hi % 2048 := by
+        rw [show (2 : Nat) ^ 10 = 1024 by decide]; omega
+      exact hd
+    have hstk_b : sticky_tail = true ↔
+        sub_hi % 1024 ≠ 0 ∨ rem_hi ≠ 0 ∨ r_lo ≠ 0 ∨ stk = true := by
+      have hand : (sub_hi &&& 0x3FF) = sub_hi % 1024 := by
+        have h := Nat.and_two_pow_sub_one_eq_mod sub_hi 10
+        exact h
+      have h1 : sticky_tail = true ↔ ((sub_hi &&& 0x3FF) ≠ 0 ∨ sub_stk = true) := by
+        change (decide ((sub_hi &&& 0x3FF) ≠ 0) || sub_stk) = true ↔ _
+        rw [Bool.or_eq_true, decide_eq_true_eq]
+      have h2 : sub_stk = true ↔ (stk = true ∨ r_lo ≠ 0 ∨ rem_hi ≠ 0) := by
+        change ((stk || decide (r_lo ≠ 0)) || decide (rem_hi ≠ 0)) = true ↔ _
+        rw [Bool.or_eq_true, Bool.or_eq_true, decide_eq_true_eq, decide_eq_true_eq]
+        exact ⟨fun h => by rcases h with (h | h) | h; exact Or.inl h; exact Or.inr (Or.inl h); exact Or.inr (Or.inr h),
+               fun h => by rcases h with h | h | h; exact Or.inl (Or.inl h); exact Or.inl (Or.inr h); exact Or.inr h⟩
+      rw [h1, hand, h2]
+      exact ⟨fun h => by rcases h with h | h | h | h; exact Or.inl h; exact Or.inr (Or.inr (Or.inr h)); exact Or.inr (Or.inr (Or.inl h)); exact Or.inr (Or.inl h),
+             fun h => by rcases h with h | h | h | h; exact Or.inl h; exact Or.inr (Or.inr (Or.inr h)); exact Or.inr (Or.inr (Or.inl h)); exact Or.inr (Or.inl h)⟩
+    have hnear : RoundInterval.NearEven (Ufp64Proofs.Cmp.ratAbs q / (2 : Rat) ^ (-1074 : Int)) top ∧
+        (top = 2 ^ 52 → sub_sh = 1 ∧ (2 ^ 52 : Nat) - 1 = top0 ∧ round_bit = true) := by
+      have hne_lt (n : Nat) (f : Rat) (hf0 : 0 ≤ f) (hlt : f < 1 / 2) :
+          RoundInterval.NearEven ((n : Rat) + f) n := Or.inl ⟨by grind, by grind⟩
+      have hne_gt (n : Nat) (f : Rat) (hgt : 1 / 2 < f) (hlt1 : f < 1) :
+          RoundInterval.NearEven ((n : Rat) + f) (n + 1) := by
+        have h1 : ((n + 1 : Nat) : Rat) = (n : Rat) + 1 := by rw [rat_natCast_add']; rfl
+        exact Or.inl ⟨by rw [h1]; grind, by rw [h1]; grind⟩
+      have hne_te (n : Nat) (f : Rat) (heq : f = 1 / 2) (hev : n % 2 = 0) :
+          RoundInterval.NearEven ((n : Rat) + f) n := Or.inr ⟨Or.inr (by grind), hev⟩
+      have hne_to (n : Nat) (f : Rat) (heq : f = 1 / 2) (hodd : n % 2 ≠ 0) :
+          RoundInterval.NearEven ((n : Rat) + f) (n + 1) := by
+        have h1 : ((n + 1 : Nat) : Rat) = (n : Rat) + 1 := by rw [rat_natCast_add']; rfl
+        exact Or.inr ⟨Or.inl (by rw [h1]; grind), by omega⟩
+      have htop0_le : top0 < 2 ^ (53 - sub_sh) := by
+        have h1 : r_hi < 2 ^ (11 + sub_sh) * 2 ^ (53 - sub_sh) := by
+          rw [← Nat.pow_add, show (11 + sub_sh) + (53 - sub_sh) = 64 by omega]; exact hrhi_hi
+        have h2 : top0 = r_hi / 2 ^ (11 + sub_sh) := by
+          dsimp only [top0, sub_hi]
+          rw [Nat.div_div_eq_div_mul, show (2 : Nat) ^ sub_sh * 2048 = 2 ^ (11 + sub_sh) by
+            rw [Nat.pow_add, Nat.mul_comm]]
+        rw [h2]; exact Nat.div_lt_of_lt_mul h1
+      have htop0_lt52 : top0 < 2 ^ 52 :=
+        Nat.lt_of_lt_of_le htop0_le (Nat.pow_le_pow_right (by decide) (by omega))
+      rw [hq_sub_eq]
+      by_cases hrb : round_bit = true
+      · have h10 := hrb_b.mp hrb
+        by_cases hst : sticky_tail = true
+        · rw [show top = top0 + 1 by dsimp only [top]; simp [hrb, hst]]
+          have hgt_f : (2 : Rat) ^ (74 + (sub_sh : Int)) < frac := by
+            rw [← hcast74s, hhalf_nat]
+            rcases hstk_b.mp hst with h1 | h2 | h3 | h4
+            · have hm_gt : 1024 < sub_hi % 2048 := by omega
+              have hnat : 1024 * 2 ^ (64 + sub_sh) < rem_nat := by
+                dsimp only [rem_nat]
+                have := Nat.mul_lt_mul_of_pos_right hm_gt (Nat.two_pow_pos (64 + sub_sh))
+                omega
+              have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδ0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδpos hs)
+              have := rat_natCast_lt hnat; dsimp only [frac]; grind
+            · have hnat : 1024 * 2 ^ (64 + sub_sh) < rem_nat := by
+                dsimp only [rem_nat]
+                have := Nat.mul_le_mul_right (2 ^ (64 + sub_sh)) h10
+                have := Nat.mul_pos (Nat.pos_of_ne_zero h2) (Nat.two_pow_pos 64)
+                omega
+              have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδ0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδpos hs)
+              have := rat_natCast_lt hnat; dsimp only [frac]; grind
+            · have hnat : 1024 * 2 ^ (64 + sub_sh) < rem_nat := by
+                dsimp only [rem_nat]
+                have := Nat.mul_le_mul_right (2 ^ (64 + sub_sh)) h10
+                omega
+              have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδ0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδpos hs)
+              have := rat_natCast_lt hnat; dsimp only [frac]; grind
+            · have hnat : 1024 * 2 ^ (64 + sub_sh) ≤ rem_nat := by
+                dsimp only [rem_nat]
+                have := Nat.mul_le_mul_right (2 ^ (64 + sub_sh)) h10
+                omega
+              have := rat_natCast_le hnat; have := hδpos h4; dsimp only [frac]; grind
+          have hgt_r : (1 / 2 : Rat) < frac / (2 : Rat) ^ (75 + (sub_sh : Int)) := by
+            rw [← hhalf_eq]; exact by simpa [Rat.div_def] using Rat.mul_lt_mul_of_pos_right hgt_f (Rat.inv_pos.mpr hden_pos)
+          have hlt1_r : frac / (2 : Rat) ^ (75 + (sub_sh : Int)) < 1 := rat_div_lt_one hden_pos hfrac_lt
+          refine ⟨hne_gt top0 _ hgt_r hlt1_r, fun ht => ?_⟩
+          have hs1 : sub_sh = 1 := by
+            by_cases h : sub_sh = 1; exact h
+            have : top0 < 2 ^ 51 := Nat.lt_of_lt_of_le htop0_le (Nat.pow_le_pow_right (by decide) (by omega))
+            omega
+          exact ⟨hs1, by omega, hrb⟩
+        · have hstf : sticky_tail = false := Bool.eq_false_iff.mpr hst
+          have hno : ¬(sub_hi % 1024 ≠ 0 ∨ rem_hi ≠ 0 ∨ r_lo ≠ 0 ∨ stk = true) :=
+            fun h => hst (hstk_b.mpr h)
+          have hrm0 : rem_hi = 0 := by
+            by_cases h : rem_hi = 0; exact h; exact (hno (Or.inr (Or.inl h))).elim
+          have hrlo0 : r_lo = 0 := by
+            by_cases h : r_lo = 0; exact h; exact (hno (Or.inr (Or.inr (Or.inl h)))).elim
+          have hstkf : stk = false := by
+            cases hs : stk
+            · rfl
+            · exact (hno (Or.inr (Or.inr (Or.inr hs)))).elim
+          have hδz : δs = 0 := hδ0 hstkf
+          have hm1024 : sub_hi % 2048 = 1024 := by
+            have hns : sub_hi % 1024 = 0 := by
+              by_cases h : sub_hi % 1024 = 0; exact h; exact (hno (Or.inl h)).elim
+            omega
+          have heq : frac / (2 : Rat) ^ (75 + (sub_sh : Int)) = 1 / 2 := by
+            have hfn : frac = (2 : Rat) ^ (74 + (sub_sh : Int)) := by
+              dsimp only [frac, rem_nat]; rw [hrm0, hrlo0, hδz, hm1024]
+              rw [← hcast74s, hhalf_nat]; simp only [Nat.zero_mul, Nat.add_zero, Rat.add_zero]
+            rw [hfn, hhalf_eq]
+          by_cases hodd : decide ((top0 &&& 1) ≠ 0) = true
+          · have ht_eq1 : top = top0 + 1 := by
+              dsimp only [top]
+              have hcond : (round_bit && (sticky_tail || decide ((top0 &&& 1) ≠ 0))) = true := by
+                rw [hrb, hstf, hodd]; rfl
+              rw [ite_eq_left hcond]
+            rw [ht_eq1]
+            have ho : top0 % 2 = 1 := by
+              have := decide_eq_true_eq.mp hodd
+              have h1 := Nat.and_two_pow_sub_one_eq_mod top0 1; rw [show 2 ^ 1 - 1 = 1 by decide] at h1; omega
+            refine ⟨hne_to top0 _ heq (by omega), fun ht => ?_⟩
+            have hs1 : sub_sh = 1 := by
+              by_cases h : sub_sh = 1; exact h
+              have : top0 < 2 ^ 51 := Nat.lt_of_lt_of_le htop0_le (Nat.pow_le_pow_right (by decide) (by omega))
+              omega
+            exact ⟨hs1, by omega, hrb⟩
+          · have hof : decide ((top0 &&& 1) ≠ 0) = false := Bool.eq_false_iff.mpr hodd
+            have ht_eq0 : top = top0 := by dsimp only [top]; simp only [hrb, hstf, hof, Bool.false_or, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+            rw [ht_eq0]
+            have hev : top0 % 2 = 0 := by
+              have h1 := Nat.and_two_pow_sub_one_eq_mod top0 1; rw [show 2 ^ 1 - 1 = 1 by decide] at h1
+              have hz : top0 &&& 1 = 0 := by
+                by_cases h : top0 &&& 1 = 0; exact h
+                exfalso; exact hodd (decide_eq_true h)
+              omega
+            exact ⟨hne_te top0 _ heq hev, fun ht => by omega⟩
+      · have hrbf : round_bit = false := Bool.eq_false_iff.mpr hrb
+        have hm_lt1024 : sub_hi % 2048 < 1024 := by
+          by_cases h : 1024 ≤ sub_hi % 2048; exfalso; exact hrb (hrb_b.mpr h); omega
+        rw [show top = top0 by dsimp only [top]; simp [hrbf]]
+        have hlt_f : frac < (2 : Rat) ^ (74 + (sub_sh : Int)) := by
+          have hsub_lt : (rem_hi : Rat) * (2 : Rat) ^ (64 : Int) + ((r_lo : Rat) + δs) <
+              (2 : Rat) ^ (64 + (sub_sh : Int)) := by
+            have h1 : ((rem_hi + 1 : Nat) : Rat) * (2 : Rat) ^ (64 : Int) ≤ (2 : Rat) ^ (64 + (sub_sh : Int)) := by
+              rw [← hcast64s, hsh64s, Rat.natCast_mul, rat_two_pow_nat 64]
+              exact Rat.mul_le_mul_of_nonneg_right (rat_natCast_le hrem_hi_lt) (Rat.le_of_lt h64p)
+            rw [rat_natCast_add'] at h1; grind
+          have htot : frac = ((sub_hi % 2048 : Nat) : Rat) * (2 : Rat) ^ (64 + (sub_sh : Int)) +
+              ((rem_hi : Rat) * (2 : Rat) ^ (64 : Int) + ((r_lo : Rat) + δs)) := by
+            dsimp only [frac, rem_nat]
+            rw [rat_natCast_add', rat_natCast_add', Rat.natCast_mul, Rat.natCast_mul,
+                hcast64s, rat_two_pow_nat 64]; grind
+          have h2 : ((sub_hi % 2048 + 1 : Nat) : Rat) * (2 : Rat) ^ (64 + (sub_sh : Int)) ≤
+              (2 : Rat) ^ (74 + (sub_sh : Int)) := by
+            rw [← hcast74s, hhalf_nat, Rat.natCast_mul, hcast64s]
+            exact Rat.mul_le_mul_of_nonneg_right (rat_natCast_le hm_lt1024) (Rat.le_of_lt (rat_two_pow_pos _))
+          rw [rat_natCast_add'] at h2; grind
+        have hlt_r : frac / (2 : Rat) ^ (75 + (sub_sh : Int)) < 1 / 2 := by
+          rw [← hhalf_eq]; exact by simpa [Rat.div_def] using Rat.mul_lt_mul_of_pos_right hlt_f (Rat.inv_pos.mpr hden_pos)
+        have hnn_r : 0 ≤ frac / (2 : Rat) ^ (75 + (sub_sh : Int)) := rat_div_nonneg' hfrac_nn hden_pos
+        exact ⟨hne_lt top0 _ hnn_r hlt_r, fun ht => by omega⟩
+    have htop_le52 : top ≤ 2 ^ 52 := by
+      have h1 : top0 < 2 ^ 52 := by
+        have h2 : r_hi < 2 ^ (11 + sub_sh) * 2 ^ (53 - sub_sh) := by
+          rw [← Nat.pow_add, show (11 + sub_sh) + (53 - sub_sh) = 64 by omega]; exact hrhi_hi
+        have h3 : top0 = r_hi / 2 ^ (11 + sub_sh) := by
+          dsimp only [top0, sub_hi]
+          rw [Nat.div_div_eq_div_mul, show (2 : Nat) ^ sub_sh * 2048 = 2 ^ (11 + sub_sh) by
+            rw [Nat.pow_add, Nat.mul_comm]]
+        rw [h3]; exact Nat.lt_of_lt_of_le (Nat.div_lt_of_lt_mul h2) (Nat.pow_le_pow_right (by decide) (by omega))
+      dsimp only [top]; split <;> omega
+    by_cases htop0 : top = 0
+    · rw [ite_eq_left (by simpa [top, top0, sub_hi, rem_hi, sub_stk, round_bit, sticky_tail, sub_sh] using htop0)]
+      have ⟨hv, hd⟩ := packSigned_zero_spec s_res
+      refine ⟨hv, ?_⟩
+      rw [hd, ← hq_sgn]
+      refine (Ufp64Proofs.Round.roundBits_ne_underflow Format.binary64_wf (q := q) (by rw [hq_abs]; exact hmag_q_pos) ?_).symm
+      rw [hq_emin]
+      have hn0 : RoundInterval.NearEven (Ufp64Proofs.Cmp.ratAbs q / (2 : Rat) ^ (-1074 : Int)) 0 := by
+        rw [← htop0]; exact hnear.1
+      have hle_half : Ufp64Proofs.Cmp.ratAbs q / (2 : Rat) ^ (-1074 : Int) ≤ 1 / 2 := by
+        unfold RoundInterval.NearEven at hn0; grind
+      have hpos_e := rat_two_pow_pos (-1074 : Int)
+      have := Rat.mul_le_mul_of_nonneg_right hle_half (Rat.le_of_lt hpos_e)
+      rwa [Rat.div_mul_cancel (by grind)] at this
+    · rw [ite_eq_right (by simpa [top, top0, sub_hi, rem_hi, sub_stk, round_bit, sticky_tail, sub_sh] using htop0)]
+      have htop_pos : 0 < top := Nat.pos_of_ne_zero htop0
+      have htop_lt64 : top < 2 ^ 64 := Nat.lt_of_le_of_lt htop_le52 (by decide)
+      have hbv_ne : BitVec.ofNat 64 top ≠ 0#64 := fun h0 => by
+        have := congrArg BitVec.toNat h0
+        simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt htop_lt64] at this; omega
+      have ⟨hlz_le, hlow, hup⟩ := clz64_general (BitVec.ofNat 64 top) hbv_ne
+      simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt htop_lt64] at hlow hup
+      let lz := clz64 (BitVec.ofNat 64 top)
+      have hlz_lo : 11 ≤ lz := by
+        by_cases h : 11 ≤ lz; exact h
+        have h1 : 2 ^ 53 ≤ 2 ^ (63 - lz) := Nat.pow_le_pow_right (by decide) (by omega)
+        have h2 : (2 : Nat) ^ 52 < 2 ^ 53 := by decide
+        have h3 : 2 ^ (63 - lz) ≤ top := hlow
+        omega
+      let m_u := BitVec.ofNat 64 top <<< (lz - 3)
+      let e_sub : Int := -1074 + 63 - (lz : Int)
+      have hm_u_nat : m_u.toNat = top * 2 ^ (lz - 3) := by
+        have hlt61 : top * 2 ^ (lz - 3) < 2 ^ 61 := by
+          calc top * 2 ^ (lz - 3) < 2 ^ (64 - lz) * 2 ^ (lz - 3) := Nat.mul_lt_mul_of_pos_right hup (Nat.two_pow_pos _)
+            _ = 2 ^ 61 := by rw [← Nat.pow_add]; congr 1; omega
+        rw [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.mod_eq_of_lt htop_lt64,
+            Nat.shiftLeft_eq, Nat.mod_eq_of_lt (Nat.lt_trans hlt61 (by decide))]
+      have hm_lo60 : 2 ^ 60 ≤ m_u.toNat := by
+        rw [hm_u_nat]
+        calc 2 ^ 60 = 2 ^ (63 - lz) * 2 ^ (lz - 3) := by rw [← Nat.pow_add]; congr 1; omega
+          _ ≤ top * 2 ^ (lz - 3) := Nat.mul_le_mul_right _ hlow
+      have hm_lt61 : m_u.toNat < 2 ^ 61 := by
+        rw [hm_u_nat]
+        calc top * 2 ^ (lz - 3) < 2 ^ (64 - lz) * 2 ^ (lz - 3) := Nat.mul_lt_mul_of_pos_right hup (Nat.two_pow_pos _)
+          _ = 2 ^ 61 := by rw [← Nat.pow_add]; congr 1; omega
+      have ⟨hm_int, hm_abs⟩ := signed_mag_toInt s_res m_u (by omega) (by omega)
+      have hlow_zero : ((if s_res then 0#64 - m_u else m_u) &&& 0xFF#64) = 0#64 :=
+        (ufp64_low8_zero_iff _).mpr (by
+          rw [hm_abs, hm_u_nat]
+          exact Nat.dvd_trans (show 256 ∣ 2 ^ (lz - 3) by
+            rw [show (256 : Nat) = 2 ^ 8 by decide]; exact Nat.pow_dvd_pow 2 (by omega))
+            (Nat.dvd_mul_left _ top))
+      have hv_out : (packSignedUfp64 s_res m_u (.finite e_sub)).Valid := by
+        simp only [packSignedUfp64, Ufp64.Valid, hm_abs, hlow_zero, true_and]
+        refine ⟨hm_lo60, Nat.le_of_lt hm_lt61, by omega, by omega, fun h => by omega, fun _ => ?_⟩
+        rw [hm_u_nat]
+        have heq_s : (-1014 - e_sub).toNat = lz - 3 := by omega
+        rw [heq_s]; exact Nat.dvd_mul_left _ top
+      have hrat_out : (decode (f := Format.binary64)
+          (ufp64ToDouble (packSignedUfp64 s_res m_u (.finite e_sub)))).rat =
+          (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (-1074 : Int)) := by
+        have hm_int' : (packSignedUfp64 s_res m_u (.finite e_sub)).m.toInt =
+            if s_res then -(m_u.toNat : Int) else (m_u.toNat : Int) := hm_int
+        have hcast_m : (((if s_res then -(m_u.toNat : Int) else (m_u.toNat : Int)) : Int) : Rat) =
+            (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ ((lz : Int) - 3)) := by
+          have hlz_sub : ((lz - 3 : Nat) : Int) = (lz : Int) - 3 := by omega
+          have hm_r : (m_u.toNat : Rat) = (top : Rat) * (2 : Rat) ^ ((lz : Int) - 3) := by
+            rw [hm_u_nat, Rat.natCast_mul, rat_two_pow_nat, hlz_sub]
+          cases s_res
+          · simp only [Bool.false_eq_true, ↓reduceIte, Rat.intCast_natCast, Rat.one_mul, hm_r]
+          · simp only [↓reduceIte, Rat.intCast_neg, Rat.intCast_natCast, Rat.neg_mul, Rat.one_mul, hm_r]
+        have hrat_mid : (decode (f := Format.binary64)
+            (ufp64ToDouble (packSignedUfp64 s_res m_u (.finite e_sub)))).rat =
+            (((if s_res then -(m_u.toNat : Int) else (m_u.toNat : Int)) : Int) : Rat) * (2 : Rat) ^ (e_sub - 60) := by
+          rw [ufp64ToDouble_rat hv_out rfl, hm_int']
+        rw [hrat_mid, hcast_m, Rat.mul_assoc, Rat.mul_assoc, rat_two_pow_add]; congr 3; omega
+      refine ⟨hv_out, ?_⟩
+      by_cases htop52 : top = 2 ^ 52
+      · have hval1 : (Value.finite s_res 1 0 : Value Format.binary64).Valid := ⟨by change 1 < 2047; decide, by change 0 < 2 ^ 52; decide⟩
+        have hsig1 : (Value.finite s_res 1 0 : Value Format.binary64).sig = 2 ^ 52 := rfl
+        have hrat1 : (Value.finite s_res 1 0 : Value Format.binary64).rat =
+            (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (-1074 : Int)) := by
+          simp only [Value.rat, Value.toRat?, Option.getD_some, hsig1, htop52]
+          have : (Value.finite s_res 1 0 : Value Format.binary64).qexp = -1074 := rfl
+          rw [this]; cases s_res <;> simp [Value.signRat, Rat.mul_assoc]
+        have henc := ufp64ToDouble_eq_encode_of_rat hv_out rfl hval1 (by rw [hsig1]; decide)
+          (hrat_out.trans hrat1.symm)
+        rw [henc, ← hq_sgn]
+        refine (Ufp64Proofs.Round.roundBits_ne_normal Format.binary64_wf
+          (be := 1) (m := 0) (by decide) (by decide) (by decide) ?_ (fun _ h => by omega)).symm
+        have : ((1 : Nat) : Int) - Format.binary64.bias - Format.binary64.fracBits = -1074 := by decide
+        rw [this, Nat.add_zero, show (2 : Nat) ^ Format.binary64.fracBits = 2 ^ 52 by rfl, ← htop52]; exact hnear.1
+      · have htop_lt52 : top < 2 ^ 52 := by omega
+        have hval0 : (Value.finite s_res 0 top : Value Format.binary64).Valid := ⟨by decide, htop_lt52⟩
+        have hsig0 : (Value.finite s_res 0 top : Value Format.binary64).sig = top := by
+          simp [Value.sig]
+        have hrat0 : (Value.finite s_res 0 top : Value Format.binary64).rat =
+            (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (-1074 : Int)) := by
+          simp only [Value.rat, Value.toRat?, Option.getD_some, hsig0]
+          have : (Value.finite s_res 0 top : Value Format.binary64).qexp = -1074 := rfl
+          rw [this]; cases s_res <;> simp [Value.signRat, Rat.mul_assoc]
+        have henc := ufp64ToDouble_eq_encode_of_rat hv_out rfl hval0 (by rw [hsig0]; omega)
+          (hrat_out.trans hrat0.symm)
+        rw [henc, ← hq_sgn]
+        refine (Ufp64Proofs.Round.roundBits_ne_subnormal Format.binary64_wf
+          (m := top) htop_pos htop_lt52 ?_).symm
+        rw [hq_emin]; exact hnear.1
 
 private theorem ufp64FmaExactInt_spec (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
     (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
@@ -1651,110 +2197,41 @@ private theorem ufp64FmaExactInt_spec (P : Policy) (hP : StdPolicy P) (a b c : U
     let e_res0 := e_big + 3 - (shift_total : Int)
     let δs : Rat := δ * (2 : Rat) ^ shift_total
     have h64_r : ((2 ^ 64 : Nat) : Rat) = (2 : Rat) ^ (64 : Int) := rat_two_pow_nat 64
-    have hround := roundNorm128_spec r_hi r_lo stk e_res0 δs hnorm.2.1 hnorm.2.2.1 hnorm.2.2.2.1
-      (fun hs => by dsimp only [δs]; rw [hδ_bnd.1 hs]; grind)
-      (fun hs => by
-        have h2s_pos : (0 : Rat) < (2 : Rat) ^ shift_total := by
+    have hδs0 : stk = false → δs = 0 := fun hs => by dsimp only [δs]; rw [hδ_bnd.1 hs]; grind
+    have hδs_pos : stk = true → 0 < δs := fun hs => by
+      have h2s_pos : (0 : Rat) < (2 : Rat) ^ shift_total := by
+        rw [← Rat.zpow_natCast]; exact rat_two_pow_pos _
+      exact Rat.mul_pos (hδ_bnd.2 hs).1 h2s_pos
+    have hδs_room : (r_lo : Rat) + δs < (2 : Rat) ^ (64 : Int) := by
+      cases hs : stk
+      · dsimp only [δs]; rw [hδ_bnd.1 hs]
+        have : (r_lo : Rat) < (2 : Rat) ^ (64 : Int) := by
+          rw [← h64_r]; exact rat_natCast_lt hnorm.2.2.2.1
+        grind
+      · have h2s_pos : (0 : Rat) < (2 : Rat) ^ shift_total := by
           rw [← Rat.zpow_natCast]; exact rat_two_pow_pos _
-        exact Rat.mul_pos (hδ_bnd.2 hs).1 h2s_pos)
-      (by
-        cases hs : stk
-        · dsimp only [δs]; rw [hδ_bnd.1 hs]
-          have : (r_lo : Rat) < (2 : Rat) ^ (64 : Int) := by
-            rw [← h64_r]; exact rat_natCast_lt hnorm.2.2.2.1
-          grind
-        · have h2s_pos : (0 : Rat) < (2 : Rat) ^ shift_total := by
-            rw [← Rat.zpow_natCast]; exact rat_two_pow_pos _
-          have hδs_lt_s : δs < (2 : Rat) ^ shift_total := by
-            have := Rat.mul_lt_mul_of_pos_right (hδ_bnd.2 hs).2 h2s_pos; grind
-          have hdvd := hnorm.2.2.2.2.2
-          have h2s_dvd_64 : 2 ^ shift_total ∣ 2 ^ 64 :=
-            Nat.pow_dvd_pow 2 (Nat.le_trans (hsh_stk hs) (by decide))
-          have hle_nat : r_lo + 2 ^ shift_total ≤ 2 ^ 64 := by
-            rcases hdvd with ⟨q, hq⟩
-            rcases h2s_dvd_64 with ⟨p, hp⟩
-            have hlt_qp : q < p := by
-              have : 2 ^ shift_total * q < 2 ^ shift_total * p := by
-                rw [← hq, ← hp]; exact hnorm.2.2.2.1
-              exact Nat.lt_of_mul_lt_mul_left this
-            have hle_qp : q + 1 ≤ p := hlt_qp
-            calc r_lo + 2 ^ shift_total = 2 ^ shift_total * (q + 1) := by
-                  rw [hq, Nat.mul_add, Nat.mul_one]
-              _ ≤ 2 ^ shift_total * p := Nat.mul_le_mul_left _ hle_qp
-              _ = 2 ^ 64 := hp.symm
-          have hle_r : (r_lo : Rat) + (2 : Rat) ^ shift_total ≤ (2 : Rat) ^ (64 : Int) := by
-            rw [← h64_r, ← Rat.zpow_natCast, ← rat_two_pow_nat shift_total,
-                ← rat_natCast_add']
-            exact rat_natCast_le hle_nat
-          grind)
-    let top := (roundNorm128 r_hi r_lo stk e_res0).1
-    let e_res := (roundNorm128 r_hi r_lo stk e_res0).2
-    have hround : 2 ^ 52 ≤ top ∧ top < 2 ^ 53 ∧
-        (e_res = e_res0 ∨ e_res = e_res0 + 1) ∧
-        (RoundInterval.NearEven
-          ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) /
-            (2 : Rat) ^ (e_res - 52)) top ∧
-         (top = 2 ^ 52 → ((2 ^ 52 : Nat) : Rat) - 1 / 4 ≤
-          (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) /
-            (2 : Rat) ^ (e_res - 52))) := hround
-    by_cases he_out : e_res ≤ -1022 || e_res ≥ 1022
-    · change Ufp64.Valid (if e_res ≤ -1022 || e_res ≥ 1022 then _ else _) ∧ _
-      rw [ite_eq_left he_out]; exact hfb
-    change Ufp64.Valid (if e_res ≤ -1022 || e_res ≥ 1022 then _ else _) ∧ _
-    rw [ite_eq_right he_out]
-    have he_lo : -1021 ≤ e_res := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq] at he_out; omega
-    have he_hi : e_res ≤ 1021 := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq] at he_out; omega
-    let m_u := BitVec.ofNat 64 (top * 256)
-    let m_out := if s_res then 0#64 - m_u else m_u
-    have hm_u_nat : m_u.toNat = top * 256 := by
-      have hlt64 : top * 256 < 2 ^ 64 :=
-        Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hround.2.1 (by decide : 0 < 256))
-          (by decide : 2 ^ 53 * 256 ≤ 2 ^ 64)
-      simp [m_u, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt64]
-    have h63_v : (2 : Nat) ^ 63 = 9223372036854775808 := by decide
-    have htop_lt63 : top * 256 < 2 ^ 63 :=
-      Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hround.2.1 (by decide : 0 < 256))
-        (by decide : 2 ^ 53 * 256 ≤ 2 ^ 63)
-    have htop_pos : 0 < top * 256 := by have := hround.1; omega
-    have hm_out_abs : m_out.toInt.natAbs = top * 256 := by
-      dsimp only [m_out]; cases s_res
-      · simp only [Bool.false_eq_true, ↓reduceIte]
-        have h1 := BitVec.toInt_eq_toNat_cond m_u; rw [hm_u_nat] at h1; split at h1 <;> omega
-      · simp only [↓reduceIte]
-        have h1 := BitVec.toInt_eq_toNat_cond (0#64 - m_u)
-        have h2 : (0#64 - m_u).toNat = (2 ^ 64 - m_u.toNat) % 2 ^ 64 := by
-          rw [BitVec.toNat_sub]; rfl
-        rw [h2, hm_u_nat, Nat.mod_eq_of_lt (by omega : 2 ^ 64 - top * 256 < 2 ^ 64)] at h1
-        split at h1 <;> omega
-    have hm_out_sign : (s_res = false → 0 < m_out.toInt) ∧ (s_res = true → m_out.toInt < 0) := by
-      constructor
-      · intro hsr; dsimp only [m_out]; rw [hsr]
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        have h1 := BitVec.toInt_eq_toNat_cond m_u; rw [hm_u_nat] at h1; split at h1 <;> omega
-      · intro hsr; dsimp only [m_out]; rw [hsr]
-        simp only [↓reduceIte]
-        have h1 := BitVec.toInt_eq_toNat_cond (0#64 - m_u)
-        have h2 : (0#64 - m_u).toNat = (2 ^ 64 - m_u.toNat) % 2 ^ 64 := by
-          rw [BitVec.toNat_sub]; rfl
-        rw [h2, hm_u_nat, Nat.mod_eq_of_lt (by omega : 2 ^ 64 - top * 256 < 2 ^ 64)] at h1
-        split at h1 <;> omega
-    have hlow_zero : (m_out &&& 0xFF#64) = 0#64 :=
-      (ufp64_low8_zero_iff m_out).mpr (by rw [hm_out_abs]; exact ⟨top, Nat.mul_comm _ _⟩)
-    have h60_52 : (2 : Nat) ^ 52 * 256 = 2 ^ 60 := by decide
-    have h61_53 : (2 : Nat) ^ 53 * 256 = 2 ^ 61 := by decide
-    have hv_out : (⟨m_out, .finite e_res⟩ : Ufp64).Valid := by
-      simp only [Ufp64.Valid, hm_out_abs, hlow_zero, true_and]
-      have h1 : 2 ^ 60 ≤ top * 256 := by
-        rw [← h60_52]; exact Nat.mul_le_mul_right 256 hround.1
-      have h2 : top * 256 ≤ 2 ^ 61 := by
-        rw [← h61_53]; exact Nat.mul_le_mul_right 256 (Nat.le_of_lt hround.2.1)
-      have hge_e : -1075 ≤ e_res := Int.le_trans (by decide) he_lo
-      have hle_e : e_res ≤ 1023 := Int.le_trans he_hi (by decide)
-      exact ⟨h1, h2, hge_e, hle_e,
-        fun h => absurd (h ▸ he_hi) (by decide),
-        fun h => absurd (Int.lt_of_le_of_lt he_lo h) (by decide)⟩
+        have hδs_lt_s : δs < (2 : Rat) ^ shift_total := by
+          have := Rat.mul_lt_mul_of_pos_right (hδ_bnd.2 hs).2 h2s_pos; grind
+        have hdvd := hnorm.2.2.2.2.2
+        have h2s_dvd_64 : 2 ^ shift_total ∣ 2 ^ 64 :=
+          Nat.pow_dvd_pow 2 (Nat.le_trans (hsh_stk hs) (by decide))
+        have hle_nat : r_lo + 2 ^ shift_total ≤ 2 ^ 64 := by
+          rcases hdvd with ⟨q, hq⟩
+          rcases h2s_dvd_64 with ⟨p, hp⟩
+          have hlt_qp : q < p := by
+            have : 2 ^ shift_total * q < 2 ^ shift_total * p := by
+              rw [← hq, ← hp]; exact hnorm.2.2.2.1
+            exact Nat.lt_of_mul_lt_mul_left this
+          have hle_qp : q + 1 ≤ p := hlt_qp
+          calc r_lo + 2 ^ shift_total = 2 ^ shift_total * (q + 1) := by
+                rw [hq, Nat.mul_add, Nat.mul_one]
+            _ ≤ 2 ^ shift_total * p := Nat.mul_le_mul_left _ hle_qp
+            _ = 2 ^ 64 := hp.symm
+        have hle_r : (r_lo : Rat) + (2 : Rat) ^ shift_total ≤ (2 : Rat) ^ (64 : Int) := by
+          rw [← h64_r, ← Rat.zpow_natCast, ← rat_two_pow_nat shift_total,
+              ← rat_natCast_add']
+          exact rat_natCast_le hle_nat
+        grind
     have hmag_eq_r : ((R_int : Rat) + δ) * (2 : Rat) ^ (e_big - 124) =
         (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) := by
       have h1 : ((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs =
@@ -1775,28 +2252,192 @@ private theorem ufp64FmaExactInt_spec (P : Policy) (hP : StdPolicy P) (a b c : U
       (decode (f := Format.binary64) (ufp64ToDouble a)).rat *
         (decode (f := Format.binary64) (ufp64ToDouble b)).rat +
         (decode (f := Format.binary64) (ufp64ToDouble c)).rat
-    have hq_sign : (m_out.toInt > 0 ∧ 0 < q) ∨ (m_out.toInt < 0 ∧ q < 0) := by
-      cases hsr : s_res
-      · left; exact ⟨hm_out_sign.1 hsr, by
-          rw [show q = _ from hq_exact, hsr]; simpa using hpos_m⟩
-      · right; exact ⟨hm_out_sign.2 hsr, by
-          rw [show q = _ from hq_exact, hsr]
-          simp only [↓reduceIte]; grind⟩
-    have hq_ne : q ≠ 0 := by rcases hq_sign with ⟨_, h⟩ | ⟨_, h⟩ <;> grind
-    have hq_abs : (if q < 0 then -q else q) =
-        (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) := by
+    have hq_eq_m : q = (if s_res then -1 else 1) *
+        ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127)) := by
       rw [← hmag_eq_r, show q = _ from hq_exact]
-      cases hsr : s_res <;> simp only [Bool.false_eq_true, ↓reduceIte]
-      · rw [ite_eq_right (by grind)]; grind
-      · rw [ite_eq_left (by grind)]; grind
-    refine ⟨hv_out, Or.inr ?_⟩
-    rw [hspec]; dsimp only; rw [ite_eq_right hq_ne]
-    refine (roundBits_ufp64 (m := m_out) (e := e_res) (q := q)
-      (by have := hround.1; omega) (by have := hround.2.1; omega) hlow_zero
-      (by omega) (by omega) hq_sign ?_).symm
-    dsimp only
-    rw [show m_out.toInt.natAbs / 256 = top by rw [hm_out_abs]; omega, ite_eq_left hround.2.1, hq_abs]
-    exact hround.2.2.2
+    have hq_ne : q ≠ 0 := by rw [hq_eq_m, ← hmag_eq_r]; cases s_res <;> simp <;> grind
+    have hq_sgn : decide (q < 0) = s_res := by rw [hq_eq_m, ← hmag_eq_r]; cases s_res <;> simp <;> grind
+    have hq_abs : Ufp64Proofs.Cmp.ratAbs q =
+        (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) := by
+      rw [ratAbs_eq_if, hq_eq_m, ← hmag_eq_r]; cases s_res <;> simp <;> grind
+    by_cases hsub : e_res0 < -1022
+    · change Ufp64.Valid (if e_res0 < -1022 then _ else _) ∧ _
+      rw [ite_eq_left hsub]
+      have hsr := ufp64FmaExactIntSubnormal_spec r_hi r_lo stk s_res e_res0 δs q
+        hnorm.2.1 hnorm.2.2.1 hnorm.2.2.2.1 hsub hδs0 hδs_pos hδs_room hq_eq_m
+      exact ⟨hsr.1, Or.inr (by rw [hspec]; dsimp only; rw [ite_eq_right hq_ne]; exact hsr.2)⟩
+    · change Ufp64.Valid (if e_res0 < -1022 then _ else _) ∧ _
+      rw [ite_eq_right hsub]
+      have he0_ge : -1022 ≤ e_res0 := by omega
+      have hround := roundNorm128_spec r_hi r_lo stk e_res0 δs hnorm.2.1 hnorm.2.2.1 hnorm.2.2.2.1
+        hδs0 hδs_pos hδs_room
+      let top := (roundNorm128 r_hi r_lo stk e_res0).1
+      let e_res := (roundNorm128 r_hi r_lo stk e_res0).2
+      have hround : 2 ^ 52 ≤ top ∧ top < 2 ^ 53 ∧
+          (e_res = e_res0 ∨ e_res = e_res0 + 1) ∧
+          (RoundInterval.NearEven
+            ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) /
+              (2 : Rat) ^ (e_res - 52)) top ∧
+           (top = 2 ^ 52 → ((2 ^ 52 : Nat) : Rat) - 1 / 4 ≤
+            (((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127) /
+              (2 : Rat) ^ (e_res - 52))) := hround
+      by_cases hovf : e_res ≥ 1024
+      · change Ufp64.Valid (if e_res ≥ 1024 then _ else _) ∧ _
+        rw [ite_eq_left hovf]
+        have ⟨hv, hd⟩ := packSigned_inf_spec s_res
+        refine ⟨hv, Or.inr ?_⟩
+        rw [hspec]; dsimp only; rw [ite_eq_right hq_ne, hd, ← hq_sgn]
+        refine (Ufp64Proofs.Round.roundBits_ne_overflow Format.binary64_wf ?_).symm
+        have hmq : Format.binary64.maxQuantumExp = (971 : Int) := by decide
+        have hp_f : Format.binary64.p = 53 := by decide
+        rw [hmq, hp_f, hq_abs]
+        have hge_half : ((2 ^ 53 : Nat) : Rat) - 1 / 2 ≤
+            ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127)) /
+              (2 : Rat) ^ (971 : Int) := by
+          have h2_971 : (0 : Rat) < (2 : Rat) ^ (971 : Int) := rat_two_pow_pos _
+          by_cases h1024 : 1024 ≤ e_res0
+          · have hbig : (2 : Rat) ^ (127 : Int) ≤ ((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs := by
+              have hδnn : 0 ≤ δs := by cases hs : stk; rw [hδs0 hs]; exact Rat.le_refl; exact Rat.le_of_lt (hδs_pos hs)
+              have hr : (2 ^ 63 * 2 ^ 64 : Nat) ≤ r_hi * 2 ^ 64 + r_lo :=
+                Nat.le_trans (Nat.mul_le_mul_right _ hnorm.2.1) (Nat.le_add_right _ _)
+              rw [show (127 : Int) = ((127 : Nat) : Int) from rfl, ← rat_two_pow_nat 127,
+                  show (2 : Nat) ^ 127 = 2 ^ 63 * 2 ^ 64 by decide]
+              have := rat_natCast_le hr; grind
+            have h1 : (2 : Rat) ^ (1024 : Int) ≤
+                ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127)) := by
+              have he : (127 : Int) + (e_res0 - 127) = e_res0 := by omega
+              have hpow : (2 : Rat) ^ (1024 : Int) ≤ (2 : Rat) ^ e_res0 := by
+                have hk : 0 ≤ e_res0 - 1024 := by omega
+                obtain ⟨n, hn⟩ := Int.eq_ofNat_of_zero_le hk
+                have : e_res0 = 1024 + (n : Int) := by omega
+                rw [this, ← rat_two_pow_add, Rat.zpow_natCast]
+                have h2n : (1 : Rat) ≤ (2 : Rat) ^ n := by
+                  exact one_le_two_pow_rat n
+                have := Rat.mul_le_mul_of_nonneg_left h2n (Rat.le_of_lt (rat_two_pow_pos 1024))
+                grind
+              have hmul := Rat.mul_le_mul_of_nonneg_right hbig (Rat.le_of_lt (rat_two_pow_pos (e_res0 - 127)))
+              rw [show (2 : Rat) ^ (127 : Int) * (2 : Rat) ^ (e_res0 - 127) = (2 : Rat) ^ e_res0 by rw [rat_two_pow_add, he]] at hmul
+              exact Rat.le_trans hpow hmul
+            have h2 : (2 : Rat) ^ (53 : Int) ≤
+                ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127)) /
+                  (2 : Rat) ^ (971 : Int) := by
+              have hdiv_le : (2 : Rat) ^ (1024 : Int) / (2 : Rat) ^ (971 : Int) ≤
+                  ((((r_hi * 2 ^ 64 + r_lo : Nat) : Rat) + δs) * (2 : Rat) ^ (e_res0 - 127)) /
+                    (2 : Rat) ^ (971 : Int) := by
+                have hp := Rat.inv_pos.mpr (rat_two_pow_pos (971 : Int))
+                simpa [Rat.div_def] using Rat.mul_le_mul_of_nonneg_right h1 (Rat.le_of_lt hp)
+              rw [rat_two_pow_sub, show (1024 : Int) - 971 = 53 by decide] at hdiv_le
+              exact hdiv_le
+            have h53 : ((2 ^ 53 : Nat) : Rat) = (2 : Rat) ^ (53 : Int) := rat_two_pow_nat 53
+            rw [h53]; grind
+          · have he0_1023 : e_res0 = 1023 := by rcases hround.2.2.1 with h | h <;> omega
+            have he_1024 : e_res = 1024 := by rcases hround.2.2.1 with h | h <;> omega
+            have ht52 : top = 2 ^ 52 := by
+              change (roundNorm128 r_hi r_lo stk e_res0).1 = 2 ^ 52
+              have he_eq : (roundNorm128 r_hi r_lo stk e_res0).2 = e_res0 + 1 := by
+                change e_res = e_res0 + 1; omega
+              unfold roundNorm128 roundNorm128Core at he_eq ⊢
+              dsimp only at he_eq ⊢
+              split at he_eq
+              · rename_i hrb; simp only [hrb, ↓reduceIte]
+                split at he_eq
+                · rename_i hc; simp only [hc, ↓reduceIte]
+                · omega
+              · omega
+            have hlow_q := hround.2.2.2.2 ht52
+            rw [he0_1023, he_1024] at hlow_q
+            have h2_scale : ∀ x : Rat, x / (2 : Rat) ^ (971 : Int) = 2 * (x / (2 : Rat) ^ (972 : Int)) := by
+              intro x
+              have : (2 : Rat) ^ (972 : Int) = 2 * (2 : Rat) ^ (971 : Int) := by
+                rw [show (972 : Int) = 1 + 971 by decide, ← rat_two_pow_add]; rfl
+              rw [this]; grind
+            rw [show (1024 - 52 : Int) = 972 by decide] at hlow_q
+            rw [h2_scale]
+            have h53_52 : ((2 ^ 53 : Nat) : Rat) - 1 / 2 = 2 * (((2 ^ 52 : Nat) : Rat) - 1 / 4) := by
+              rw [show (2 ^ 53 : Nat) = 2 * 2 ^ 52 by decide, Rat.natCast_mul]; grind
+            rw [h53_52]; exact Rat.mul_le_mul_of_nonneg_left (by simpa [he0_1023] using hlow_q) (by decide)
+        exact hge_half
+      · change Ufp64.Valid (if e_res ≥ 1024 then _ else _) ∧ _
+        rw [ite_eq_right hovf]
+        have he_lo : -1022 ≤ e_res := by rcases hround.2.2.1 with h | h <;> omega
+        have he_hi : e_res ≤ 1023 := by omega
+        let m_u := BitVec.ofNat 64 (top * 256)
+        have htop_lt64 : top * 256 < 2 ^ 64 :=
+          Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hround.2.1 (by decide : 0 < 256))
+            (by decide : 2 ^ 53 * 256 ≤ 2 ^ 64)
+        have hm_u_nat : m_u.toNat = top * 256 := by
+          simp [m_u, BitVec.toNat_ofNat, Nat.mod_eq_of_lt htop_lt64]
+        have htop_lt63 : top * 256 < 2 ^ 63 :=
+          Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_pos_right hround.2.1 (by decide : 0 < 256))
+            (by decide : 2 ^ 53 * 256 ≤ 2 ^ 63)
+        have ⟨hm_int, hm_abs⟩ := signed_mag_toInt s_res m_u (by have := hround.1; omega) (by rw [hm_u_nat]; exact htop_lt63)
+        rw [hm_u_nat] at hm_int hm_abs
+        have hlow_zero : ((if s_res then 0#64 - m_u else m_u) &&& 0xFF#64) = 0#64 :=
+          (ufp64_low8_zero_iff _).mpr (by rw [hm_abs]; exact ⟨top, Nat.mul_comm _ _⟩)
+        have h60_52 : (2 : Nat) ^ 52 * 256 = 2 ^ 60 := by decide
+        have h61_53 : (2 : Nat) ^ 53 * 256 = 2 ^ 61 := by decide
+        have hv_out : (packSignedUfp64 s_res m_u (.finite e_res)).Valid := by
+          simp only [packSignedUfp64, Ufp64.Valid, hm_abs, hlow_zero, true_and]
+          have h1 : 2 ^ 60 ≤ top * 256 := by
+            rw [← h60_52]; exact Nat.mul_le_mul_right 256 hround.1
+          have h2 : top * 256 ≤ 2 ^ 61 := by
+            rw [← h61_53]; exact Nat.mul_le_mul_right 256 (Nat.le_of_lt hround.2.1)
+          exact ⟨h1, h2, by omega, he_hi,
+            fun h => by
+              have : top * 256 < 2 ^ 53 * 256 := Nat.mul_lt_mul_of_pos_right hround.2.1 (by decide)
+              omega,
+            fun h => absurd (Int.lt_of_le_of_lt he_lo h) (by decide)⟩
+        let be : Nat := (e_res + 1023).toNat
+        let frac_m : Nat := top - 2 ^ 52
+        have hbe_lo : 1 ≤ be := by omega
+        have hbe_hi : be < Format.binary64.maxBExp := by change be < 2047; omega
+        have hfrac_lt : frac_m < 2 ^ Format.binary64.fracBits := by change frac_m < 2 ^ 52; omega
+        have hval_n : (Value.finite s_res be frac_m : Value Format.binary64).Valid := ⟨hbe_hi, hfrac_lt⟩
+        have hsig_n : (Value.finite s_res be frac_m : Value Format.binary64).sig = top := by
+          simp only [Value.sig, show be ≠ 0 by omega, ↓reduceIte, Format.binary64]
+          change 2 ^ 52 + (top - 2 ^ 52) = top; have := hround.1; omega
+        have hqexp_n : (Value.finite s_res be frac_m : Value Format.binary64).qexp = e_res - 52 := by
+          unfold Value.qexp; simp only [show Format.binary64.bias = 1023 from rfl, show Format.binary64.fracBits = 52 from rfl]; omega
+        have hrat_n : (Value.finite s_res be frac_m : Value Format.binary64).rat =
+            (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (e_res - 52)) := by
+          simp only [Value.rat, Value.toRat?, Option.getD_some, hsig_n, hqexp_n]
+          cases s_res <;> simp [Value.signRat, Rat.mul_assoc]
+        have hrat_out : (decode (f := Format.binary64)
+            (ufp64ToDouble (packSignedUfp64 s_res m_u (.finite e_res)))).rat =
+            (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (e_res - 52)) := by
+          have hrat_mid : (decode (f := Format.binary64)
+              (ufp64ToDouble (packSignedUfp64 s_res m_u (.finite e_res)))).rat =
+              (((if s_res then -((top * 256 : Nat) : Int) else ((top * 256 : Nat) : Int)) : Int) : Rat) *
+                (2 : Rat) ^ (e_res - 60) := by
+            rw [ufp64ToDouble_rat hv_out rfl]
+            have : (packSignedUfp64 s_res m_u (.finite e_res)).m.toInt =
+                if s_res then -((top * 256 : Nat) : Int) else ((top * 256 : Nat) : Int) := hm_int
+            rw [this]
+          have hcast_m : (((if s_res then -((top * 256 : Nat) : Int) else ((top * 256 : Nat) : Int)) : Int) : Rat) =
+              (if s_res then -1 else 1) * ((top : Rat) * (2 : Rat) ^ (8 : Int)) := by
+            cases s_res <;> simp [Rat.intCast_neg, Rat.intCast_natCast, show (256 : Rat) = (2 : Rat) ^ (8 : Int) by decide, Rat.neg_mul]
+          rw [hrat_mid, hcast_m, Rat.mul_assoc, Rat.mul_assoc, rat_two_pow_add]; congr 3; omega
+        have henc := ufp64ToDouble_eq_encode_of_rat hv_out rfl hval_n (by rw [hsig_n]; have := hround.1; omega)
+          (hrat_out.trans hrat_n.symm)
+        refine ⟨hv_out, Or.inr ?_⟩
+        rw [hspec]; dsimp only; rw [ite_eq_right hq_ne, henc, ← hq_sgn]
+        refine (Ufp64Proofs.Round.roundBits_ne_normal Format.binary64_wf
+          hbe_lo hbe_hi hfrac_lt ?_ ?_).symm
+        · have he_q : (be : Int) - Format.binary64.bias - Format.binary64.fracBits = e_res - 52 := by
+            have : Format.binary64.bias = 1023 := by decide
+            have : Format.binary64.fracBits = 52 := by decide
+            omega
+          have ht_eq : 2 ^ Format.binary64.fracBits + frac_m = top := by
+            change 2 ^ 52 + (top - 2 ^ 52) = top; have := hround.1; omega
+          rw [he_q, ht_eq, hq_abs]; exact hround.2.2.2.1
+        · intro hm0 _
+          have ht52 : top = 2 ^ 52 := by have := hround.1; omega
+          have he_q : (be : Int) - Format.binary64.bias - Format.binary64.fracBits = e_res - 52 := by
+            have : Format.binary64.bias = 1023 := by decide
+            have : Format.binary64.fracBits = 52 := by decide
+            omega
+          rw [he_q, show Format.binary64.fracBits = 52 by decide, hq_abs]
+          exact hround.2.2.2.2 ht52
 
 /-- **`ufp64_fma_exact_int` preserves `Valid`.** -/
 theorem ufp64FmaExactInt_valid (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
