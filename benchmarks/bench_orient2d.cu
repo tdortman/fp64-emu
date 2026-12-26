@@ -332,8 +332,8 @@ void bench_orient2d_filtered(nvbench::state& state) {
     Kernel fused_kernel = nullptr;
     IndexedKernel indexed_kernel = nullptr;
     if (method == "Native_FP64") {
-        fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<Native, true>>;
-        indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<Native, true>>;
+        fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<Native, false>>;
+        indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<Native, false>>;
     } else if (method == "uFP64") {
         fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<UnpackedCancelling, false>>;
         indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancelling, false>>;
@@ -345,9 +345,9 @@ void bench_orient2d_filtered(nvbench::state& state) {
         indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<SoftFloat, false>>;
     } else if (method == "CCCL_fp64emu_high") {
         fused_kernel =
-            k_orient2d_filtered_fused<ExactPolicyTag<CcclEmu<fp64emu_high, false>, true>>;
+            k_orient2d_filtered_fused<ExactPolicyTag<CcclEmu<fp64emu_high, false>, false>>;
         indexed_kernel =
-            k_orient2d_exact_indexed<ExactPolicyTag<CcclEmu<fp64emu_high, false>, true>>;
+            k_orient2d_exact_indexed<ExactPolicyTag<CcclEmu<fp64emu_high, false>, false>>;
     } else if (method == "FP32_Expansion") {
         fused_kernel = k_orient2d_filtered_fused<ExactFp32ExpansionTag>;
         indexed_kernel = k_orient2d_exact_indexed<ExactFp32ExpansionTag>;

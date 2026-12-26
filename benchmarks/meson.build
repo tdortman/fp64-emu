@@ -98,7 +98,6 @@ cpu_native_flags = [
     '-fno-math-errno',
     '-ffp-contract=off',
 ]
-cpp_compiler = meson.get_compiler('cpp')
 if cpp_compiler.compiles(
     '#ifndef __AVX512F__\n#error no avx512f\n#endif\n',
     args: ['-march=' + cpu_march],
@@ -116,22 +115,7 @@ executable(
     install: false,
 )
 
-cuda_home = run_command('printenv', 'CUDA_HOME', check: false).stdout().strip()
-cublas_search_dirs = cuda_home != '' ? [cuda_home / 'lib', cuda_home / 'lib64'] : []
-cublas_lib = cpp_compiler.find_library(
-    'cublas',
-    dirs: cublas_search_dirs,
-    required: false,
-)
 if cublas_lib.found()
-    cublas_inc = cuda_home != '' ? include_directories(
-        cuda_home / 'include',
-        is_system: true,
-    ) : []
-    cublas_dep = declare_dependency(
-        dependencies: [cublas_lib],
-        include_directories: cublas_inc,
-    )
     executable(
         'bench-dgemm',
         'bench_dgemm.cu',
@@ -141,6 +125,17 @@ if cublas_lib.found()
             cublas_dep,
             nvbench_dep,
             nvbench_main,
+        ],
+        cuda_args: cuda_args,
+        install: false,
+    )
+    executable(
+        'bench-ipm',
+        'bench_ipm.cu',
+        dependencies: [
+            fp64_emu_dep,
+            cccl_dep,
+            cublas_dep,
         ],
         cuda_args: cuda_args,
         install: false,

@@ -322,20 +322,53 @@ void bench_stiff_ode(nvbench::state& state) {
     );
     stream.sync();
 
+    const bool dual_falls_back_to_native =
+        is_dual && !runner.should_use_dual_pipe((n_cells + 31) / 32, 4);
+    std::string native_share = "0%";
+    if (method == "Native_FP64") {
+        native_share = "100%";
+    } else if (method == "uFP64") {
+        native_share = "fallback";
+    } else if (is_dual) {
+        if (dual_falls_back_to_native) {
+            native_share = "100% (native-only)";
+        } else if (is_e5) {
+            const int total_warps = (n_cells + 31) / 32;
+            const int wave_warps = runner.multiprocessor_count() * 4;
+            const int target_emu_warps = (total_warps * 42) / 100;
+            const int emu_warps =
+                std::max(wave_warps, (target_emu_warps / wave_warps) * wave_warps);
+            const int emu_cells = std::min(n_cells, emu_warps * kBlockSize);
+            const int nat_cells = n_cells - emu_cells;
+            native_share = fmt("%.1f%%", 100.0 * static_cast<double>(nat_cells) / n_cells);
+        } else {
+            native_share = "33.3% (1:2 warp split)";
+        }
+    }
+
     int ok_count = 0;
     int exact_count = 0;
     double sum_steps = 0.0;
     double max_rel = 0.0;
+    double max_tol_err = 0.0;
+    const double prob_rtol = is_e5 ? E5Problem::kRtol : RobertsonProblem::kRtol;
     for (int i = 0; i < n_cells; ++i) {
         sum_steps += static_cast<double>(h_out[i].acc + h_out[i].rej);
         if (cell_bit_exact(h_out[i], h_ref[i], dim)) ++exact_count;
         if (h_out[i].status == 0) {
             ++ok_count;
             for (int d = 0; d < dim; ++d) {
+                const double abs_err = std::fabs(h_out[i].y[d] - h_ref[i].y[d]);
+                const double prob_atol = is_e5 ? E5Problem::atol(d) : RobertsonProblem::atol(d);
                 double denom = std::max(std::fabs(h_ref[i].y[d]), 1e-30);
-                double rel = std::fabs(h_out[i].y[d] - h_ref[i].y[d]) / denom;
-                if (!std::isfinite(h_out[i].y[d])) rel = INFINITY;
+                double rel = abs_err / denom;
+                double tol_err = abs_err / (prob_atol + prob_rtol * std::fabs(h_ref[i].y[d]));
+                if (!std::isfinite(h_out[i].y[d])) {
+                    rel = INFINITY;
+                    tol_err = INFINITY;
+                }
                 max_rel = std::max(max_rel, rel);
+                max_tol_err = std::max(max_tol_err, tol_err);
             }
         }
     }
@@ -362,7 +395,11 @@ void bench_stiff_ode(nvbench::state& state) {
         fmt("%.1f", sum_steps / static_cast<double>(n_cells))
     );
     add_text(state, "stiff/max_rel", "Max Rel Err", ok_count > 0 ? fmt("%.2e", max_rel) : "N/A");
+    add_text(
+        state, "stiff/tol_err", "Max Tol Err", ok_count > 0 ? fmt("%.2e", max_tol_err) : "N/A"
+    );
     add_text(state, "stiff/bit_exact", "Bit-Exact", bit_exact ? "yes" : "no");
+    add_text(state, "stiff/native_share", "Native Share", native_share);
 }
 
 }  // namespace

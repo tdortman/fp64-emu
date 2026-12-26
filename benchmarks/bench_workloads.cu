@@ -30,25 +30,44 @@ std::string fmt_sci(double v) {
     return buf;
 }
 
-double compute_max_rel_err(const std::vector<double>& got, const std::vector<double>& ref) {
-    double max_rel = 0.0;
+// Hybrid abs/rel error: |got - ref| / max(|ref|, 1.0) (behaves as absolute error for |ref| < 1).
+double compute_max_hybrid_err(const std::vector<double>& got, const std::vector<double>& ref) {
+    double max_err = 0.0;
     for (std::size_t i = 0; i < ref.size(); ++i) {
         if (!std::isfinite(got[i])) return INFINITY;
         double denom = std::max(std::fabs(ref[i]), 1.0);
-        max_rel = std::max(max_rel, std::fabs(got[i] - ref[i]) / denom);
+        max_err = std::max(max_err, std::fabs(got[i] - ref[i]) / denom);
+    }
+    return max_err;
+}
+
+double compute_max_pure_rel_err(const std::vector<double>& got, const std::vector<double>& ref) {
+    double max_rel = 0.0;
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        if (!std::isfinite(got[i])) return INFINITY;
+        const double ar = std::fabs(ref[i]);
+        if (ar > 1e-12) {
+            max_rel = std::max(max_rel, std::fabs(got[i] - ref[i]) / ar);
+        }
     }
     return max_rel;
 }
 
 void add_err_summary(
     nvbench::state& state,
-    double max_rel,
+    double max_hybrid,
     bool pass,
-    const char* label = "Max Rel Err"
+    const char* label = "Max Hybrid Err",
+    double max_pure_rel = -1.0
 ) {
     auto& err = state.add_summary("workload/err");
     err.set_string("name", label);
-    err.set_string("value", fmt_sci(max_rel));
+    err.set_string("value", fmt_sci(max_hybrid));
+    if (max_pure_rel >= 0.0) {
+        auto& rerr = state.add_summary("workload/pure_rel");
+        rerr.set_string("name", "Max Rel Err");
+        rerr.set_string("value", fmt_sci(max_pure_rel));
+    }
     auto& verdict = state.add_summary("workload/verdict");
     verdict.set_string("name", "Verdict");
     verdict.set_string("value", pass ? "PASS" : "FAIL");
@@ -59,7 +78,8 @@ std::vector<double> make_poly_input(const std::string& input, int n) {
     std::uniform_real_distribution<double> dist(-0.5, 0.5);
     std::vector<double> h_in(n);
     for (int i = 0; i < n; ++i) h_in[i] = dist(rng);
-    if (input == "Outliers_10pct") {
+    // SparseOutliers: 1 in 640 elements (0.156%, 10% of 64-element blocks have 1 outlier).
+    if (input == "SparseOutliers") {
         for (int i = 0; i < n; ++i) {
             if (((i / 64) % 10 == 0) && ((i % 64) == 0)) h_in[i] = 1.5;
         }
@@ -106,7 +126,8 @@ std::vector<BodyD> make_nbody_input(const std::string& input, int n) {
     std::uniform_real_distribution<double> mass(0.5, 2.0);
     std::vector<BodyD> h_bodies(n);
     for (int i = 0; i < n; ++i) h_bodies[i] = {pos(rng), pos(rng), pos(rng), mass(rng)};
-    if (input == "Outliers_10pct") {
+    // SparseOutliers: 1 in 1280 bodies (0.078%, 10% of 128-body tiles have 1 heavy outlier).
+    if (input == "SparseOutliers") {
         for (int i = 0; i < n; ++i) {
             if (i % 1280 == 640) {
                 h_bodies[i].x = 100.0;
@@ -139,8 +160,8 @@ std::vector<double> make_fir_input(const std::string& input, int n) {
 static void bench_poly15(nvbench::state& state) {
     const auto input = state.get_string("Input");
     const auto method = state.get_string("Method");
-    if (input == "Outliers_10pct" && method == "TC_FP64_32lane") {
-        state.skip("TC-FP64 uses fixed exponent range");
+    if (input == "SparseOutliers" && method == "TC_FP64_32lane") {
+        state.skip("TC-FP64 uses fixed exponent range (no runtime check)");
         return;
     }
 
@@ -257,7 +278,8 @@ static void bench_poly15(nvbench::state& state) {
     );
     stream.sync();
 
-    double max_rel = compute_max_rel_err(h_out, h_ref);
+    double max_rel = compute_max_hybrid_err(h_out, h_ref);
+    double max_pure_rel = compute_max_pure_rel_err(h_out, h_ref);
     bool is_48b = (method == "DF64_Opt_48b" || method == "CCCL_fp32mp2_mid");
     if (method == "uFP64_Horner" || method == "uFP64_Horner_DualPipe") {
         for (int i = 0; i < N; ++i) {
@@ -269,13 +291,13 @@ static void bench_poly15(nvbench::state& state) {
     bool pass = max_rel <= 1e-13;
     if (!is_48b && !pass) {
         throw std::runtime_error(
-            "poly15 " + method + " (" + input + ") failed with max_rel=" + fmt_sci(max_rel)
+            "poly15 " + method + " (" + input + ") failed with max_hybrid=" + fmt_sci(max_rel)
         );
     }
-    add_err_summary(state, max_rel, pass);
+    add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_poly15)
-    .add_string_axis("Input", {"Uniform", "Outliers_10pct"})
+    .add_string_axis("Input", {"Uniform", "SparseOutliers"})
     .add_string_axis(
         "Method",
         {
@@ -620,20 +642,21 @@ static void bench_nbody(nvbench::state& state) {
         }
     }
     bool is_48b = (method == "DF64_Opt_48b_Tiled" || method == "CCCL_fp32mp2_mid");
-    double max_full_rel = compute_max_rel_err(h_acc, ref.native);
+    double max_full_rel = compute_max_hybrid_err(h_acc, ref.native);
+    double max_pure_rel = compute_max_pure_rel_err(h_acc, ref.native);
     // At N = 16384, sequential summation with libdevice rsqrt can reach ~sqrt(N) = 128 eps64
     // (Native_FP64_Tiled measures 95.1 eps64).
     bool pass = (max_bw <= 128.0) && (is_48b || max_full_rel <= 1e-11);
     if (!is_48b && !pass) {
         throw std::runtime_error(
             "nbody " + method + " (" + input + ") failed with max_bw=" + fmt_sci(max_bw) +
-            " eps64, max_rel=" + fmt_sci(max_full_rel)
+            " eps64, max_hybrid=" + fmt_sci(max_full_rel)
         );
     }
-    add_err_summary(state, max_bw, pass, "Max Bw (eps64)");
+    add_err_summary(state, max_bw, pass, "Max Bw (eps64)", max_pure_rel);
 }
 NVBENCH_BENCH(bench_nbody)
-    .add_string_axis("Input", {"Uniform", "Outliers_10pct"})
+    .add_string_axis("Input", {"Uniform", "SparseOutliers"})
     .add_string_axis(
         "Method",
         {
@@ -747,7 +770,8 @@ static void bench_fir64(nvbench::state& state) {
     );
     stream.sync();
 
-    double max_rel = compute_max_rel_err(h_out, h_ref);
+    double max_rel = compute_max_hybrid_err(h_out, h_ref);
+    double max_pure_rel = compute_max_pure_rel_err(h_out, h_ref);
     if (method == "uFP64" || method == "uFP64_DualPipe") {
         for (int i = 0; i < N; ++i) {
             if (std::bit_cast<uint64_t>(h_out[i]) != std::bit_cast<uint64_t>(h_ref[i])) {
@@ -760,10 +784,10 @@ static void bench_fir64(nvbench::state& state) {
     bool pass = max_rel <= 1e-13;
     if (!pass) {
         throw std::runtime_error(
-            "fir64 " + method + " (" + input + ") failed with max_rel=" + fmt_sci(max_rel)
+            "fir64 " + method + " (" + input + ") failed with max_hybrid=" + fmt_sci(max_rel)
         );
     }
-    add_err_summary(state, max_rel, pass);
+    add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_fir64)
     .add_string_axis("Input", {"Smooth", "MixedScale"})

@@ -69,6 +69,16 @@ __device__ __forceinline__ typename P::value policy_fifth_root(typename P::value
 }
 
 // fdlibm e_log.c, for normal x > 0.
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
 template <typename P>
 __device__ __forceinline__ typename P::value fdlibm_log(typename P::value x) {
     using T = typename P::value;
@@ -139,6 +149,9 @@ struct Native {
     }
     __device__ __forceinline__ static double abs(double a) {
         return ::fabs(a);
+    }
+    __device__ __forceinline__ static bool signbit(double a) {
+        return __double2hiint(a) < 0;
     }
     __device__ __forceinline__ static bool lt(double a, double b) {
         return a < b;
@@ -236,6 +249,9 @@ struct Unpacked {
     __device__ __forceinline__ static U abs(U a) {
         return fp64_emu::abs(a);
     }
+    __device__ __forceinline__ static bool signbit(U a) {
+        return fp64_emu::signbit(a);
+    }
     __device__ __forceinline__ static bool lt(U a, U b) {
         return a < b;
     }
@@ -272,7 +288,7 @@ struct Unpacked {
     }
     __device__ __forceinline__ static U split(U a, int& k) {
         // The high word of the significand from which fdlibm's reduction halves it.
-        bool halve = (detail::ptx::hi(a.m) >> 8) >= 0x16A09Cu;
+        bool halve = (detail::ptx::high_u32(a.m) >> 8) >= 0x16A09Cu;
         k = static_cast<int>(a.exp) + (halve ? 1 : 0);
         return U::from_raw(a.m, halve ? -1.0f : 0.0f);
     }
@@ -351,6 +367,9 @@ struct SoftFloat {
     }
     __device__ __forceinline__ static uint64_t abs(uint64_t a) {
         return softfloat::abs(a);
+    }
+    __device__ __forceinline__ static bool signbit(uint64_t a) {
+        return (a >> 63) != 0ULL;
     }
     __device__ __forceinline__ static bool lt(uint64_t a, uint64_t b) {
         return softfloat::lt(a, b);
@@ -445,6 +464,9 @@ struct FloatFloat {
     }
     __device__ __forceinline__ static df64 abs(df64 a) {
         return {fabsf(a.hi), (a.hi < 0.0f) ? -a.lo : a.lo};
+    }
+    __device__ __forceinline__ static bool signbit(df64 a) {
+        return __float_as_int(a.hi) < 0;
     }
     __device__ __forceinline__ static bool lt(df64 a, df64 b) {
         return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo);
@@ -547,6 +569,9 @@ struct CcclMp2 {
     }
     __device__ __forceinline__ static value abs(value a) {
         return cuda::fabs(a);
+    }
+    __device__ __forceinline__ static bool signbit(value a) {
+        return __float_as_int(a.hi()) < 0;
     }
     __device__ __forceinline__ static bool lt(value a, value b) {
         return a < b;
@@ -656,6 +681,9 @@ struct CcclEmu {
     }
     __device__ __forceinline__ static V abs(V a) {
         return (a < V(0.0)) ? -a : a;
+    }
+    __device__ __forceinline__ static bool signbit(V a) {
+        return __double2hiint(static_cast<double>(a)) < 0;
     }
     __device__ __forceinline__ static bool lt(V a, V b) {
         return a < b;

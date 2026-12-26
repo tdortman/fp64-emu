@@ -344,35 +344,21 @@ __device__ __forceinline__ void stiff_ode_cell(
     constexpr int N = Problem::kDim;
 
     const auto rates = Problem::template make_rates<P>(params[idx]);
-    const T zero = P::lit(0.0);
-    const T one = P::lit(1.0);
-    const T gamma = P::lit(kRodas5pGamma);
-    const T t_end = P::lit(Problem::kTEnd);
-    const T rtol = P::lit(Problem::kRtol);
-    const T inv_n = P::lit(1.0 / static_cast<double>(N));
-    const T fac_min_acc = P::lit(0.2);
-    const T fac_max_acc = P::lit(6.0);
-    const T fac_min_rej = P::lit(0.1);
-    const T fac_max_rej = P::lit(0.5);
-    const T safety = P::lit(0.9);
-    const T err_lo = P::lit(1.89e-4);
-    const T err_hi = P::lit(59049.0);
 
-    T atol[N];
     T y[N];
     _Pragma("unroll")
     for (int i = 0; i < N; ++i) {
-        atol[i] = P::lit(Problem::atol(i));
         y[i] = P::lit(Problem::y0(i));
     }
 
-    T t = zero;
+    T t = P::lit(0.0);
     T h = P::lit(Problem::kH0);
     int32_t acc = 0;
     int32_t rej = 0;
     int8_t status = 1;  // STALL unless t >= t_end or failure occurs
 
     for (int step = 0; step < Problem::kMaxSteps; ++step) {
+        const T t_end = P::lit(Problem::kTEnd);
         if (P::ge(t, t_end)) {
             status = 0;
             break;
@@ -387,7 +373,7 @@ __device__ __forceinline__ void stiff_ode_cell(
 
         T M[N][N];
         Problem::template neg_jac<P>(rates, y, M);
-        T gh_inv = P::rcp(P::mul(gamma, h));
+        T gh_inv = P::rcp(P::mul(P::lit(kRodas5pGamma), h));
         _Pragma("unroll")
         for (int i = 0; i < N; ++i) {
             M[i][i] = P::add(M[i][i], gh_inv);
@@ -479,20 +465,21 @@ __device__ __forceinline__ void stiff_ode_cell(
             break;
         }
 
-        T s2 = zero;
+        T s2 = P::lit(0.0);
+        const T rtol = P::lit(Problem::kRtol);
         _Pragma("unroll")
         for (int i = 0; i < N; ++i) {
-            T sc = P::fma(rtol, P::max_val(P::abs(y[i]), P::abs(yn[i])), atol[i]);
+            T sc = P::fma(rtol, P::max_val(P::abs(y[i]), P::abs(yn[i])), P::lit(Problem::atol(i)));
             T q = P::div(k7[i], sc);
             s2 = P::add(s2, P::sqr(q));
         }
-        T err = P::sqrt(P::mul(s2, inv_n));
+        T err = P::sqrt(P::mul(s2, P::lit(1.0 / static_cast<double>(N))));
         if (!P::is_finite(err)) {
             status = 2;
             break;
         }
 
-        const bool accepted = P::le(err, one);
+        const bool accepted = P::le(err, P::lit(1.0));
         if (accepted) {
             t = P::add(t, h);
             _Pragma("unroll")
@@ -502,19 +489,19 @@ __device__ __forceinline__ void stiff_ode_cell(
             ++rej;
         }
         T fac;
-        if (accepted && P::le(err, err_lo)) {
-            fac = fac_max_acc;
-        } else if (!accepted && P::ge(err, err_hi)) {
-            fac = fac_min_rej;
+        if (accepted && P::le(err, P::lit(1.89e-4))) {
+            fac = P::lit(6.0);
+        } else if (!accepted && P::ge(err, P::lit(59049.0))) {
+            fac = P::lit(0.1);
         } else {
-            T raw = P::div(safety, policies::policy_fifth_root<P>(err));
-            fac = accepted ? P::min_val(fac_max_acc, P::max_val(fac_min_acc, raw))
-                           : P::max_val(fac_min_rej, P::min_val(fac_max_rej, raw));
+            T raw = P::div(P::lit(0.9), policies::policy_fifth_root<P>(err));
+            fac = accepted ? P::min_val(P::lit(6.0), P::max_val(P::lit(0.2), raw))
+                           : P::max_val(P::lit(0.1), P::min_val(P::lit(0.5), raw));
         }
         h = P::mul(h, fac);
     }
 
-    if (status == 1 && P::ge(t, t_end)) status = 0;
+    if (status == 1 && P::ge(t, P::lit(Problem::kTEnd))) status = 0;
 
     StiffCellResult res{};
     _Pragma("unroll")
