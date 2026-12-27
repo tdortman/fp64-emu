@@ -338,21 +338,82 @@ inline constexpr uint64_t kExactM0 = 0xb187a9f1ce499b00ULL;
 inline constexpr uint64_t kExactM1 = 0x824ee4fce3012e0cULL;
 inline constexpr uint64_t kExactM2 = 0x000000000010e1efULL;
 
-// Sentinel for cell_max_exp forcing exact Kulisch re-evaluation in gemm_exact_tc.
-inline constexpr int32_t kForceExactSentinel = 0x3FFFFFFF;
+// 32-bit unsigned directed-upward floating-point error bound for exact_dd_certificate_ok:
+//   - kErrZero (0u): exact zero rounding error
+//   - kErrSentinel (0xFFFFFFFFu): +Inf (forces exact Kulisch re-evaluation)
+//   - Otherwise: bits 31..20 hold biased exponent (bias 2048, range [-2047, +2046]),
+//     bits 19..0 hold 20-bit fraction m, representing E = ((1<<20)|m) * 2^(exp - 20) in [2^exp, 2^(exp+1)).
+inline constexpr uint32_t kErrZero = 0u;
+inline constexpr uint32_t kErrSentinel = 0xFFFFFFFFu;
+inline constexpr int32_t kErrBias = 2048;
 
-// Exact Kulisch superaccumulator geometry: covers full IEEE-754 double product exponent span
-// [-2252, +2048] plus >= 28 bits of carry headroom (K up to 2^28) in 138 radix-2^32 signed limbs.
-inline constexpr int kKulischBitBase = -2272;
-inline constexpr int kKulischBuckets = 138;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr uint32_t err_bound_pow2(int32_t p) noexcept {
+    if (p > 2046) return kErrSentinel;
+    if (p < -2047) p = -2047;
+    return static_cast<uint32_t>(p + kErrBias) << 20;
+}
 
-#if defined(__CUDACC__) || defined(__CUDA__)
+// Strict upper bound on E(a) + E(b) with zero FP64 SASS:
+//   - d == 0: sum = sa + sb in [2^21, 2^22 - 2]; ceil(sum/2) * 2^(ea+1-20) >= E(a) + E(b).
+//   - 1 <= d <= 20: sum = sa + ceil(sb / 2^d) >= sa + sb / 2^d, then rounded up if >= 2^21.
+//   - d > 20: 0 < sb / 2^d < 1, so sum = sa + 1 > sa + sb / 2^d.
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE constexpr uint32_t
+add_err_bound_up(uint32_t a, uint32_t b) noexcept {
+    if (a == kErrZero) return b;
+    if (b == kErrZero) return a;
+    if (a == kErrSentinel || b == kErrSentinel) return kErrSentinel;
+    if (a < b) {
+        const uint32_t tmp = a;
+        a = b;
+        b = tmp;
+    }
+    const int32_t ea = static_cast<int32_t>(a >> 20) - kErrBias;
+    const int32_t eb = static_cast<int32_t>(b >> 20) - kErrBias;
+    const int32_t d = ea - eb;
+    const uint32_t sa = (1u << 20) | (a & 0xFFFFFu);
+    const uint32_t sb = (1u << 20) | (b & 0xFFFFFu);
+    uint32_t sum = 0u;
+    if (d == 0) {
+        sum = sa + sb;
+    } else if (d <= 20) {
+        const uint32_t q = sb >> d;
+        const uint32_t rem = sb & ((1u << d) - 1u);
+        sum = sa + q + (rem != 0u ? 1u : 0u);
+    } else {
+        sum = sa + 1u;
+    }
+    int32_t res_e = ea;
+    uint32_t res_sig = sum;
+    if (res_sig >= (1u << 21)) {
+        res_sig = (res_sig + 1u) >> 1;
+        ++res_e;
+        if (res_e > 2046) return kErrSentinel;
+    }
+    return (static_cast<uint32_t>(res_e + kErrBias) << 20) | (res_sig & 0xFFFFFu);
+}
+
+// Add upper bound on |fl_rne(x + y) - (x + y)| for finite operands x, y given r = fl_rne(x + y).
+// In IEEE-754 binary64 RNE, fl(x + y) == 0 iff x + y == 0 exactly (zero error); otherwise
+// |fl(x + y) - (x + y)| <= 0.5 * ulp(r) <= 2^(max(exp_true(r), -1022) - 53).
+// Accounts for the exact ufp64 carry state |r.m| == 2^61, whose true exponent is r.exp + 1.
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t add_half_ulp_err_up(
+    uint32_t eb, ufp64 r
+) noexcept {
+    if (eb == kErrSentinel) return kErrSentinel;
+    if (!(r.exp < ::fp64_emu::detail::unpacked::kInf)) return kErrSentinel;
+    if (r.exp == -::fp64_emu::detail::unpacked::kInf) return eb;
+    constexpr int64_t kTwo = 2LL * ::fp64_emu::detail::unpacked::kOne;
+    const int32_t carry = (r.m == kTwo || r.m == -kTwo) ? 1 : 0;
+    const int32_t er = static_cast<int32_t>(r.exp) + carry;
+    const int32_t e_eff = (er > -1022) ? er : -1022;
+    return add_err_bound_up(eb, err_bound_pow2(e_eff - 53));
+}
 
 // Extract unbiased exponent and exact signed 53-bit significand (in [2^52, 2^53) or 0) without
 // emitting any FP64 SASS instructions. Returns false if NaN or Inf.
-FP64_EMU_DEVICE bool
+FP64_EMU_HOST_DEVICE bool
 decompose_double_exact(double val, int32_t& exp_out, int64_t& sig53_out) noexcept {
-    const uint64_t bits = static_cast<uint64_t>(__double_as_longlong(val));
+    const uint64_t bits = ::fp64_emu::detail::unpacked::double_to_u64(val);
     const uint32_t exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
     const uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
     const bool neg = (bits >> 63) != 0ULL;
@@ -368,7 +429,7 @@ decompose_double_exact(double val, int32_t& exp_out, int64_t& sig53_out) noexcep
             return true;
         }
         // Subnormal: normalize so leading bit is at bit 52.
-        const int lz = __clzll(static_cast<long long>(frac)) - 11;
+        const int lz = ::fp64_emu::detail::ptx::clz64(frac) - 11;
         const uint64_t mag = frac << lz;
         exp_out = -1022 - lz;
         sig53_out = neg ? -static_cast<int64_t>(mag) : static_cast<int64_t>(mag);
@@ -379,6 +440,91 @@ decompose_double_exact(double val, int32_t& exp_out, int64_t& sig53_out) noexcep
     sig53_out = neg ? -static_cast<int64_t>(mag) : static_cast<int64_t>(mag);
     return true;
 }
+
+// Exact error-free TwoProd in ufp64 (zero FP64 SASS), safe for Inf/NaN.
+FP64_EMU_HOST_DEVICE void two_prod_pure(ufp64 a, ufp64 b, ufp64& p, ufp64& e) noexcept {
+    p = mul(a, b);
+    if (!(p.exp < ::fp64_emu::detail::unpacked::kInf) ||
+        !(p.exp > -::fp64_emu::detail::unpacked::kInf)) {
+        e = ufp64::from_raw(
+            ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
+        );
+        return;
+    }
+    e = fma(a, b, -p);
+}
+
+// Knuth error-free TwoSum in ufp64 (zero FP64 SASS), safe for Inf/NaN.
+FP64_EMU_HOST_DEVICE void two_sum_pure(ufp64 a, ufp64 b, ufp64& s, ufp64& e) noexcept {
+    s = add(a, b);
+    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf) ||
+        !(a.exp < ::fp64_emu::detail::unpacked::kInf) ||
+        !(b.exp < ::fp64_emu::detail::unpacked::kInf)) {
+        e = ufp64::from_raw(
+            ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
+        );
+        return;
+    }
+    const ufp64 bb = sub(s, a);
+    e = add(sub(a, sub(s, bb)), sub(b, bb));
+}
+
+// Sound exactness certificate for a double-double (hi, lo) with total directed-upward error bound
+// |S_exact - (hi + lo)| <= E(cell_err).
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool
+exact_dd_certificate_ok(ufp64 hi, ufp64 lo, uint32_t cell_err, double& out_val) noexcept {
+    if (cell_err == kErrSentinel) return false;
+    if (!(hi.exp < 1019.0f) || !(lo.exp < 1019.0f)) return false;
+
+    ufp64 s, r;
+    two_sum_pure(hi, lo, s, r);
+    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
+
+    if (s.exp == -::fp64_emu::detail::unpacked::kInf) {
+        if (cell_err == kErrZero) {
+            out_val = 0.0;
+            return true;
+        }
+        return false;
+    }
+
+    constexpr int64_t kOne = ::fp64_emu::detail::unpacked::kOne;
+    constexpr int64_t kTwo = 2LL * kOne;
+    const bool carry_pow2 = (s.m == kTwo || s.m == -kTwo);
+    const int32_t s_exp = static_cast<int32_t>(s.exp) + (carry_pow2 ? 1 : 0);
+    if (s_exp < -960 || s_exp > 1020) return false;
+
+    if (cell_err == kErrZero) {
+        out_val = static_cast<double>(s);
+        return true;
+    }
+
+    const int32_t eb_exp = static_cast<int32_t>(cell_err >> 20) - kErrBias;
+    const bool is_pow2 = carry_pow2 || (s.m == kOne || s.m == -kOne);
+    const int32_t h_min_exp = is_pow2 ? (s_exp - 54) : (s_exp - 53);
+    if (eb_exp >= h_min_exp) return false;
+
+    if (r.exp != -::fp64_emu::detail::unpacked::kInf) {
+        const bool opp_sign = ((s.m ^ r.m) < 0LL);
+        const int32_t h_dir_exp = (opp_sign && is_pow2) ? (s_exp - 54) : (s_exp - 53);
+        const ufp64 half_ulp = ufp64::from_raw(kOne, static_cast<float>(h_dir_exp));
+        const ufp64 abs_r = ufp64::from_raw(r.m < 0LL ? -r.m : r.m, r.exp);
+        const ufp64 dist = sub(half_ulp, abs_r);
+        if (dist.m <= 0LL || dist.exp == -::fp64_emu::detail::unpacked::kInf ||
+            eb_exp + 2 > static_cast<int32_t>(dist.exp)) {
+            return false;
+        }
+    }
+    out_val = static_cast<double>(s);
+    return true;
+}
+
+// Exact Kulisch superaccumulator geometry: covers full IEEE-754 double product exponent span
+// [-2252, +2048] plus >= 28 bits of carry headroom (K up to 2^28) in 138 radix-2^32 signed limbs.
+inline constexpr int kKulischBitBase = -2272;
+inline constexpr int kKulischBuckets = 138;
+
+#if defined(__CUDACC__) || defined(__CUDA__)
 
 // Fast exponent extraction for max-exponent scans (returns kEmptyExponent for zero, NaN, or Inf).
 FP64_EMU_DEVICE int32_t extract_finite_exp(double val) noexcept {
@@ -425,34 +571,6 @@ FP64_EMU_DEVICE void to_balanced9(
     bal_lo = static_cast<uint32_t>(bal);
     bal_hi = static_cast<uint32_t>(bal >> 32);
     b8 = q_hi + static_cast<int32_t>(carry);
-}
-
-// Exact error-free TwoProd in ufp64 (zero FP64 SASS), safe for Inf/NaN.
-FP64_EMU_DEVICE void two_prod_pure(ufp64 a, ufp64 b, ufp64& p, ufp64& e) noexcept {
-    p = mul(a, b);
-    if (!(p.exp < ::fp64_emu::detail::unpacked::kInf) ||
-        !(p.exp > -::fp64_emu::detail::unpacked::kInf)) {
-        e = ufp64::from_raw(
-            ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
-        );
-        return;
-    }
-    e = fma(a, b, -p);
-}
-
-// Knuth error-free TwoSum in ufp64 (zero FP64 SASS), safe for Inf/NaN.
-FP64_EMU_DEVICE void two_sum_pure(ufp64 a, ufp64 b, ufp64& s, ufp64& e) noexcept {
-    s = add(a, b);
-    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf) ||
-        !(a.exp < ::fp64_emu::detail::unpacked::kInf) ||
-        !(b.exp < ::fp64_emu::detail::unpacked::kInf)) {
-        e = ufp64::from_raw(
-            ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
-        );
-        return;
-    }
-    const ufp64 bb = sub(s, a);
-    e = add(sub(a, sub(s, bb)), sub(b, bb));
 }
 
 // Round normalized (neg, exp_true, top64 with bit 63 == 1, tail_sticky) ONCE to IEEE-754 binary64
@@ -720,6 +838,10 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double pack_u148_to_double_rne(
 
 // Convert exact 148-bit CRT integer * 2^exp_scale to a valid 106-bit ufp64 double-double
 // (respecting IEEE-754 normal/subnormal/overflow range on out_hi/out_lo).
+// Error bound derivation: top64 (bits 127..64) and top 42 bits of next64 (bits 63..22) are
+// represented identically by out_hi + out_lo (total 106 bits). The discarded tail (bottom 22 bits
+// of next64 plus any bits below next64) has magnitude strictly < 2^22 * 2^(exp_total - 127)
+// = 2^(exp_total - 105).
 FP64_EMU_DEVICE void u148_to_ufp64_dd(
     uint64_t c0,
     uint64_t c1,
@@ -728,13 +850,13 @@ FP64_EMU_DEVICE void u148_to_ufp64_dd(
     int32_t exp_scale,
     ufp64& out_hi,
     ufp64& out_lo,
-    int32_t& band_exp_out
+    uint32_t& band_err_out
 ) noexcept {
     const ufp64 kZero =
         ufp64::from_raw(::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf);
     out_hi = kZero;
     out_lo = kZero;
-    band_exp_out = kEmptyExponent;
+    band_err_out = kErrZero;
 
     uint64_t top64 = 0ULL;
     uint64_t next64 = 0ULL;
@@ -745,13 +867,11 @@ FP64_EMU_DEVICE void u148_to_ufp64_dd(
     }
 
     const int32_t exp_total = exp_c + exp_scale;
-    band_exp_out = exp_total;
 
-    // Subnormal or overflow: pack out_hi with exact IEEE-754 rounding so ufp64 invariants
-    // hold.
-    if (exp_total < -1022 || exp_total > 1022) {
+    // Subnormal or near-overflow: pack out_hi with exact IEEE-754 rounding and force Kulisch.
+    if (exp_total < -1022 || exp_total > 1018) {
         out_hi = ufp64{round_top64_to_double_rne(neg, exp_total, top64, tail_sticky)};
-        band_exp_out = kForceExactSentinel;
+        band_err_out = kErrSentinel;
         return;
     }
 
@@ -770,16 +890,17 @@ FP64_EMU_DEVICE void u148_to_ufp64_dd(
             ++exp_hi;
         }
     }
-    if (exp_hi > 1023) {
+    if (exp_hi > 1018) {
         out_hi = ufp64::from_raw(
             neg ? -::fp64_emu::detail::unpacked::kOne : ::fp64_emu::detail::unpacked::kOne,
             ::fp64_emu::detail::unpacked::kInf
         );
-        band_exp_out = kForceExactSentinel;
+        band_err_out = kErrSentinel;
         return;
     }
     const int64_t hi_m = neg ? -static_cast<int64_t>(hi53 << 8) : static_cast<int64_t>(hi53 << 8);
     out_hi = ufp64::from_raw(hi_m, static_cast<float>(exp_hi));
+    band_err_out = err_bound_pow2(exp_total - 105);
     if (lo_s != 0LL) {
         const bool lo_neg = neg ^ (lo_s < 0);
         const uint64_t lo_abs =
@@ -793,62 +914,19 @@ FP64_EMU_DEVICE void u148_to_ufp64_dd(
                 static_cast<float>(lo_exp)
             );
         } else {
-            band_exp_out = kForceExactSentinel;
+            band_err_out = kErrSentinel;
         }
     }
 }
 
-// Check if 106-bit DD (hi, lo) with max term exponent cell_max_exp is mathematically guaranteed
-// to round to the exact IEEE-754 double fl(A * B).
-FP64_EMU_NODISCARD FP64_EMU_DEVICE bool
-exact_dd_certificate_ok(ufp64 hi, ufp64 lo, int32_t cell_max_exp, int K, double& out_val) noexcept {
-    if (cell_max_exp == kForceExactSentinel) return false;
-    if (!(hi.exp < ::fp64_emu::detail::unpacked::kInf) ||
-        !(lo.exp < ::fp64_emu::detail::unpacked::kInf)) {
-        return false;
-    }
-    ufp64 s, r;
-    two_sum_pure(hi, lo, s, r);
-    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
-
-    if (s.exp == -::fp64_emu::detail::unpacked::kInf) {
-        if (cell_max_exp == kEmptyExponent) {
-            out_val = 0.0;
-            return true;
-        }
-        // Cancellation to zero from nonzero terms -> re-evaluate exactly.
-        return false;
-    }
-
-    const int32_t s_exp = static_cast<int32_t>(s.exp);
-    if (s_exp < -1018 || s_exp > 1020) return false;
-
-    const int32_t k_bits = 32 - __clz(K > 0 ? K : 1);
-    const int32_t err_exp =
-        cell_max_exp - 101 + k_bits;  // conservative >= max_exp - 105 + log2(16*K)
-    if (err_exp > s_exp - 56) return false;
-
-    // Distance from s + r to the rounding midpoint in the direction of r.
-    const bool r_zero = (r.exp == -::fp64_emu::detail::unpacked::kInf);
-    if (!r_zero) {
-        const bool opp_sign = ((s.m ^ r.m) < 0LL);
-        const bool is_pow2 =
-            (s.m == ::fp64_emu::detail::unpacked::kOne ||
-             s.m == -::fp64_emu::detail::unpacked::kOne);
-        const int32_t half_ulp_exp = (opp_sign && is_pow2) ? (s_exp - 54) : (s_exp - 53);
-        const ufp64 half_ulp =
-            ufp64::from_raw(::fp64_emu::detail::unpacked::kOne, static_cast<float>(half_ulp_exp));
-        const ufp64 abs_r = ufp64::from_raw(r.m < 0LL ? -r.m : r.m, r.exp);
-        const ufp64 dist = sub(half_ulp, abs_r);
-        if (dist.m <= 0LL || dist.exp == -::fp64_emu::detail::unpacked::kInf ||
-            static_cast<int32_t>(dist.exp) <= err_exp + 2) {
-            return false;
-        }
-    }
-    out_val = static_cast<double>(s);
-    return true;
-}
-
+// Check if 106-bit DD (hi, lo) with sound running error bound |(hi + lo) - S_exact| <= E(cell_err)
+// is mathematically guaranteed to round to the exact IEEE-754 binary64 RNE value fl(A * B).
+//
+// Derivation:
+//   1. Requiring hi.exp < 1019 and lo.exp < 1019 guarantees Knuth TwoSum (hi, lo) -> (s, r)
+//      cannot overflow, so s + r == hi + lo identically (Boldo-Graillat-Muller holds under
+//      gradual underflow). Hence S_exact = s + r + delta with |delta| <= E(cell_err).
+//   2. If s == 0, then hi + lo == 0 (IEEE-754 RNE add produces 0 iff exact sum is 0); thus
 #endif  // defined(__CUDACC__) || defined(__CUDA__)
 
 }  // namespace detail

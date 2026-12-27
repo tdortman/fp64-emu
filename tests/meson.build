@@ -105,6 +105,24 @@ if cublas_lib.found()
     test('dgemm-tc', test_dgemm_tc, protocol: 'gtest')
     sass_targets += [test_dgemm_tc]
 
+    dgemm_oracle_harness = executable(
+        'dgemm-oracle-harness',
+        'dgemm_oracle_harness.cu',
+        dependencies: [
+            fp64_emu_dep,
+            cccl_dep,
+            cublas_dep,
+        ],
+        cuda_args: cuda_args,
+        install: false,
+    )
+    test(
+        'verify-dgemm-oracle',
+        uv,
+        args: ['run', '--script', files('verify_dgemm_oracle.py'), dgemm_oracle_harness],
+        timeout: 120,
+    )
+
     test_multi_gpu = executable(
         'test-multi-gpu',
         'test_multi_gpu.cu',

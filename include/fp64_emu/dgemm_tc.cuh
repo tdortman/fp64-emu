@@ -6,10 +6,12 @@
 // Provides 100% bit-reproducible, zero-FP64-SASS exact Tensor-Core DGEMM entry points:
 //
 //   - gemm_exact_tc: Exact fl(A * B) (correctly rounded to nearest-even IEEE-754 double,
-//     0 ULP across ties, subnormals, and catastrophic cancellation), using exact 148-bit CRT
-//     reconstruction on the single-band hot path, a rigorous DD error certificate, and a
-//     warp-cooperative 138-limb exact Kulisch superaccumulator fallback for any multi-band or
-//     outlier cell whose error bound could cross a rounding midpoint.
+//     0 ULP across ties, subnormals, and catastrophic cancellation when alpha == 1 and beta == 0),
+//     using exact 148-bit CRT reconstruction on the single-band hot path, a sound running
+//     directed-upward DD error certificate, and a warp-cooperative 138-limb exact Kulisch
+//     superaccumulator fallback for any multi-band or outlier cell whose error bound could cross
+//     a rounding midpoint. When alpha != 1 or beta != 0, C = fma(beta, C, mul(fl(A * B), alpha))
+//     incurs those extra IEEE-754 roundings, and alpha == 0 with a non-finite product gives NaN.
 //   - gemm_exact_kulisch_ref: Standalone exact Kulisch GPU reference for fl(A * B).
 
 #include <fp64_emu/detail/dgemm_tc/crt.cuh>

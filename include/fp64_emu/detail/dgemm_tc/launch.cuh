@@ -561,7 +561,7 @@ inline void launch_banded_tc_gemm(
                     )),
                     cuda::block_dims<128>()
                 );
-                int32_t* d_max_exp_ptr = ExactMode ? work.cell_max_exponent.data() : nullptr;
+                uint32_t* d_err_ptr = ExactMode ? work.cell_error_bound.data() : nullptr;
                 int* d_flag_cnt_ptr = ExactMode ? work.exact_fallback_count.data() : nullptr;
                 int64_t* d_flag_cells_ptr = ExactMode ? work.exact_fallback_cells.data() : nullptr;
                 if (last_band) {
@@ -592,7 +592,7 @@ inline void launch_banded_tc_gemm(
                         work.accum_hi_exponent.data(),
                         work.accum_lo_mantissa.data(),
                         work.accum_lo_exponent.data(),
-                        d_max_exp_ptr,
+                        d_err_ptr,
                         d_flag_cnt_ptr,
                         d_flag_cells_ptr,
                         d_c,
@@ -630,7 +630,7 @@ inline void launch_banded_tc_gemm(
                         work.accum_hi_exponent.data(),
                         work.accum_lo_mantissa.data(),
                         work.accum_lo_exponent.data(),
-                        d_max_exp_ptr,
+                        d_err_ptr,
                         d_flag_cnt_ptr,
                         d_flag_cells_ptr,
                         d_c,
@@ -767,7 +767,7 @@ inline void launch_banded_tc_gemm(
                 ),
                 cuda::block_dims<256>()
             );
-            int32_t* d_max_exp_ptr = ExactMode ? work.cell_max_exponent.data() : nullptr;
+            uint32_t* d_err_ptr = ExactMode ? work.cell_error_bound.data() : nullptr;
             int* d_flag_cnt_ptr = ExactMode ? work.exact_fallback_count.data() : nullptr;
             int64_t* d_flag_cells_ptr = ExactMode ? work.exact_fallback_cells.data() : nullptr;
             if (last_band) {
@@ -794,7 +794,7 @@ inline void launch_banded_tc_gemm(
                     work.accum_hi_exponent.data(),
                     work.accum_lo_mantissa.data(),
                     work.accum_lo_exponent.data(),
-                    d_max_exp_ptr,
+                    d_err_ptr,
                     d_flag_cnt_ptr,
                     d_flag_cells_ptr,
                     d_c,
@@ -829,7 +829,7 @@ inline void launch_banded_tc_gemm(
                     work.accum_hi_exponent.data(),
                     work.accum_lo_mantissa.data(),
                     work.accum_lo_exponent.data(),
-                    d_max_exp_ptr,
+                    d_err_ptr,
                     d_flag_cnt_ptr,
                     d_flag_cells_ptr,
                     d_c,
@@ -846,7 +846,7 @@ inline void launch_banded_tc_gemm(
     // Finalize C = alpha * (acc_hi + acc_lo) + beta * C (skipped if fused into last residual).
     if (!finalized) {
         const int64_t total_c = static_cast<int64_t>(M) * static_cast<int64_t>(N);
-        int32_t* d_max_exp_ptr = ExactMode ? work.cell_max_exponent.data() : nullptr;
+        uint32_t* d_err_ptr = ExactMode ? work.cell_error_bound.data() : nullptr;
         int* d_flag_cnt_ptr = ExactMode ? work.exact_fallback_count.data() : nullptr;
         int64_t* d_flag_cells_ptr = ExactMode ? work.exact_fallback_cells.data() : nullptr;
         cuda::launch(
@@ -857,14 +857,13 @@ inline void launch_banded_tc_gemm(
             work.accum_hi_exponent.data(),
             work.accum_lo_mantissa.data(),
             work.accum_lo_exponent.data(),
-            d_max_exp_ptr,
+            d_err_ptr,
             d_flag_cnt_ptr,
             d_flag_cells_ptr,
             true,
             d_c,
             total_c,
             N,
-            K,
             sym_out,
             alpha,
             alpha != 1.0,

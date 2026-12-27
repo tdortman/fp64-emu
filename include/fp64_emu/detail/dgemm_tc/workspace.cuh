@@ -46,7 +46,7 @@ struct workspace {
     cuda::device_buffer<double> inline_outlier_a_values;
     cuda::device_buffer<int> inline_outlier_b_cols;
     cuda::device_buffer<double> inline_outlier_b_values;
-    cuda::device_buffer<int32_t> cell_max_exponent;
+    cuda::device_buffer<uint32_t> cell_error_bound;
     cuda::device_buffer<int> exact_fallback_count;
     cuda::device_buffer<int64_t> exact_fallback_cells;
 
@@ -260,8 +260,8 @@ struct workspace {
                   cuda::no_init
               )
           ),
-          cell_max_exponent(
-              cuda::make_buffer<int32_t>(
+          cell_error_bound(
+              cuda::make_buffer<uint32_t>(
                   stream,
                   cuda::device_default_memory_pool(device),
                   0,
@@ -346,7 +346,7 @@ struct workspace {
             }
         };
         const std::size_t mn = static_cast<std::size_t>(M) * static_cast<std::size_t>(N);
-        grow(cell_max_exponent, mn);
+        grow(cell_error_bound, mn);
         grow(exact_fallback_count, 1u);
         grow(exact_fallback_cells, mn);
     }

@@ -9,24 +9,49 @@ namespace fp64_emu::dgemm_tc::detail {
 
 #if defined(__CUDACC__) || defined(__CUDA__)
 
-FP64_EMU_DEVICE void
-update_cell_max_product_exponent(double a_value, double b_value, int32_t& cell_max_exp) noexcept {
-    int32_t exp_a = kEmptyExponent, exp_b = kEmptyExponent;
-    int64_t sa = 0, sb = 0;
-    const bool a_is_finite = decompose_double_exact(a_value, exp_a, sa);
-    const bool b_is_finite = decompose_double_exact(b_value, exp_b, sb);
-    if (!a_is_finite || !b_is_finite) {
-        cell_max_exp = kForceExactSentinel;
-        return;
+// Accumulate one outlier product a_value * b_value into DD (hi, lo) and, when TrackExact,
+// update the rigorous running upper bound `cell_err` on |(hi + lo) - S_exact|:
+//   - Requiring -940 <= exp_a + exp_b + 1 <= 940 guarantees a*b has lowest bit >= 2^-1045 > 2^-1074
+//     and does not overflow, so two_prod_pure(a, b) is exact (0 error).
+//   - Requiring hi.exp < 1018 and lo.exp < 1018 guarantees two_sum_pure(hi, prod) cannot overflow
+//     (0 error).
+//   - The only rounding errors are delta = fl(err + prod_err) and lo = fl(lo + delta), each bounded
+//     by 0.5 * ulp(result) via add_half_ulp_err_up.
+template <bool TrackExact>
+FP64_EMU_DEVICE void accumulate_outlier_term(
+    double a_value,
+    double b_value,
+    ufp64& hi,
+    ufp64& lo,
+    uint32_t& cell_err
+) noexcept {
+    if constexpr (TrackExact) {
+        int32_t exp_a = kEmptyExponent, exp_b = kEmptyExponent;
+        int64_t sa = 0, sb = 0;
+        const bool a_is_finite = decompose_double_exact(a_value, exp_a, sa);
+        const bool b_is_finite = decompose_double_exact(b_value, exp_b, sb);
+        if (!a_is_finite || !b_is_finite || !(hi.exp < 1018.0f) || !(lo.exp < 1018.0f)) {
+            cell_err = kErrSentinel;
+        } else if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) {
+            return;
+        } else {
+            const int32_t product_exp = exp_a + exp_b + 1;
+            if (product_exp < -940 || product_exp > 940) {
+                cell_err = kErrSentinel;
+            }
+        }
     }
-    if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) return;
-    const int32_t product_exp = exp_a + exp_b + 1;
-    if (product_exp < -940 || product_exp > 940) {
-        cell_max_exp = kForceExactSentinel;
-        return;
-    }
-    if (cell_max_exp != kForceExactSentinel && product_exp > cell_max_exp) {
-        cell_max_exp = product_exp;
+    ufp64 prod, prod_err, err;
+    two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
+    two_sum_pure(hi, prod, hi, err);
+    const ufp64 delta = add(err, prod_err);
+    lo = add(lo, delta);
+    if constexpr (TrackExact) {
+        cell_err = add_half_ulp_err_up(cell_err, delta);
+        cell_err = add_half_ulp_err_up(cell_err, lo);
+        if (!(hi.exp < 1018.0f) || !(lo.exp < 1018.0f)) {
+            cell_err = kErrSentinel;
+        }
     }
 }
 
@@ -49,7 +74,7 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
     const double* __restrict__ fast_b_vals,
     ufp64& hi,
     ufp64& lo,
-    int32_t& cell_max_exp
+    uint32_t& cell_err
 ) noexcept {
     const int64_t a_base = static_cast<int64_t>(i) * kInlineOutlierCapacity;
     for (int p = 0; p < row_cnt; ++p) {
@@ -57,13 +82,7 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
         const double a_value = fast_a_vals[a_base + p];
         const double b_value = TransB ? B[static_cast<int64_t>(j) * static_cast<int64_t>(K) + k]
                                       : B[static_cast<int64_t>(k) * static_cast<int64_t>(N) + j];
-        if constexpr (TrackExact) {
-            update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
-        }
-        ufp64 prod, prod_err, err;
-        two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
-        two_sum_pure(hi, prod, hi, err);
-        lo = add(lo, add(err, prod_err));
+        accumulate_outlier_term<TrackExact>(a_value, b_value, hi, lo, cell_err);
     }
 
     if (col_cnt > 0) {
@@ -83,13 +102,7 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
                                                     kOutlierExponentThreshold) ||
                         (e == kEmptyExponent && b_nonfin));
             if (in_a_tc) {
-                if constexpr (TrackExact) {
-                    update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
-                }
-                ufp64 prod, prod_err, err;
-                two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
-                two_sum_pure(hi, prod, hi, err);
-                lo = add(lo, add(err, prod_err));
+                accumulate_outlier_term<TrackExact>(a_value, b_value, hi, lo, cell_err);
             }
         }
     }
@@ -122,7 +135,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
     float* __restrict__ acc_hi_e,
     int64_t* __restrict__ acc_lo_m,
     float* __restrict__ acc_lo_e,
-    int32_t* __restrict__ cell_max_exp_buf,
+    uint32_t* __restrict__ cell_err_buf,
     int* __restrict__ flag_cnt,
     int64_t* __restrict__ flag_cells,
     double* __restrict__ C,
@@ -172,28 +185,34 @@ __global__ void crt_reconstruct_accumulate_kernel(
     }
 
     ufp64 val_hi, val_lo;
-    int32_t band_exp = kEmptyExponent;
-    u148_to_ufp64_dd(c0, c1, c2, c_neg, exp_scale, val_hi, val_lo, band_exp);
+    uint32_t band_err = kErrZero;
+    u148_to_ufp64_dd(c0, c1, c2, c_neg, exp_scale, val_hi, val_lo, band_err);
 
     ufp64 hi, lo;
-    int32_t cell_max_exp = kEmptyExponent;
+    uint32_t cell_err = kErrZero;
     if (first_band) {
         hi = val_hi;
         lo = val_lo;
-        cell_max_exp = band_exp;
+        cell_err = band_err;
     } else {
         const ufp64 prev_hi = ufp64::from_raw(acc_hi_m[out_idx], acc_hi_e[out_idx]);
         const ufp64 prev_lo = ufp64::from_raw(acc_lo_m[out_idx], acc_lo_e[out_idx]);
         ufp64 s, e;
         two_sum_pure(prev_hi, val_hi, s, e);
-        const ufp64 new_lo = add(add(prev_lo, val_lo), e);
+        const ufp64 t1 = add(prev_lo, val_lo);
+        const ufp64 new_lo = add(t1, e);
         two_sum_pure(s, new_lo, hi, lo);
         if constexpr (ExactMode) {
-            cell_max_exp = cell_max_exp_buf[out_idx];
-            if (band_exp == kForceExactSentinel || cell_max_exp == kForceExactSentinel) {
-                cell_max_exp = kForceExactSentinel;
-            } else if (band_exp > cell_max_exp) {
-                cell_max_exp = band_exp;
+            cell_err = add_err_bound_up(cell_err_buf[out_idx], band_err);
+            if (!(prev_hi.exp < 1018.0f) || !(val_hi.exp < 1018.0f) ||
+                !(prev_lo.exp < 1018.0f) || !(val_lo.exp < 1018.0f)) {
+                cell_err = kErrSentinel;
+            }
+            cell_err = add_half_ulp_err_up(cell_err, t1);
+            cell_err = add_half_ulp_err_up(cell_err, new_lo);
+            if (!(s.exp < 1019.0f) || !(new_lo.exp < 1019.0f) || !(hi.exp < 1019.0f) ||
+                !(lo.exp < 1019.0f)) {
+                cell_err = kErrSentinel;
             }
         }
     }
@@ -216,7 +235,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
             fast_b_vals,
             hi,
             lo,
-            cell_max_exp
+            cell_err
         );
     }
 
@@ -224,7 +243,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
         if (fast_ok) {
             if constexpr (ExactMode) {
                 double dot_val = 0.0;
-                if (!exact_dd_certificate_ok(hi, lo, cell_max_exp, K, dot_val)) {
+                if (!exact_dd_certificate_ok(hi, lo, cell_err, dot_val)) {
                     const int slot = atomicAdd(flag_cnt, 1);
                     flag_cells[slot] = out_idx;
                     return;
@@ -259,7 +278,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
     acc_lo_m[out_idx] = lo.m;
     acc_lo_e[out_idx] = lo.exp;
     if constexpr (ExactMode) {
-        cell_max_exp_buf[out_idx] = cell_max_exp;
+        cell_err_buf[out_idx] = cell_err;
     }
 }
 
@@ -424,7 +443,7 @@ __global__ void accumulate_csr_outliers_kernel(
     float* __restrict__ acc_hi_e,
     int64_t* __restrict__ acc_lo_m,
     float* __restrict__ acc_lo_e,
-    int32_t* __restrict__ cell_max_exp_buf,
+    uint32_t* __restrict__ cell_err_buf,
     int* __restrict__ flag_cnt,
     int64_t* __restrict__ flag_cells,
     double* __restrict__ C,
@@ -455,7 +474,7 @@ __global__ void accumulate_csr_outliers_kernel(
                       : ufp64::from_raw(
                             ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
                         );
-    int32_t cell_max_exp = ExactMode ? cell_max_exp_buf[out_idx] : kEmptyExponent;
+    uint32_t cell_err = ExactMode ? cell_err_buf[out_idx] : kErrZero;
 
     if (a_start < a_end || b_start < b_end) {
         const double* a_row = A + static_cast<int64_t>(i) * static_cast<int64_t>(K);
@@ -465,13 +484,7 @@ __global__ void accumulate_csr_outliers_kernel(
             const double b_value = TransB
                                        ? B[static_cast<int64_t>(j) * static_cast<int64_t>(K) + k]
                                        : B[static_cast<int64_t>(k) * static_cast<int64_t>(N) + j];
-            if constexpr (ExactMode) {
-                update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
-            }
-            ufp64 prod, prod_err, err;
-            two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
-            two_sum_pure(hi, prod, hi, err);
-            lo = add(lo, add(err, prod_err));
+            accumulate_outlier_term<ExactMode>(a_value, b_value, hi, lo, cell_err);
         }
 
         if (b_start < b_end) {
@@ -492,13 +505,7 @@ __global__ void accumulate_csr_outliers_kernel(
                                                  kOutlierExponentThreshold) ||
                      (e == kEmptyExponent && b_nonfin));
                 if (in_a_tc) {
-                    if constexpr (ExactMode) {
-                        update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
-                    }
-                    ufp64 prod, prod_err, err;
-                    two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
-                    two_sum_pure(hi, prod, hi, err);
-                    lo = add(lo, add(err, prod_err));
+                    accumulate_outlier_term<ExactMode>(a_value, b_value, hi, lo, cell_err);
                 }
             }
         }
@@ -507,7 +514,7 @@ __global__ void accumulate_csr_outliers_kernel(
     if constexpr (Finalize) {
         if constexpr (ExactMode) {
             double dot_val = 0.0;
-            if (!exact_dd_certificate_ok(hi, lo, cell_max_exp, K, dot_val)) {
+            if (!exact_dd_certificate_ok(hi, lo, cell_err, dot_val)) {
                 const int slot = atomicAdd(flag_cnt, 1);
                 flag_cells[slot] = out_idx;
                 return;
@@ -543,7 +550,7 @@ __global__ void accumulate_csr_outliers_kernel(
         acc_lo_m[out_idx] = lo.m;
         acc_lo_e[out_idx] = lo.exp;
         if constexpr (ExactMode) {
-            cell_max_exp_buf[out_idx] = cell_max_exp;
+            cell_err_buf[out_idx] = cell_err;
         }
     }
 }
@@ -555,14 +562,13 @@ __global__ void finalize_output_kernel(
     const float* __restrict__ acc_hi_e,
     const int64_t* __restrict__ acc_lo_m,
     const float* __restrict__ acc_lo_e,
-    const int32_t* __restrict__ cell_max_exp_buf,
+    const uint32_t* __restrict__ cell_err_buf,
     int* __restrict__ flag_cnt,
     int64_t* __restrict__ flag_cells,
     bool has_lo,
     double* __restrict__ C,
     int64_t count,
     int N,
-    int K,
     bool sym_out,
     double alpha,
     bool has_alpha,
@@ -585,7 +591,7 @@ __global__ void finalize_output_kernel(
                  );
     if constexpr (ExactMode) {
         double dot_val = 0.0;
-        if (!exact_dd_certificate_ok(hi, lo, cell_max_exp_buf[idx], K, dot_val)) {
+        if (!exact_dd_certificate_ok(hi, lo, cell_err_buf[idx], dot_val)) {
             const int slot = atomicAdd(flag_cnt, 1);
             flag_cells[slot] = idx;
             return;

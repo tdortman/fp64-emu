@@ -878,4 +878,38 @@ TEST(DgemmTc, CoverageF4CsrOverflowSymmetricAndLargeBounds) {
     }
 }
 
+TEST(DgemmTc, RegressionOutlierCertificate) {
+    struct Case {
+        int K;
+        double s;
+        uint64_t want;
+    };
+    const std::vector<Case> cases{
+        {4096, 1.0, 0x4270000000000201ULL},
+        {4096, -1.0, 0xc270000000000201ULL},
+        {4000, 1.0, 0x4270000000000201ULL},
+        {4000, -1.0, 0xc270000000000201ULL},
+        {2500, 1.0, 0x4270000000000201ULL},
+        {2500, -1.0, 0xc270000000000201ULL},
+    };
+    for (const Case& c : cases) {
+        const int M = 2, N = 1, K = c.K;
+        std::vector<double> a(static_cast<std::size_t>(2) * K), b(K, 1.0);
+        a[0] = c.s * std::ldexp(1.0, 100);
+        b[0] = 0.0;
+        a[K] = 0.0;
+        for (int k = 1; k < K; ++k) {
+            a[k] = c.s * (k <= 1024 ? std::ldexp(1.0, 30)
+                          : k <= 2048 ? std::ldexp(1.0, -13)
+                          : k == 2049 ? std::ldexp(1.0, -13) - std::ldexp(1.0, -50)
+                                      : std::ldexp(1.0, -57));
+            a[K + k] = std::ldexp(1.0, 30);
+        }
+        auto g = run_tc_gemm<false, true>(a, b, std::vector<double>(2, 0.0), M, N, K);
+        auto r = run_exact_kulisch_gpu<false>(a, b, M, N, K);
+        EXPECT_EQ(std::bit_cast<uint64_t>(g[0]), c.want) << "K=" << K << " s=" << c.s;
+        EXPECT_EQ(std::bit_cast<uint64_t>(r[0]), c.want) << "K=" << K << " s=" << c.s;
+    }
+}
+
 }  // namespace
