@@ -79,6 +79,7 @@ Kernel select_kernel(const std::string& method) {
     if (method == "uFP64") return k_threebody_yoshida4<Unpacked<ufp64>>;
     if (method == "uFP64_native") return k_threebody_yoshida4<Unpacked<ufp64_native>>;
     if (method == "SoftFloat") return k_threebody_yoshida4<SoftFloat>;
+    if (method == "SoftFloat_Inline") return k_threebody_yoshida4<SoftFloatInline>;
     if (method == "uFP64_fast") return k_threebody_yoshida4<Unpacked<ufp64_fast>>;
     if (method == "DF64_48b") return k_threebody_yoshida4<FloatFloat>;
     if (method == "CCCL_fp32mp2_mid") return k_threebody_yoshida4<CcclFloatFloat>;
@@ -225,7 +226,7 @@ void bench_chaotic_ode(nvbench::state& state) {
     }
     const bool bit_exact = (exact == kTraj);
     if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
-         method == "uFP64_DualPipe" || method == "SoftFloat") &&
+         method == "uFP64_DualPipe" || method == "SoftFloat" || method == "SoftFloat_Inline") &&
         (flipped != 0 || !bit_exact || !(max_de < 1e-3))) {
         throw std::runtime_error(
             "chaotic_ode " + method + " failed strict check: flipped=" + std::to_string(flipped) +
@@ -265,6 +266,7 @@ NVBENCH_BENCH(bench_chaotic_ode)
             "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
+            "SoftFloat_Inline",
             "uFP64_fast",
             "DF64_48b",
             "CCCL_fp32mp2_mid",

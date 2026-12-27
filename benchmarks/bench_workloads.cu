@@ -73,18 +73,26 @@ void add_err_summary(
     verdict.set_string("value", pass ? "PASS" : "FAIL");
 }
 
+// Random outlier placement (never aligned to tile/halo geometry) across densities.
+double parse_outlier_rate(const std::string& input) {
+    if (input == "Uniform" || input == "Smooth") return 0.0;
+    if (input == "RandomOutliers_0.1%") return 0.001;
+    if (input == "RandomOutliers_1%") return 0.01;
+    if (input == "RandomOutliers_5%") return 0.05;
+    throw std::runtime_error("unknown workload Input " + input);
+}
+
 std::vector<double> make_poly_input(const std::string& input, int n) {
     std::mt19937_64 rng(123);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> dist(-0.5, 0.5);
     std::vector<double> h_in(n);
     for (int i = 0; i < n; ++i) h_in[i] = dist(rng);
-    // SparseOutliers: 1 in 640 elements (0.156%, 10% of 64-element blocks have 1 outlier).
-    if (input == "SparseOutliers") {
+    const double rate = parse_outlier_rate(input);
+    if (rate > 0.0) {
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
         for (int i = 0; i < n; ++i) {
-            if (((i / 64) % 10 == 0) && ((i % 64) == 0)) h_in[i] = 1.5;
+            if (u01(rng) < rate) h_in[i] = 1.5;
         }
-    } else if (input != "Uniform") {
-        throw std::runtime_error("unknown poly15 Input " + input);
     }
     return h_in;
 }
@@ -95,27 +103,19 @@ std::vector<double> make_stencil_input(const std::string& input, int nx, int ny,
     for (std::size_t i = 0; i < total; ++i) {
         h_in[i] = std::sin(static_cast<double>(i % 1024) * 0.01) + 1.5;
     }
-    if (input == "MixedScale") {
-        // Place a 1e6 spike at the center of every 10th 64x8 XY tile on interior Z planes so
-        // spikes never bleed into neighboring 64x8 halos.
-        const int tiles_x = (nx - 2) / 64;
+    const double rate = parse_outlier_rate(input);
+    if (rate > 0.0) {
+        std::mt19937_64 rng(456);  // NOLINT(cert-msc51-cpp)
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
         for (int z = 1; z < nz - 1; ++z) {
             for (int y = 1; y < ny - 1; ++y) {
-                int ly = (y - 1) % 8;
-                if (ly != 4) continue;
-                int by = (y - 1) / 8;
                 for (int x = 1; x < nx - 1; ++x) {
-                    int lx = (x - 1) % 64;
-                    if (lx != 32) continue;
-                    int bx = (x - 1) / 64;
-                    if ((by * tiles_x + bx) % 10 == 0) {
+                    if (u01(rng) < rate) {
                         h_in[(static_cast<std::size_t>(z) * ny + y) * nx + x] = 1e6;
                     }
                 }
             }
         }
-    } else if (input != "Smooth") {
-        throw std::runtime_error("unknown stencil27 Input " + input);
     }
     return h_in;
 }
@@ -126,16 +126,15 @@ std::vector<BodyD> make_nbody_input(const std::string& input, int n) {
     std::uniform_real_distribution<double> mass(0.5, 2.0);
     std::vector<BodyD> h_bodies(n);
     for (int i = 0; i < n; ++i) h_bodies[i] = {pos(rng), pos(rng), pos(rng), mass(rng)};
-    // SparseOutliers: 1 in 1280 bodies (0.078%, 10% of 128-body tiles have 1 heavy outlier).
-    if (input == "SparseOutliers") {
+    const double rate = parse_outlier_rate(input);
+    if (rate > 0.0) {
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
         for (int i = 0; i < n; ++i) {
-            if (i % 1280 == 640) {
+            if (u01(rng) < rate) {
                 h_bodies[i].x = 100.0;
                 h_bodies[i].m = 5.0;
             }
         }
-    } else if (input != "Uniform") {
-        throw std::runtime_error("unknown nbody Input " + input);
     }
     return h_bodies;
 }
@@ -145,12 +144,13 @@ std::vector<double> make_fir_input(const std::string& input, int n) {
     for (int i = 0; i < n + 64; ++i) {
         h_in[i] = std::sin(static_cast<double>(i) * 0.013) * 0.8 + 0.1;
     }
-    if (input == "MixedScale") {
+    const double rate = parse_outlier_rate(input);
+    if (rate > 0.0) {
+        std::mt19937_64 rng(789);  // NOLINT(cert-msc51-cpp)
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
         for (int i = 0; i < n; ++i) {
-            if (((i / 1024) % 10 == 0) && ((i % 1024) == 512)) h_in[i] = 1e6;
+            if (u01(rng) < rate) h_in[i] = 1e6;
         }
-    } else if (input != "Smooth") {
-        throw std::runtime_error("unknown fir64 Input " + input);
     }
     return h_in;
 }
@@ -160,7 +160,7 @@ std::vector<double> make_fir_input(const std::string& input, int n) {
 static void bench_poly15(nvbench::state& state) {
     const auto input = state.get_string("Input");
     const auto method = state.get_string("Method");
-    if (input == "SparseOutliers" && method == "TC_FP64_32lane") {
+    if (input != "Uniform" && method == "TC_FP64_32lane") {
         state.skip("TC-FP64 uses fixed exponent range (no runtime check)");
         return;
     }
@@ -297,7 +297,7 @@ static void bench_poly15(nvbench::state& state) {
     add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_poly15)
-    .add_string_axis("Input", {"Uniform", "SparseOutliers"})
+    .add_string_axis("Input", {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
     .add_string_axis(
         "Method",
         {
@@ -320,7 +320,7 @@ NVBENCH_BENCH(bench_poly15)
 static void bench_stencil27(nvbench::state& state) {
     const auto input = state.get_string("Input");
     const auto method = state.get_string("Method");
-    if (input == "MixedScale" && method == "TC_FP64_ZStream") {
+    if (input != "Smooth" && method == "TC_FP64_ZStream") {
         state.skip("TC-FP64 uses fixed exponent range");
         return;
     }
@@ -461,7 +461,7 @@ static void bench_stencil27(nvbench::state& state) {
     add_err_summary(state, max_rel, pass);
 }
 NVBENCH_BENCH(bench_stencil27)
-    .add_string_axis("Input", {"Smooth", "MixedScale"})
+    .add_string_axis("Input", {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
     .add_string_axis(
         "Method",
         {
@@ -656,7 +656,7 @@ static void bench_nbody(nvbench::state& state) {
     add_err_summary(state, max_bw, pass, "Max Bw (eps64)", max_pure_rel);
 }
 NVBENCH_BENCH(bench_nbody)
-    .add_string_axis("Input", {"Uniform", "SparseOutliers"})
+    .add_string_axis("Input", {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
     .add_string_axis(
         "Method",
         {
@@ -674,7 +674,7 @@ NVBENCH_BENCH(bench_nbody)
 static void bench_fir64(nvbench::state& state) {
     const auto input = state.get_string("Input");
     const auto method = state.get_string("Method");
-    if (input == "MixedScale" &&
+    if (input != "Smooth" &&
         (method == "TC_FP64_MMA_S8" || method == "Ozaki2_CRT_S8" || method == "DualPipe_TC_Nat")) {
         state.skip("fixed exponent range");
         return;
@@ -790,7 +790,7 @@ static void bench_fir64(nvbench::state& state) {
     add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_fir64)
-    .add_string_axis("Input", {"Smooth", "MixedScale"})
+    .add_string_axis("Input", {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
     .add_string_axis(
         "Method",
         {

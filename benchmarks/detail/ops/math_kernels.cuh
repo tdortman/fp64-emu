@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
+
 // --- MATH (Transcendentals) ---
-enum class MathOp {
-    Log,
+enum class MathOp : int {
+    Log = 0,
     Log2,
     Log10,
     Log1p,
@@ -22,6 +24,66 @@ enum class MathOp {
     Tanh,
     Erfc,
 };
+
+// Pure-integer uniform [0.25, 0.75) binary64 generator (0 FP64 SASS instructions):
+// 50% in [0.25, 0.5) (exp=1021, 52 frac bits), 50% in [0.5, 0.75) (exp=1022, 51 frac bits).
+__device__ __forceinline__ uint64_t math_bench_next_bits_narrow(uint64_t& state) noexcept {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    const uint64_t r52 = state >> 12;
+    const uint64_t hi_half = (state >> 11) & 1ULL;
+    const uint64_t exp_bits = (1021ULL + hi_half) << 52;
+    const uint64_t mask = hi_half ? ((1ULL << 51) - 1ULL) : ((1ULL << 52) - 1ULL);
+    return exp_bits | (r52 & mask);
+}
+
+template <MathOp Op>
+__device__ __forceinline__ void
+math_bench_wide_init(uint32_t gid, double& d0, double& d1, double& d2, double& d3) noexcept {
+    const int lane = static_cast<int>(gid) & 3;
+    const double t = static_cast<double>(gid & 65535u) * 1e-5;
+    if constexpr (
+        Op == MathOp::Log || Op == MathOp::Log2 || Op == MathOp::Log10 || Op == MathOp::Pow
+    ) {
+        const double bases[4] = {1e-180, 0.37, 1.0001, 1e180};
+        d0 = __dmul_rn(bases[lane], __dadd_rn(1.0, t));
+        d1 = __dmul_rn(bases[(lane + 1) & 3], __dadd_rn(1.0, t));
+        d2 = __dmul_rn(bases[(lane + 2) & 3], __dadd_rn(1.0, t));
+        d3 = __dmul_rn(bases[(lane + 3) & 3], __dadd_rn(1.0, t));
+    } else if constexpr (Op == MathOp::Log1p) {
+        const double bases[4] = {-0.9999, -1e-6, 0.55, 1e100};
+        d0 = __dmul_rn(bases[lane], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
+        d1 = __dmul_rn(bases[(lane + 1) & 3], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
+        d2 = __dmul_rn(bases[(lane + 2) & 3], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
+        d3 = __dmul_rn(bases[(lane + 3) & 3], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
+    } else if constexpr (Op == MathOp::Sin || Op == MathOp::Cos || Op == MathOp::Tan) {
+        const double bases[4] = {-1.23e6, -0.73, 0.55, 4.56e7};
+        d0 = __dadd_rn(bases[lane], t);
+        d1 = __dadd_rn(bases[(lane + 1) & 3], t);
+        d2 = __dadd_rn(bases[(lane + 2) & 3], t);
+        d3 = __dadd_rn(bases[(lane + 3) & 3], t);
+    } else if constexpr (
+        Op == MathOp::Exp || Op == MathOp::Exp2 || Op == MathOp::Expm1 || Op == MathOp::Sinh ||
+        Op == MathOp::Cosh
+    ) {
+        const double bases[4] = {-400.0, -1e-4, 0.55, 400.0};
+        d0 = __dadd_rn(bases[lane], t);
+        d1 = __dadd_rn(bases[(lane + 1) & 3], t);
+        d2 = __dadd_rn(bases[(lane + 2) & 3], t);
+        d3 = __dadd_rn(bases[(lane + 3) & 3], t);
+    } else if constexpr (Op == MathOp::Erfc) {
+        const double bases[4] = {-4.5, -0.25, 0.55, 15.0};
+        d0 = __dadd_rn(bases[lane], t);
+        d1 = __dadd_rn(bases[(lane + 1) & 3], t);
+        d2 = __dadd_rn(bases[(lane + 2) & 3], t);
+        d3 = __dadd_rn(bases[(lane + 3) & 3], t);
+    } else {
+        const double bases[4] = {-15.0, -0.25, 0.55, 15.0};
+        d0 = __dadd_rn(bases[lane], t);
+        d1 = __dadd_rn(bases[(lane + 1) & 3], t);
+        d2 = __dadd_rn(bases[(lane + 2) & 3], t);
+        d3 = __dadd_rn(bases[(lane + 3) & 3], t);
+    }
+}
 
 template <MathOp Op>
 __device__ __noinline__ double eval_math_native(double a) noexcept {
@@ -109,128 +171,77 @@ __device__ __noinline__ U eval_math_ufp64(U a) noexcept {
 
 template <MathOp Op, int ITERS, bool WideDomain>
 __global__ void k_math_native(double* out) {
-    double a0, a1, a2, a3;
-    if constexpr (!WideDomain) {
-        a0 = 0.55 + static_cast<double>(threadIdx.x) * 1e-4;
-        a1 = a0 + 0.05;
-        a2 = a0 + 0.10;
-        a3 = a0 + 0.15;
-    } else {
-        const int lane = static_cast<int>(threadIdx.x) & 3;
-        const double t = static_cast<double>(threadIdx.x) * 1e-3;
-        if constexpr (
-            Op == MathOp::Log || Op == MathOp::Log2 || Op == MathOp::Log10 || Op == MathOp::Pow
-        ) {
-            const double bases[4] = {1e-180, 0.37, 1.0001, 1e180};
-            a0 = bases[lane] * (1.0 + t);
-            a1 = bases[(lane + 1) & 3] * (1.0 + t);
-            a2 = bases[(lane + 2) & 3] * (1.0 + t);
-            a3 = bases[(lane + 3) & 3] * (1.0 + t);
-        } else if constexpr (Op == MathOp::Sin || Op == MathOp::Cos || Op == MathOp::Tan) {
-            const double bases[4] = {-1.23e6, -0.73, 0.55, 4.56e7};
-            a0 = bases[lane] + t;
-            a1 = bases[(lane + 1) & 3] + t;
-            a2 = bases[(lane + 2) & 3] + t;
-            a3 = bases[(lane + 3) & 3] + t;
-        } else if constexpr (
-            Op == MathOp::Exp || Op == MathOp::Exp2 || Op == MathOp::Expm1 || Op == MathOp::Sinh ||
-            Op == MathOp::Cosh
-        ) {
-            const double bases[4] = {-400.0, -1e-4, 0.55, 400.0};
-            a0 = bases[lane] + t;
-            a1 = bases[(lane + 1) & 3] + t;
-            a2 = bases[(lane + 2) & 3] + t;
-            a3 = bases[(lane + 3) & 3] + t;
-        } else {
-            const double bases[4] = {-15.0, -0.25, 0.55, 15.0};
-            a0 = bases[lane] + t;
-            a1 = bases[(lane + 1) & 3] + t;
-            a2 = bases[(lane + 2) & 3] + t;
-            a3 = bases[(lane + 3) & 3] + t;
-        }
+    const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint64_t rng =
+        (static_cast<uint64_t>(gid) + 1ULL) * 0x9E3779B97F4A7C15ULL ^ 0xD1B54A32D192ED03ULL;
+    double a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    if constexpr (WideDomain) {
+        math_bench_wide_init<Op>(gid, a0, a1, a2, a3);
     }
     double acc = 0.0;
     _Pragma("unroll 1")
     for (int i = 0; i < ITERS; ++i) {
         if constexpr (!WideDomain) {
-            a0 = __fma_rn(eval_math_native<Op>(a0), 0.125, 0.5);
-            a1 = __fma_rn(eval_math_native<Op>(a1), 0.125, 0.5);
-            a2 = __fma_rn(eval_math_native<Op>(a2), 0.125, 0.5);
-            a3 = __fma_rn(eval_math_native<Op>(a3), 0.125, 0.5);
+            const double x0 =
+                __longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng)));
+            const double x1 =
+                __longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng)));
+            const double x2 =
+                __longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng)));
+            const double x3 =
+                __longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng)));
+            const double y0 = eval_math_native<Op>(x0);
+            const double y1 = eval_math_native<Op>(x1);
+            const double y2 = eval_math_native<Op>(x2);
+            const double y3 = eval_math_native<Op>(x3);
+            acc = __dadd_rn(acc, __dadd_rn(__dadd_rn(y0, y1), __dadd_rn(y2, y3)));
         } else {
             const double y0 = eval_math_native<Op>(a0);
             const double y1 = eval_math_native<Op>(a1);
             const double y2 = eval_math_native<Op>(a2);
             const double y3 = eval_math_native<Op>(a3);
-            acc += (y0 + y1) + (y2 + y3);
-            a0 *= 1.00001;
-            a1 *= 0.99999;
-            a2 *= 1.00002;
-            a3 *= 0.99998;
+            acc = __dadd_rn(acc, __dadd_rn(__dadd_rn(y0, y1), __dadd_rn(y2, y3)));
+            a0 = __dmul_rn(a0, 1.00001);
+            a1 = __dmul_rn(a1, 0.99999);
+            a2 = __dmul_rn(a2, 1.00002);
+            a3 = __dmul_rn(a3, 0.99998);
         }
     }
-    out[blockIdx.x * blockDim.x + threadIdx.x] = WideDomain ? acc : (a0 + a1 + a2 + a3);
+    out[gid] = acc;
 }
 
 template <typename U, MathOp Op, int ITERS, bool WideDomain>
 __global__ void k_math_ufp64(double* out) {
-    U a0, a1, a2, a3;
-    if constexpr (!WideDomain) {
-        U base = fma(U(static_cast<int>(threadIdx.x)), U(1e-4), U(0.55));
-        a0 = base;
-        a1 = add(base, U(0.05));
-        a2 = add(base, U(0.10));
-        a3 = add(base, U(0.15));
-    } else {
-        const int lane = static_cast<int>(threadIdx.x) & 3;
-        const double t = static_cast<double>(threadIdx.x) * 1e-3;
+    const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint64_t rng =
+        (static_cast<uint64_t>(gid) + 1ULL) * 0x9E3779B97F4A7C15ULL ^ 0xD1B54A32D192ED03ULL;
+    U a0{}, a1{}, a2{}, a3{};
+    if constexpr (WideDomain) {
         double d0, d1, d2, d3;
-        if constexpr (
-            Op == MathOp::Log || Op == MathOp::Log2 || Op == MathOp::Log10 || Op == MathOp::Pow
-        ) {
-            const double bases[4] = {1e-180, 0.37, 1.0001, 1e180};
-            d0 = bases[lane] * (1.0 + t);
-            d1 = bases[(lane + 1) & 3] * (1.0 + t);
-            d2 = bases[(lane + 2) & 3] * (1.0 + t);
-            d3 = bases[(lane + 3) & 3] * (1.0 + t);
-        } else if constexpr (Op == MathOp::Sin || Op == MathOp::Cos || Op == MathOp::Tan) {
-            const double bases[4] = {-1.23e6, -0.73, 0.55, 4.56e7};
-            d0 = bases[lane] + t;
-            d1 = bases[(lane + 1) & 3] + t;
-            d2 = bases[(lane + 2) & 3] + t;
-            d3 = bases[(lane + 3) & 3] + t;
-        } else if constexpr (
-            Op == MathOp::Exp || Op == MathOp::Exp2 || Op == MathOp::Expm1 || Op == MathOp::Sinh ||
-            Op == MathOp::Cosh
-        ) {
-            const double bases[4] = {-400.0, -1e-4, 0.55, 400.0};
-            d0 = bases[lane] + t;
-            d1 = bases[(lane + 1) & 3] + t;
-            d2 = bases[(lane + 2) & 3] + t;
-            d3 = bases[(lane + 3) & 3] + t;
-        } else {
-            const double bases[4] = {-15.0, -0.25, 0.55, 15.0};
-            d0 = bases[lane] + t;
-            d1 = bases[(lane + 1) & 3] + t;
-            d2 = bases[(lane + 2) & 3] + t;
-            d3 = bases[(lane + 3) & 3] + t;
-        }
+        math_bench_wide_init<Op>(gid, d0, d1, d2, d3);
         a0 = U(d0);
         a1 = U(d1);
         a2 = U(d2);
         a3 = U(d3);
     }
-    const U c_scale = U(0.125);
-    const U c_bias = U(0.5);
     const U m0 = U(1.00001), m1 = U(0.99999), m2 = U(1.00002), m3 = U(0.99998);
     U acc = U(0.0);
     _Pragma("unroll 1")
     for (int i = 0; i < ITERS; ++i) {
         if constexpr (!WideDomain) {
-            a0 = fma(eval_math_ufp64<U, Op>(a0), c_scale, c_bias);
-            a1 = fma(eval_math_ufp64<U, Op>(a1), c_scale, c_bias);
-            a2 = fma(eval_math_ufp64<U, Op>(a2), c_scale, c_bias);
-            a3 = fma(eval_math_ufp64<U, Op>(a3), c_scale, c_bias);
+            const U x0 =
+                U(__longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng))));
+            const U x1 =
+                U(__longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng))));
+            const U x2 =
+                U(__longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng))));
+            const U x3 =
+                U(__longlong_as_double(static_cast<long long>(math_bench_next_bits_narrow(rng))));
+            const U y0 = eval_math_ufp64<U, Op>(x0);
+            const U y1 = eval_math_ufp64<U, Op>(x1);
+            const U y2 = eval_math_ufp64<U, Op>(x2);
+            const U y3 = eval_math_ufp64<U, Op>(x3);
+            acc = add(acc, add(add(y0, y1), add(y2, y3)));
         } else {
             const U y0 = eval_math_ufp64<U, Op>(a0);
             const U y1 = eval_math_ufp64<U, Op>(a1);
@@ -243,6 +254,5 @@ __global__ void k_math_ufp64(double* out) {
             a3 = mul(a3, m3);
         }
     }
-    out[blockIdx.x * blockDim.x + threadIdx.x] =
-        static_cast<double>(WideDomain ? acc : add(add(a0, a1), add(a2, a3)));
+    out[gid] = static_cast<double>(acc);
 }

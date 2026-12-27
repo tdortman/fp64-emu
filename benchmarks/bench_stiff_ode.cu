@@ -66,6 +66,7 @@ Kernel select_kernel(const std::string& method) {
     if (method == "uFP64") return k_stiff_ode<Unpacked<ufp64>, Problem, kBlockSize>;
     if (method == "uFP64_native") return k_stiff_ode<Unpacked<ufp64_native>, Problem, kBlockSize>;
     if (method == "SoftFloat") return k_stiff_ode<SoftFloat, Problem, kBlockSize>;
+    if (method == "SoftFloat_Inline") return k_stiff_ode<SoftFloatInline, Problem, kBlockSize>;
     if (method == "uFP64_fast") return k_stiff_ode<Unpacked<ufp64_fast>, Problem, kBlockSize>;
     if (method == "DF64_48b") return k_stiff_ode<FloatFloat, Problem, kBlockSize>;
     if (method == "CCCL_fp32mp2_mid") return k_stiff_ode<CcclFloatFloat, Problem, kBlockSize>;
@@ -327,7 +328,7 @@ void bench_stiff_ode(nvbench::state& state) {
     std::string native_share = "0%";
     if (method == "Native_FP64") {
         native_share = "100%";
-    } else if (method == "uFP64") {
+    } else if (method == "uFP64_native") {
         native_share = "fallback";
     } else if (is_dual) {
         if (dual_falls_back_to_native) {
@@ -374,7 +375,7 @@ void bench_stiff_ode(nvbench::state& state) {
     }
     const bool bit_exact = (exact_count == n_cells);
     if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
-         method == "uFP64_DualPipe" || method == "SoftFloat") &&
+         method == "uFP64_DualPipe" || method == "SoftFloat" || method == "SoftFloat_Inline") &&
         (ok_count != n_cells || !bit_exact)) {
         throw std::runtime_error(
             problem + " " + method + " failed strict check: ok=" + std::to_string(ok_count) + "/" +
@@ -415,6 +416,7 @@ NVBENCH_BENCH(bench_stiff_ode)
             "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
+            "SoftFloat_Inline",
             "uFP64_fast",
             "DF64_48b",
             "CCCL_fp32mp2_mid",

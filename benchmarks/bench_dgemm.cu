@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -160,29 +161,31 @@ uint64_t double_ulp_diff(double a, double b) {
 
 void run_cublas_native_fp64(
     cublasHandle_t h,
+    int m,
     int n,
+    int k,
     const double* d_a,
     const double* d_b,
     double* d_c
 ) {
     const double alpha = 1.0;
     const double beta = 0.0;
-    // Row-major C = A * B via col-major C^T = B^T * A^T.
+    // Row-major C[m,n] = A[m,k] * B[k,n] via col-major C^T[n,m] = B^T[n,k] * A^T[k,m].
     check_cublas(
         cublasGemmEx(
             h,
             CUBLAS_OP_N,
             CUBLAS_OP_N,
             n,
-            n,
-            n,
+            m,
+            k,
             &alpha,
             d_b,
             CUDA_R_64F,
             n,
             d_a,
             CUDA_R_64F,
-            n,
+            k,
             &beta,
             d_c,
             CUDA_R_64F,
@@ -196,7 +199,9 @@ void run_cublas_native_fp64(
 
 void run_cublas_emu_fp64(
     cublasHandle_t h,
+    int m,
     int n,
+    int k,
     const double* d_a,
     const double* d_b,
     double* d_c
@@ -209,15 +214,15 @@ void run_cublas_emu_fp64(
             CUBLAS_OP_N,
             CUBLAS_OP_N,
             n,
-            n,
-            n,
+            m,
+            k,
             &alpha,
             d_b,
             CUDA_R_64F,
             n,
             d_a,
             CUDA_R_64F,
-            n,
+            k,
             &beta,
             d_c,
             CUDA_R_64F,
@@ -227,6 +232,22 @@ void run_cublas_emu_fp64(
         ),
         "cublasGemmEx(FP64_Emu)"
     );
+}
+
+std::size_t choose_cublas_emu_workspace_bytes() {
+    if (const char* env_mib = std::getenv("CUBLAS_EMU_WS_MIB"); env_mib && env_mib[0] != '\0') {
+        const auto mib = static_cast<std::size_t>(std::strtoull(env_mib, nullptr, 10));
+        if (mib > 0u) return mib << 20;
+    }
+    // cuBLAS docs (1.5.2.3): fixed-point emulation workspace never exceeds 8 GiB.
+    constexpr std::size_t kMinWs = 512ULL << 20;
+    constexpr std::size_t kMaxWs = 8ULL << 30;
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) == cudaSuccess) {
+        return std::max(kMinWs, std::min(kMaxWs, free_bytes / 3));
+    }
+    return kMinWs;
 }
 
 void bench_dgemm(nvbench::state& state) {
@@ -350,11 +371,13 @@ void bench_dgemm(nvbench::state& state) {
 
     const bool is_bal_cublas =
         (method == "cuBLAS_Bal_Native_FP64" || method == "cuBLAS_Bal_Emu_Dynamic" ||
-         method == "cuBLAS_Bal_Emu_Fixed55");
+         method == "cuBLAS_Bal_Emu_Fixed55" || method == "cuBLAS_Bal_Emu_Fixed64" ||
+         method == "cuBLAS_Bal_Emu_Fixed72");
     const bool is_emu_cublas =
         (method == "cuBLAS_FP64_Emu_Dynamic" || method == "cuBLAS_FP64_Emu_Fixed55" ||
          method == "cuBLAS_FP64_Emu_Fixed64" || method == "cuBLAS_FP64_Emu_Fixed72" ||
-         method == "cuBLAS_Bal_Emu_Dynamic" || method == "cuBLAS_Bal_Emu_Fixed55");
+         method == "cuBLAS_Bal_Emu_Dynamic" || method == "cuBLAS_Bal_Emu_Fixed55" ||
+         method == "cuBLAS_Bal_Emu_Fixed64" || method == "cuBLAS_Bal_Emu_Fixed72");
     const bool uses_cublas =
         (method == "cuBLAS_Native_FP64" || is_bal_cublas || is_emu_cublas ||
          method == "GradeA_TC_uFP64" || method == "Exact_TC_uFP64");
@@ -370,10 +393,8 @@ void bench_dgemm(nvbench::state& state) {
     cublas_guard blas;
     check_cublas(cublasSetStream(blas.handle, stream.get()), "cublasSetStream");
 
-    constexpr std::size_t kEmuWorkspaceBytes = 512ULL * 1024ULL * 1024ULL;
-    auto d_blas_ws = cuda::make_buffer<std::byte>(
-        stream, pool, is_emu_cublas ? kEmuWorkspaceBytes : 0u, cuda::no_init
-    );
+    const std::size_t emu_ws_bytes = is_emu_cublas ? choose_cublas_emu_workspace_bytes() : 0u;
+    auto d_blas_ws = cuda::make_buffer<std::byte>(stream, pool, emu_ws_bytes, cuda::no_init);
     if (d_blas_ws.size() > 0u) {
         check_cublas(
             cublasSetWorkspace(blas.handle, d_blas_ws.data(), d_blas_ws.size()),
@@ -397,9 +418,10 @@ void bench_dgemm(nvbench::state& state) {
                 "cublasSetFixedPointEmulationMantissaControl(dynamic)"
             );
         } else {
-            const int mant_bits = (method == "cuBLAS_FP64_Emu_Fixed72")   ? 72
-                                  : (method == "cuBLAS_FP64_Emu_Fixed64") ? 64
-                                                                          : 55;
+            const int mant_bits =
+                (method == "cuBLAS_FP64_Emu_Fixed72" || method == "cuBLAS_Bal_Emu_Fixed72") ? 72
+                : (method == "cuBLAS_FP64_Emu_Fixed64" || method == "cuBLAS_Bal_Emu_Fixed64") ? 64
+                                                                                              : 55;
             check_cublas(
                 cublasSetFixedPointEmulationMantissaControl(
                     blas.handle, CUDA_EMULATION_MANTISSA_CONTROL_FIXED
@@ -468,15 +490,17 @@ void bench_dgemm(nvbench::state& state) {
 
     auto invoke = [&](cuda::stream_ref stream) {
         if (method == "cuBLAS_Native_FP64") {
-            run_cublas_native_fp64(blas.handle, n, d_a.data(), d_b.data(), d_c.data());
+            run_cublas_native_fp64(blas.handle, n, n, n, d_a.data(), d_b.data(), d_c.data());
         } else if (method == "cuBLAS_Bal_Native_FP64") {
             balance_ab(stream);
-            run_cublas_native_fp64(blas.handle, n, d_a_bal.data(), d_b_bal.data(), d_c.data());
-        } else if (method == "cuBLAS_Bal_Emu_Dynamic" || method == "cuBLAS_Bal_Emu_Fixed55") {
+            run_cublas_native_fp64(
+                blas.handle, n, n, n, d_a_bal.data(), d_b_bal.data(), d_c.data()
+            );
+        } else if (is_bal_cublas && is_emu_cublas) {
             balance_ab(stream);
-            run_cublas_emu_fp64(blas.handle, n, d_a_bal.data(), d_b_bal.data(), d_c.data());
+            run_cublas_emu_fp64(blas.handle, n, n, n, d_a_bal.data(), d_b_bal.data(), d_c.data());
         } else if (is_emu_cublas) {
-            run_cublas_emu_fp64(blas.handle, n, d_a.data(), d_b.data(), d_c.data());
+            run_cublas_emu_fp64(blas.handle, n, n, n, d_a.data(), d_b.data(), d_c.data());
         } else if (method == "Native_FP64") {
             run_solo_native(stream, d_c.data());
         } else if (method == "uFP64") {
@@ -514,7 +538,21 @@ void bench_dgemm(nvbench::state& state) {
     cuda::copy_bytes(
         stream, cuda::std::span<const double>{d_ref.data(), elems}, cuda::std::span<double>{h_ref}
     );
+    int fallback_cells = 0;
+    if (method == "Exact_TC_uFP64") {
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const int>{tc_ws.exact_fallback_count.data(), 1u},
+            cuda::std::span<int>{&fallback_cells, 1u}
+        );
+    }
     stream.sync();
+
+    auto& s_fb = state.add_summary("FallbackCells");
+    s_fb.set_string("name", "FallbackCells");
+    s_fb.set_string(
+        "value", method == "Exact_TC_uFP64" ? std::to_string(fallback_cells) : "-"
+    );
 
     std::size_t korder_mismatches = 0;
     std::size_t exact_mismatches = 0;
@@ -628,10 +666,223 @@ NVBENCH_BENCH(bench_dgemm)
             "cuBLAS_FP64_Emu_Fixed64",
             "cuBLAS_FP64_Emu_Fixed72",
             "cuBLAS_Bal_Emu_Fixed55",
+            "cuBLAS_Bal_Emu_Fixed64",
+            "cuBLAS_Bal_Emu_Fixed72",
             "Native_FP64",
             "uFP64",
             "DualPipe_BitExact",
             "GradeA_TC_uFP64",
+            "Exact_TC_uFP64",
+        }
+    );
+
+// B3 sweep: cost vs random outlier rate, number of exponent bands, and K > 4096 (K = 8192).
+void bench_dgemm_sweep(nvbench::state& state) {
+    using namespace fp64_emu::dgemm;
+
+    const std::string case_name = state.get_string("Case");
+    const std::string method = state.get_string("Method");
+
+    const int m = 2048;
+    const int n = 2048;
+    const int k = (case_name == "K8192_Uniform") ? 8192 : 2048;
+    const std::size_t elems_a = static_cast<std::size_t>(m) * static_cast<std::size_t>(k);
+    const std::size_t elems_b = static_cast<std::size_t>(k) * static_cast<std::size_t>(n);
+    const std::size_t elems_c = static_cast<std::size_t>(m) * static_cast<std::size_t>(n);
+
+    cuda::device_ref dev = cuda::devices[state.get_device().value().get_id()];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+
+    std::vector<double> h_a(elems_a);
+    std::vector<double> h_b(elems_b);
+    std::mt19937_64 rng(0x20261227ULL ^ static_cast<uint64_t>(k));  // NOLINT(cert-msc51-cpp)
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    std::uniform_real_distribution<double> u01(0.0, 1.0);
+    for (std::size_t i = 0; i < elems_a; ++i) h_a[i] = u(rng);
+    for (std::size_t i = 0; i < elems_b; ++i) h_b[i] = u(rng);
+
+    if (case_name == "Outlier_0.1%" || case_name == "Outlier_1%" || case_name == "Outlier_5%") {
+        const double rate = (case_name == "Outlier_0.1%") ? 0.001
+                            : (case_name == "Outlier_1%") ? 0.01
+                                                          : 0.05;
+        // Random entries 20 bits below row max exit the 14-bit TC window into the outlier path.
+        for (std::size_t i = 0; i < elems_a; ++i) {
+            if (u01(rng) < rate) h_a[i] *= std::ldexp(1.0, -20);
+        }
+    } else if (case_name == "Bands_2" || case_name == "Bands_4" || case_name == "Bands_8") {
+        const int nb = (case_name == "Bands_2") ? 2 : (case_name == "Bands_4") ? 4 : 8;
+        // Scale column k of A and row k of B identically so balanced_exponent[k] splits into nb
+        // distinct bands spaced by 12 bits (> kBandWidth = 6).
+        for (int col = 0; col < k; ++col) {
+            const double s = std::ldexp(1.0, 12 * (col % nb));
+            for (int row = 0; row < m; ++row) {
+                h_a[static_cast<std::size_t>(row) * static_cast<std::size_t>(k) + col] *= s;
+            }
+            for (int j = 0; j < n; ++j) {
+                h_b[static_cast<std::size_t>(col) * static_cast<std::size_t>(n) + j] *= s;
+            }
+        }
+    }
+
+    auto d_a = cuda::make_buffer<double>(stream, pool, elems_a, cuda::no_init);
+    auto d_b = cuda::make_buffer<double>(stream, pool, elems_b, cuda::no_init);
+    auto d_c = cuda::make_buffer<double>(stream, pool, elems_c, cuda::no_init);
+    auto d_ref = cuda::make_buffer<double>(stream, pool, elems_c, cuda::no_init);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{h_a}, cuda::std::span<double>{d_a.data(), elems_a}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{h_b}, cuda::std::span<double>{d_b.data(), elems_b}
+    );
+
+    fp64_emu::dual_pipe::runner dp(dev, 1);
+    fp64_emu::dgemm_tc::workspace tc_ws(dev, stream);
+    const bool is_emu_cublas =
+        (method == "cuBLAS_FP64_Emu_Dynamic" || method == "cuBLAS_FP64_Emu_Fixed55" ||
+         method == "cuBLAS_FP64_Emu_Fixed64");
+    const bool uses_cublas =
+        (method == "cuBLAS_Native_FP64" || is_emu_cublas || method == "Exact_TC_uFP64");
+
+    cublas_guard blas;
+    check_cublas(cublasSetStream(blas.handle, stream.get()), "cublasSetStream");
+    const std::size_t emu_ws_bytes = is_emu_cublas ? choose_cublas_emu_workspace_bytes() : 0u;
+    auto d_blas_ws = cuda::make_buffer<std::byte>(stream, pool, emu_ws_bytes, cuda::no_init);
+    if (d_blas_ws.size() > 0u) {
+        check_cublas(
+            cublasSetWorkspace(blas.handle, d_blas_ws.data(), d_blas_ws.size()),
+            "cublasSetWorkspace"
+        );
+    }
+    if (is_emu_cublas) {
+        check_cublas(
+            cublasSetMathMode(blas.handle, CUBLAS_FP64_EMULATED_FIXEDPOINT_MATH),
+            "cublasSetMathMode(emulated)"
+        );
+        check_cublas(
+            cublasSetEmulationStrategy(blas.handle, CUBLAS_EMULATION_STRATEGY_EAGER),
+            "cublasSetEmulationStrategy"
+        );
+        if (method == "cuBLAS_FP64_Emu_Dynamic") {
+            check_cublas(
+                cublasSetFixedPointEmulationMantissaControl(
+                    blas.handle, CUDA_EMULATION_MANTISSA_CONTROL_DYNAMIC
+                ),
+                "cublasSetFixedPointEmulationMantissaControl(dynamic)"
+            );
+        } else {
+            const int mant_bits = (method == "cuBLAS_FP64_Emu_Fixed64") ? 64 : 55;
+            check_cublas(
+                cublasSetFixedPointEmulationMantissaControl(
+                    blas.handle, CUDA_EMULATION_MANTISSA_CONTROL_FIXED
+                ),
+                "cublasSetFixedPointEmulationMantissaControl(fixed)"
+            );
+            check_cublas(
+                cublasSetFixedPointEmulationMaxMantissaBitCount(blas.handle, mant_bits),
+                "cublasSetFixedPointEmulationMaxMantissaBitCount"
+            );
+        }
+    }
+
+    auto invoke = [&](cuda::stream_ref s) {
+        if (method == "cuBLAS_Native_FP64") {
+            run_cublas_native_fp64(blas.handle, m, n, k, d_a.data(), d_b.data(), d_c.data());
+        } else if (is_emu_cublas) {
+            run_cublas_emu_fp64(blas.handle, m, n, k, d_a.data(), d_b.data(), d_c.data());
+        } else if (method == "uFP64") {
+            gemm_bit_exact(
+                dp, s, d_a.data(), d_b.data(), d_c.data(), m, n, k, mode::ufp64_exact
+            );
+        } else if (method == "DualPipe_BitExact") {
+            gemm_bit_exact(dp, s, d_a.data(), d_b.data(), d_c.data(), m, n, k, mode::dual_pipe);
+        } else if (method == "Exact_TC_uFP64") {
+            fp64_emu::dgemm_tc::gemm_exact_tc<false>(
+                blas.handle, tc_ws, s, d_a.data(), d_b.data(), d_c.data(), m, n, k
+            );
+        }
+    };
+
+    // Verify Exact_TC_uFP64 against exact Kulisch reference.
+    if (method == "Exact_TC_uFP64") {
+        fp64_emu::dgemm_tc::gemm_exact_kulisch_ref<false>(
+            stream, d_a.data(), d_b.data(), d_ref.data(), m, n, k
+        );
+        invoke(stream);
+        std::vector<double> h_c(elems_c), h_exact(elems_c);
+        int fb_cells = 0;
+        cuda::copy_bytes(
+            stream, cuda::std::span<const double>{d_c.data(), elems_c}, cuda::std::span<double>{h_c}
+        );
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_ref.data(), elems_c},
+            cuda::std::span<double>{h_exact}
+        );
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const int>{tc_ws.exact_fallback_count.data(), 1u},
+            cuda::std::span<int>{&fb_cells, 1u}
+        );
+        stream.sync();
+        for (std::size_t i = 0; i < elems_c; ++i) {
+            if (std::bit_cast<uint64_t>(h_c[i]) != std::bit_cast<uint64_t>(h_exact[i])) {
+                throw std::runtime_error("Exact_TC_uFP64 sweep mismatch on " + case_name);
+            }
+        }
+        auto& s_fb = state.add_summary("FallbackCells");
+        s_fb.set_string("name", "FallbackCells");
+        s_fb.set_string("value", std::to_string(fb_cells));
+    } else {
+        invoke(stream);
+        stream.sync();
+        auto& s_fb = state.add_summary("FallbackCells");
+        s_fb.set_string("name", "FallbackCells");
+        s_fb.set_string("value", "-");
+    }
+
+    state.add_element_count(
+        2ULL * static_cast<std::size_t>(m) * static_cast<std::size_t>(n) *
+            static_cast<std::size_t>(k),
+        "FLOPs"
+    );
+    cudaStream_t cur_stream = stream.get();
+    auto exec_body = [&](nvbench::launch& launch) {
+        cuda::stream_ref s{launch.get_stream()};
+        if (uses_cublas && s.get() != cur_stream) {
+            cur_stream = s.get();
+            check_cublas(cublasSetStream(blas.handle, cur_stream), "cublasSetStream(sweep)");
+            if (d_blas_ws.size() > 0u) {
+                check_cublas(
+                    cublasSetWorkspace(blas.handle, d_blas_ws.data(), d_blas_ws.size()),
+                    "cublasSetWorkspace(sweep)"
+                );
+            }
+        }
+        invoke(s);
+    };
+    if (method == "Exact_TC_uFP64") {
+        state.exec(nvbench::exec_tag::sync, exec_body);
+    } else {
+        state.exec(exec_body);
+    }
+}
+
+NVBENCH_BENCH(bench_dgemm_sweep)
+    .add_string_axis(
+        "Case",
+        {"Outlier_0.1%", "Outlier_1%", "Outlier_5%", "Bands_2", "Bands_4", "Bands_8",
+         "K8192_Uniform"}
+    )
+    .add_string_axis(
+        "Method",
+        {
+            "cuBLAS_Native_FP64",
+            "cuBLAS_FP64_Emu_Dynamic",
+            "cuBLAS_FP64_Emu_Fixed55",
+            "cuBLAS_FP64_Emu_Fixed64",
+            "uFP64",
+            "DualPipe_BitExact",
             "Exact_TC_uFP64",
         }
     );

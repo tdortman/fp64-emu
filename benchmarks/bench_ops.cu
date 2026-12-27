@@ -10,6 +10,7 @@
 #include "experimental/ufp64_fast.cuh"
 #include "experimental/ufp64_native.cuh"
 
+#include <cuda/algorithm>
 #include <cuda/buffer>
 #include <cuda/devices>
 #include <cuda/fpemu>
@@ -17,10 +18,19 @@
 #include <cuda/launch>
 #include <cuda/memory_pool>
 #include <cuda/std/bit>
+#include <cuda/std/span>
 #include <cuda/stream>
 #include <nvbench/nvbench.cuh>
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace fp64_emu;
 
@@ -35,6 +45,107 @@ static constexpr int kWsBlocksPerSm = 12;
 #include "detail/ops/arith_kernels.cuh"
 #include "detail/ops/divsqrt_kernels.cuh"
 #include "detail/ops/math_kernels.cuh"
+#include "detail/ops/math_slowpath_probe.cuh"
+
+namespace {
+
+uint64_t ops_double_ulp_diff(double a, double b) noexcept {
+    if (std::isnan(a) && std::isnan(b)) return 0ULL;
+    if (std::isnan(a) || std::isnan(b)) return UINT64_MAX;
+    const auto ia = std::bit_cast<uint64_t>(a);
+    const auto ib = std::bit_cast<uint64_t>(b);
+    if (ia == ib) return 0ULL;
+    const auto oa = (ia & (1ULL << 63)) ? (~ia) : (ia | (1ULL << 63));
+    const auto ob = (ib & (1ULL << 63)) ? (~ib) : (ib | (1ULL << 63));
+    return (oa > ob) ? (oa - ob) : (ob - oa);
+}
+
+// Verify first kBlockSize output lanes outside state.exec().
+void verify_ops_slice(
+    nvbench::state& state,
+    cuda::stream_ref stream,
+    const double* d_out,
+    const std::string& label,
+    const std::vector<double>* native_ref,
+    bool require_bit_exact,
+    double max_rel_tol
+) {
+    std::vector<double> h_out(kBlockSize);
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const double>{d_out, kBlockSize},
+        cuda::std::span<double>{h_out.data(), h_out.size()}
+    );
+    stream.sync();
+
+    double max_abs_ref = 0.0;
+    if (native_ref != nullptr) {
+        for (double v : *native_ref) max_abs_ref = std::max(max_abs_ref, std::fabs(v));
+    }
+    uint64_t max_ulp = 0ULL;
+    double max_rel = 0.0;
+    for (std::size_t i = 0; i < h_out.size(); ++i) {
+        if (!std::isfinite(h_out[i])) {
+            throw std::runtime_error(label + " produced non-finite output at lane " + std::to_string(i));
+        }
+        if (native_ref != nullptr) {
+            const double r = (*native_ref)[i];
+            max_ulp = std::max(max_ulp, ops_double_ulp_diff(h_out[i], r));
+            const double denom = std::max({std::fabs(r), max_abs_ref * 1e-6, 1e-300});
+            max_rel = std::max(max_rel, std::fabs(h_out[i] - r) / denom);
+        }
+    }
+    if (native_ref != nullptr) {
+        if (require_bit_exact && max_ulp > 0ULL) {
+            throw std::runtime_error(
+                label + " failed bit-exact check vs Native_FP64: max_ulp=" + std::to_string(max_ulp)
+            );
+        }
+        if (max_rel > max_rel_tol) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.3e (tol %.3e)", max_rel, max_rel_tol);
+            throw std::runtime_error(label + " exceeded relative error tolerance: " + std::string(buf));
+        }
+        auto& s = state.add_summary("ops/verify");
+        s.set_string("name", "Verify");
+        if (max_ulp == 0ULL) {
+            s.set_string("value", "0 ULP");
+        } else {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "rel %.2e", max_rel);
+            s.set_string("value", buf);
+        }
+    } else {
+        auto& s = state.add_summary("ops/verify");
+        s.set_string("name", "Verify");
+        s.set_string("value", "finite");
+    }
+}
+
+MathOp parse_math_op(const std::string& op) {
+    if (op == "log") return MathOp::Log;
+    if (op == "log2") return MathOp::Log2;
+    if (op == "log10") return MathOp::Log10;
+    if (op == "log1p") return MathOp::Log1p;
+    if (op == "exp") return MathOp::Exp;
+    if (op == "exp2") return MathOp::Exp2;
+    if (op == "expm1") return MathOp::Expm1;
+    if (op == "sin") return MathOp::Sin;
+    if (op == "cos") return MathOp::Cos;
+    if (op == "tan") return MathOp::Tan;
+    if (op == "atan") return MathOp::Atan;
+    if (op == "atan2") return MathOp::Atan2;
+    if (op == "pow") return MathOp::Pow;
+    if (op == "cbrt") return MathOp::Cbrt;
+    if (op == "hypot") return MathOp::Hypot;
+    if (op == "sinh") return MathOp::Sinh;
+    if (op == "cosh") return MathOp::Cosh;
+    if (op == "tanh") return MathOp::Tanh;
+    if (op == "erfc") return MathOp::Erfc;
+    throw std::runtime_error("unknown math op " + op);
+}
+
+}  // namespace
 
 // --- NVBench Registrations ---
 
@@ -52,6 +163,18 @@ static void bench_add(nvbench::state& state) {
     const std::size_t ops_per_iter = (method == "uFP64_Exact_DualPipe") ? 3 : 4;
     state.add_element_count(num_threads * ITERS * ops_per_iter, "Ops");
     auto cfg = cuda::make_config(cuda::grid_dims(grid_blocks), cuda::block_dims<kBlockSize>());
+
+    static std::vector<double> native_ref;
+    if (native_ref.empty()) {
+        cuda::launch(stream, cfg, k_add_native<ITERS>, d_out.data(), 0.1234567890123456);
+        native_ref.resize(kBlockSize);
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_out.data(), kBlockSize},
+            cuda::std::span<double>{native_ref.data(), native_ref.size()}
+        );
+        stream.sync();
+    }
 
     state.exec([&](nvbench::launch& launch) {
         cuda::stream_ref s{launch.get_stream()};
@@ -113,6 +236,21 @@ static void bench_add(nvbench::state& state) {
             );
         }
     });
+
+    const bool diff_chain =
+        (method == "uFP64_DualPipe" || method == "uFP64_Exact_DualPipe" || method == "BFP64_58b");
+    const bool bit_exact =
+        (method == "Native_FP64" || method == "uFP64_Exact" || method == "uFP64_Exact_Native" ||
+         method == "SoftFloat" || method == "Mesa_float64" || method == "CCCL_fp64emu_high");
+    verify_ops_slice(
+        state,
+        stream,
+        d_out.data(),
+        "bench_add/" + method,
+        diff_chain ? nullptr : &native_ref,
+        bit_exact,
+        1e-10
+    );
 }
 NVBENCH_BENCH(bench_add).add_string_axis(
     "Method",
@@ -169,6 +307,18 @@ static void bench_mul(nvbench::state& state) {
     }
     auto cfg = cuda::make_config(cuda::grid_dims(grid_blocks), cuda::block_dims<kBlockSize>());
     auto cfg_ws = cuda::make_config(cuda::grid_dims(ws_blocks), cuda::block_dims<kWsBlockSize>());
+
+    static std::vector<double> native_ref;
+    if (native_ref.empty()) {
+        cuda::launch(stream, cfg, k_mul_native<ITERS>, d_out.data(), 0.999999123456789);
+        native_ref.resize(kBlockSize);
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_out.data(), kBlockSize},
+            cuda::std::span<double>{native_ref.data(), native_ref.size()}
+        );
+        stream.sync();
+    }
 
     state.exec([&](nvbench::launch& launch) {
         cuda::stream_ref s{launch.get_stream()};
@@ -236,6 +386,22 @@ static void bench_mul(nvbench::state& state) {
             );
         }
     });
+
+    const bool diff_chain =
+        (method == "TF64_DualPipe" || method == "uFP64_DualPipe" ||
+         method == "uFP64_Exact_DualPipe" || method == "BFP64_58b" || method == "BFP64_DualPipe");
+    const bool bit_exact =
+        (method == "Native_FP64" || method == "uFP64_Exact" || method == "uFP64_Exact_Native" ||
+         method == "SoftFloat" || method == "Mesa_float64" || method == "CCCL_fp64emu_high");
+    verify_ops_slice(
+        state,
+        stream,
+        d_out.data(),
+        "bench_mul/" + method,
+        diff_chain ? nullptr : &native_ref,
+        bit_exact,
+        1e-10
+    );
 }
 NVBENCH_BENCH(bench_mul).add_string_axis(
     "Method",
@@ -301,6 +467,20 @@ static void bench_fma(nvbench::state& state) {
     }
     auto cfg = cuda::make_config(cuda::grid_dims(grid_blocks), cuda::block_dims<kBlockSize>());
     auto cfg_ws = cuda::make_config(cuda::grid_dims(ws_blocks), cuda::block_dims<kWsBlockSize>());
+
+    static std::vector<double> native_ref;
+    if (native_ref.empty()) {
+        cuda::launch(
+            stream, cfg, k_fma_native<ITERS>, d_out.data(), 0.999999123456789, 0.1234567890123456
+        );
+        native_ref.resize(kBlockSize);
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_out.data(), kBlockSize},
+            cuda::std::span<double>{native_ref.data(), native_ref.size()}
+        );
+        stream.sync();
+    }
 
     state.exec([&](nvbench::launch& launch) {
         cuda::stream_ref s{launch.get_stream()};
@@ -475,6 +655,24 @@ static void bench_fma(nvbench::state& state) {
             );
         }
     });
+
+    const bool diff_chain =
+        (method == "uFP64_DualPipe" || method == "uFP64_Exact_DualPipe" ||
+         method == "BFP64_SplitAcc_58b" || method == "BFP64_DualPipe" ||
+         method == "TC_FP64_MMA_S8" || method == "Ozaki2_CRT_S8" ||
+         method == "Ozaki2_DualPipe" || method == "TriPipe_TC_BFP_Native");
+    const bool bit_exact =
+        (method == "Native_FP64" || method == "uFP64_Exact" || method == "uFP64_Exact_Native" ||
+         method == "SoftFloat" || method == "CCCL_fp64emu_high_fma");
+    verify_ops_slice(
+        state,
+        stream,
+        d_out.data(),
+        "bench_fma/" + method,
+        diff_chain ? nullptr : &native_ref,
+        bit_exact,
+        (method == "DF64_Lazy_48b") ? 1e-3 : 1e-10
+    );
 }
 NVBENCH_BENCH(bench_fma).add_string_axis(
     "Method",
@@ -595,6 +793,33 @@ static void bench_div_sqrt(nvbench::state& state) {
                 );
             }
         });
+        static std::vector<double> div_ref;
+        if (div_ref.empty()) {
+            auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+            cuda::launch(stream, cfg, k_div_native<ITERS>, d_ref.data(), 3.141592653589793);
+            div_ref.resize(kBlockSize);
+            cuda::copy_bytes(
+                stream,
+                cuda::std::span<const double>{d_ref.data(), kBlockSize},
+                cuda::std::span<double>{div_ref.data(), div_ref.size()}
+            );
+            stream.sync();
+        }
+        if (method != "Mesa_float64") {
+            const bool bit_exact =
+                (method == "Native_FP64" || method == "uFP64_Exact" ||
+                 method == "uFP64_Exact_Native" || method == "SoftFloat" ||
+                 method == "CCCL_fp64emu_high");
+            verify_ops_slice(
+                state,
+                stream,
+                d_out.data(),
+                "bench_div/" + method,
+                dual_pipe ? nullptr : &div_ref,
+                bit_exact,
+                1e-10
+            );
+        }
     } else if (op == "sqrt") {
         if (method == "DF64_Opt_48b" || dual_pipe) {
             state.skip("N/A");
@@ -622,6 +847,25 @@ static void bench_div_sqrt(nvbench::state& state) {
                 cuda::launch(s, cfg, k_sqrt_cccl<cuda::fp64emu_unpacked_mid, ITERS>, d_out.data());
             }
         });
+        static std::vector<double> sqrt_ref;
+        if (sqrt_ref.empty()) {
+            auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+            cuda::launch(stream, cfg, k_sqrt_native<ITERS>, d_ref.data());
+            sqrt_ref.resize(kBlockSize);
+            cuda::copy_bytes(
+                stream,
+                cuda::std::span<const double>{d_ref.data(), kBlockSize},
+                cuda::std::span<double>{sqrt_ref.data(), sqrt_ref.size()}
+            );
+            stream.sync();
+        }
+        const bool bit_exact =
+            (method == "Native_FP64" || method == "uFP64_Exact" ||
+             method == "uFP64_Exact_Native" || method == "SoftFloat" ||
+             method == "Mesa_float64" || method == "CCCL_fp64emu_high");
+        verify_ops_slice(
+            state, stream, d_out.data(), "bench_sqrt/" + method, &sqrt_ref, bit_exact, 1e-10
+        );
     } else if (op == "rsqrt") {
         if (method == "DF64_Opt_48b" || method == "SoftFloat" || method == "Mesa_float64" ||
             dual_pipe) {
@@ -648,6 +892,28 @@ static void bench_div_sqrt(nvbench::state& state) {
                 );
             }
         });
+        static std::vector<double> rsqrt_ref;
+        if (rsqrt_ref.empty()) {
+            auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+            cuda::launch(stream, cfg, k_rsqrt_native<ITERS>, d_ref.data());
+            rsqrt_ref.resize(kBlockSize);
+            cuda::copy_bytes(
+                stream,
+                cuda::std::span<const double>{d_ref.data(), kBlockSize},
+                cuda::std::span<double>{rsqrt_ref.data(), rsqrt_ref.size()}
+            );
+            stream.sync();
+        }
+        // rsqrt is <= 1 ULP per step (not bit-exact to native); verify bounded error across chain.
+        verify_ops_slice(
+            state,
+            stream,
+            d_out.data(),
+            "bench_rsqrt/" + method,
+            &rsqrt_ref,
+            method == "Native_FP64",
+            1e-10
+        );
     }
 }
 NVBENCH_BENCH(bench_div_sqrt)
@@ -686,7 +952,12 @@ void bench_math(nvbench::state& state) {
     auto d_out = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
     auto cfg = cuda::make_config(cuda::grid_dims(num_blocks), cuda::block_dims<kBlockSize>());
 
-    state.add_element_count(num_threads * static_cast<std::size_t>(ITERS) * 4ULL, "Ops");
+    const std::size_t total_ops = num_threads * static_cast<std::size_t>(ITERS) * 4ULL;
+    state.add_element_count(total_ops, "Ops");
+
+    static std::map<std::pair<std::string, std::string>, std::vector<double>> math_nat_refs;
+    static std::map<std::pair<std::string, std::string>, std::vector<double>> math_exact_refs;
+    const auto key = std::make_pair(op, domain);
 
     auto run_for = [&]<MathOp Op>() {
         auto launch_domain = [&]<bool Wide>() {
@@ -702,6 +973,60 @@ void bench_math(nvbench::state& state) {
                     cuda::launch(s, cfg, k_math_ufp64<ufp64_fast, Op, ITERS, Wide>, d_out.data());
                 }
             });
+            auto& nat_ref = math_nat_refs[key];
+            if (nat_ref.empty()) {
+                auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+                cuda::launch(stream, cfg, k_math_native<Op, ITERS, Wide>, d_ref.data());
+                nat_ref.resize(kBlockSize);
+                cuda::copy_bytes(
+                    stream,
+                    cuda::std::span<const double>{d_ref.data(), kBlockSize},
+                    cuda::std::span<double>{nat_ref.data(), nat_ref.size()}
+                );
+                stream.sync();
+            }
+            verify_ops_slice(
+                state,
+                stream,
+                d_out.data(),
+                "bench_math/" + op + "/" + domain + "/" + method,
+                &nat_ref,
+                method == "Native_FP64",
+                (method == "uFP64_Fast") ? 1e-6 : 1e-12
+            );
+            if (method == "uFP64_Exact" || method == "uFP64_Exact_Native") {
+                auto& ex_ref = math_exact_refs[key];
+                if (ex_ref.empty()) {
+                    auto d_ex = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+                    cuda::launch(stream, cfg, k_math_ufp64<ufp64, Op, ITERS, Wide>, d_ex.data());
+                    ex_ref.resize(kBlockSize);
+                    cuda::copy_bytes(
+                        stream,
+                        cuda::std::span<const double>{d_ex.data(), kBlockSize},
+                        cuda::std::span<double>{ex_ref.data(), ex_ref.size()}
+                    );
+                    stream.sync();
+                }
+                if (method == "uFP64_Exact_Native") {
+                    std::vector<double> h_cur(kBlockSize);
+                    cuda::copy_bytes(
+                        stream,
+                        cuda::std::span<const double>{d_out.data(), kBlockSize},
+                        cuda::std::span<double>{h_cur.data(), h_cur.size()}
+                    );
+                    stream.sync();
+                    for (std::size_t i = 0; i < h_cur.size(); ++i) {
+                        if (std::bit_cast<uint64_t>(h_cur[i]) !=
+                            std::bit_cast<uint64_t>(ex_ref[i])) {
+                            throw std::runtime_error(
+                                "bench_math/" + op + "/" + domain +
+                                " uFP64_Exact_Native diverged from uFP64_Exact at lane " +
+                                std::to_string(i)
+                            );
+                        }
+                    }
+                }
+            }
         };
         if (wide)
             launch_domain.template operator()<true>();
@@ -747,6 +1072,29 @@ void bench_math(nvbench::state& state) {
         run_for.template operator()<MathOp::Tanh>();
     else if (op == "erfc")
         run_for.template operator()<MathOp::Erfc>();
+
+    auto& s_sp = state.add_summary("ops/slowpath");
+    s_sp.set_string("name", "SlowPath");
+    if (method == "uFP64_Exact" || method == "uFP64_Exact_Native") {
+        const uint64_t hits = probe_math_slowpath_hits(
+            dev,
+            stream,
+            static_cast<int>(parse_math_op(op)),
+            wide,
+            method == "uFP64_Exact_Native",
+            num_blocks,
+            kBlockSize,
+            d_out.data()
+        );
+        const double pct = 100.0 * static_cast<double>(hits) / static_cast<double>(total_ops);
+        char buf[64];
+        std::snprintf(
+            buf, sizeof(buf), "%.4f%% (%llu)", pct, static_cast<unsigned long long>(hits)
+        );
+        s_sp.set_string("value", buf);
+    } else {
+        s_sp.set_string("value", "-");
+    }
 }
 NVBENCH_BENCH(bench_math)
     .add_string_axis(

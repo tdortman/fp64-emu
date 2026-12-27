@@ -196,6 +196,30 @@ __device__ __forceinline__ void cccl_reset_sqrt_exp(T& v) {
         auto raw = cuda::std::bit_cast<uint64_t>(v);
         raw = (raw & ~(0x7FFULL << 52)) | (1024ULL << 52);
         v = cuda::std::bit_cast<T>(raw);
+    } else if constexpr (sizeof(T) == 2 * sizeof(float)) {
+        struct FloatPair {
+            float hi;
+            float lo;
+        };
+        auto p = cuda::std::bit_cast<FloatPair>(v);
+        uint32_t hb = cuda::std::bit_cast<uint32_t>(p.hi);
+        const bool below_pow2 = ((hb & 0x7FFFFFu) == 0u) && (p.lo < 0.0f);
+        const int exp_eff = static_cast<int>((hb >> 23) & 0xFFu) - (below_pow2 ? 1 : 0);
+        const int delta = 128 - exp_eff;  // scale value into [2, 4) (unbiased exp = +1)
+        const int new_hi = static_cast<int>((hb >> 23) & 0xFFu) + delta;
+        hb = (hb & ~(0xFFu << 23)) | (static_cast<uint32_t>(new_hi) << 23);
+        p.hi = cuda::std::bit_cast<float>(hb);
+        uint32_t lb = cuda::std::bit_cast<uint32_t>(p.lo);
+        const int exp_lo = static_cast<int>((lb >> 23) & 0xFFu);
+        if (exp_lo > 0 && exp_lo < 255) {
+            const int new_lo = exp_lo + delta;
+            p.lo = (new_lo > 0 && new_lo < 255)
+                       ? cuda::std::bit_cast<float>(
+                             (lb & ~(0xFFu << 23)) | (static_cast<uint32_t>(new_lo) << 23)
+                         )
+                       : 0.0f;
+        }
+        v = cuda::std::bit_cast<T>(p);
     }
 }
 
@@ -306,10 +330,11 @@ __global__ void k_add_mesa(double* out, double b) {
 template <int ITERS>
 __global__ void k_mul_softfloat(double* out, double b) {
     uint64_t ub = softfloat::from_double(b);
-    uint64_t a0 = softfloat::from_double(1.1 + threadIdx.x * 1e-4);
-    uint64_t a1 = softfloat::from_double(1.2 + threadIdx.x * 1e-4);
-    uint64_t a2 = softfloat::from_double(1.3 + threadIdx.x * 1e-4);
-    uint64_t a3 = softfloat::from_double(1.4 + threadIdx.x * 1e-4);
+    const double d0 = 1.0001 + threadIdx.x * 1e-6;
+    uint64_t a0 = softfloat::from_double(d0);
+    uint64_t a1 = softfloat::from_double(d0 + 1e-4);
+    uint64_t a2 = softfloat::from_double(d0 + 2e-4);
+    uint64_t a3 = softfloat::from_double(d0 + 3e-4);
     _Pragma("unroll 4")
     for (int i = 0; i < ITERS; ++i) {
         a0 = softfloat::mul_inline(a0, ub);
@@ -325,10 +350,11 @@ __global__ void k_mul_softfloat(double* out, double b) {
 template <int ITERS>
 __global__ void k_mul_mesa(double* out, double b) {
     uint64_t ub = softfloat::from_double(b);
-    uint64_t a0 = softfloat::from_double(1.1 + threadIdx.x * 1e-4);
-    uint64_t a1 = softfloat::from_double(1.2 + threadIdx.x * 1e-4);
-    uint64_t a2 = softfloat::from_double(1.3 + threadIdx.x * 1e-4);
-    uint64_t a3 = softfloat::from_double(1.4 + threadIdx.x * 1e-4);
+    const double d0 = 1.0001 + threadIdx.x * 1e-6;
+    uint64_t a0 = softfloat::from_double(d0);
+    uint64_t a1 = softfloat::from_double(d0 + 1e-4);
+    uint64_t a2 = softfloat::from_double(d0 + 2e-4);
+    uint64_t a3 = softfloat::from_double(d0 + 3e-4);
     _Pragma("unroll 4")
     for (int i = 0; i < ITERS; ++i) {
         a0 = mesa_f64::fmul64(a0, ub);
@@ -345,10 +371,11 @@ template <int ITERS>
 __global__ void k_fma_softfloat(double* out, double b, double c) {
     uint64_t ub = softfloat::from_double(b);
     uint64_t uc = softfloat::from_double(c);
-    uint64_t a0 = softfloat::from_double(1.1 + threadIdx.x * 1e-4);
-    uint64_t a1 = softfloat::from_double(1.2 + threadIdx.x * 1e-4);
-    uint64_t a2 = softfloat::from_double(1.3 + threadIdx.x * 1e-4);
-    uint64_t a3 = softfloat::from_double(1.4 + threadIdx.x * 1e-4);
+    const double d0 = 1.0 + threadIdx.x * 1e-5;
+    uint64_t a0 = softfloat::from_double(d0);
+    uint64_t a1 = softfloat::from_double(d0 + 0.1);
+    uint64_t a2 = softfloat::from_double(d0 + 0.2);
+    uint64_t a3 = softfloat::from_double(d0 + 0.3);
     _Pragma("unroll 4")
     for (int i = 0; i < ITERS; ++i) {
         a0 = softfloat::fma_inline(a0, ub, uc);

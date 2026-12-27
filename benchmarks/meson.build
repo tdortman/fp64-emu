@@ -8,7 +8,7 @@ executable(
 
 executable(
     'bench-ops',
-    'bench_ops.cu',
+    ['bench_ops.cu', 'detail/ops/math_slowpath_probe.cu'],
     dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,

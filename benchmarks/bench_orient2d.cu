@@ -240,6 +240,7 @@ void bench_orient2d(nvbench::state& state) {
     if (method == "uFP64") kernel = select<UnpackedCancelling>(inlined);
     if (method == "uFP64_native") kernel = select<UnpackedCancellingNative>(inlined);
     if (method == "SoftFloat") kernel = select<SoftFloat>(inlined);
+    if (method == "SoftFloat_Inline") kernel = select<SoftFloatInline>(inlined);
     if (method == "uFP64_fast") kernel = select<Unpacked<ufp64_fast>>(inlined);
     if (method == "DF64_48b") kernel = select<FloatFloat>(inlined);
     if (method == "TF72_72b") kernel = select<TripleFloat>(inlined);
@@ -301,7 +302,7 @@ void bench_orient2d(nvbench::state& state) {
     int64_t wrong = 0;
     for (int i = 0; i < kTriangles; ++i) wrong += h_out[i] != ds.signs[i];
     if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
-         method == "uFP64_DualPipe" || method == "SoftFloat") &&
+         method == "uFP64_DualPipe" || method == "SoftFloat" || method == "SoftFloat_Inline") &&
         wrong != 0) {
         throw std::runtime_error(
             method + " returned " + std::to_string(wrong) + " wrong signs on " + input
@@ -343,6 +344,9 @@ void bench_orient2d_filtered(nvbench::state& state) {
     } else if (method == "SoftFloat") {
         fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<SoftFloat, false>>;
         indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<SoftFloat, false>>;
+    } else if (method == "SoftFloat_Inline") {
+        fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<SoftFloatInline, false>>;
+        indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<SoftFloatInline, false>>;
     } else if (method == "CCCL_fp64emu_high") {
         fused_kernel =
             k_orient2d_filtered_fused<ExactPolicyTag<CcclEmu<fp64emu_high, false>, false>>;
@@ -444,7 +448,8 @@ void bench_orient2d_filtered(nvbench::state& state) {
     int64_t wrong = 0;
     for (int i = 0; i < kTriangles; ++i) wrong += h_out[i] != ds.signs[i];
     if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
-         method == "SoftFloat" || method == "FP32_Expansion" || method == "Int128_Bounded") &&
+         method == "SoftFloat" || method == "SoftFloat_Inline" || method == "FP32_Expansion" ||
+         method == "Int128_Bounded") &&
         wrong != 0) {
         throw std::runtime_error(
             method + " filtered (" + mode + ", " + fail_label + ") returned " +
@@ -476,6 +481,7 @@ NVBENCH_BENCH(bench_orient2d)
             "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
+            "SoftFloat_Inline",
             "uFP64_fast",
             "DF64_48b",
             "TF72_72b",
@@ -500,6 +506,7 @@ NVBENCH_BENCH(bench_orient2d_filtered)
             "uFP64",
             "uFP64_native",
             "SoftFloat",
+            "SoftFloat_Inline",
             "CCCL_fp64emu_high",
             "FP32_Expansion",
             "Int128_Bounded",

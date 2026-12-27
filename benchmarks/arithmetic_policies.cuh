@@ -418,6 +418,45 @@ struct SoftFloat {
     }
 };
 
+// Berkeley SoftFloat 3e inlined variant (C8 ablation vs out-of-line SoftFloat).
+struct SoftFloatInline : SoftFloat {
+    __device__ __forceinline__ static uint64_t from_uniform(uint64_t s) {
+        return softfloat::sub_inline(
+            softfloat::from_double(uniform_plus_one_twice(s)), 0x4008000000000000ULL
+        );
+    }
+    __device__ __forceinline__ static uint64_t add(uint64_t a, uint64_t b) {
+        return softfloat::add_inline(a, b);
+    }
+    __device__ __forceinline__ static uint64_t sub(uint64_t a, uint64_t b) {
+        return softfloat::sub_inline(a, b);
+    }
+    __device__ __forceinline__ static uint64_t mul(uint64_t a, uint64_t b) {
+        return softfloat::mul_inline(a, b);
+    }
+    __device__ __forceinline__ static uint64_t sqr(uint64_t a) {
+        return softfloat::mul_inline(a, a);
+    }
+    __device__ __forceinline__ static uint64_t fma(uint64_t a, uint64_t b, uint64_t c) {
+        return softfloat::fma_inline(a, b, c);
+    }
+    __device__ __forceinline__ static uint64_t div(uint64_t a, uint64_t b) {
+        return softfloat::div_inline(a, b);
+    }
+    __device__ __forceinline__ static uint64_t sqrt(uint64_t a) {
+        return softfloat::sqrt_inline(a);
+    }
+    __device__ __forceinline__ static uint64_t rcp(uint64_t a) {
+        return softfloat::div_inline(0x3FF0000000000000ULL, a);
+    }
+    __device__ __forceinline__ static uint64_t neg_twice(uint64_t a) {
+        return softfloat::mul_inline(a, 0xC000000000000000ULL);
+    }
+    __device__ __forceinline__ static uint64_t log(uint64_t a) {
+        return fdlibm_log<SoftFloatInline>(a);
+    }
+};
+
 struct FloatFloat {
     using value = df64;
     __device__ __forceinline__ static df64 lit(double x) {

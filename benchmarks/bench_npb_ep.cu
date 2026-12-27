@@ -125,27 +125,44 @@ void add_text(nvbench::state& state, const char* tag, const char* name, const st
     summary.set_string("value", value);
 }
 
-std::pair<double, double> reduce_ep(const std::vector<EpTally>& h_out, uint64_t& gaussians) {
-    double sx = 0.0, sy = 0.0;
-    gaussians = 0;
+struct EpReduced {
+    double sx = 0.0;
+    double sy = 0.0;
+    uint64_t gaussians = 0;
+    uint64_t q[12] = {};
+};
+
+EpReduced reduce_ep(const std::vector<EpTally>& h_out) {
+    EpReduced r;
     for (const EpTally& t : h_out) {
-        sx += t.sx;
-        sy += t.sy;
-        for (uint64_t word : t.q) {
-            for (int shift = 0; shift < 64; shift += 16) gaussians += (word >> shift) & 0xFFFF;
+        r.sx += t.sx;
+        r.sy += t.sy;
+        for (int w = 0; w < 3; ++w) {
+            const uint64_t word = t.q[w];
+            for (int k = 0; k < 4; ++k) {
+                const uint64_t c = (word >> (16 * k)) & 0xFFFFULL;
+                r.q[w * 4 + k] += c;
+                r.gaussians += c;
+            }
         }
     }
-    return {sx, sy};
+    return r;
 }
 
-std::pair<uint64_t, uint64_t> native_reference_bits(
+struct EpRef {
+    uint64_t sx_bits = 0;
+    uint64_t sy_bits = 0;
+    uint64_t q[12] = {};
+};
+
+EpRef native_reference_bits(
     const std::string& cls_name,
     std::size_t threads,
     cuda::stream& stream,
     EpTally* d_out,
     std::vector<EpTally>& h_out
 ) {
-    static std::map<std::string, std::pair<uint64_t, uint64_t>> cache;
+    static std::map<std::string, EpRef> cache;
     auto it = cache.find(cls_name);
     if (it != cache.end()) return it->second;
 
@@ -156,11 +173,13 @@ std::pair<uint64_t, uint64_t> native_reference_bits(
         cuda::std::span<EpTally>{h_out.data(), threads}
     );
     stream.sync();
-    uint64_t dummy = 0;
-    auto [ref_sx, ref_sy] = reduce_ep(h_out, dummy);
-    auto bits = std::make_pair(std::bit_cast<uint64_t>(ref_sx), std::bit_cast<uint64_t>(ref_sy));
-    cache.emplace(cls_name, bits);
-    return bits;
+    const EpReduced red = reduce_ep(h_out);
+    EpRef ref;
+    ref.sx_bits = std::bit_cast<uint64_t>(red.sx);
+    ref.sy_bits = std::bit_cast<uint64_t>(red.sy);
+    for (int i = 0; i < 12; ++i) ref.q[i] = red.q[i];
+    cache.emplace(cls_name, ref);
+    return ref;
 }
 
 void bench_npb_ep(nvbench::state& state) {
@@ -188,6 +207,7 @@ void bench_npb_ep(nvbench::state& state) {
     if (method == "uFP64") kernel = k_ep<Unpacked<ufp64>>;
     if (method == "uFP64_native") kernel = k_ep<Unpacked<ufp64_native>>;
     if (method == "SoftFloat") kernel = k_ep<SoftFloat>;
+    if (method == "SoftFloat_Inline") kernel = k_ep<SoftFloatInline>;
     if (method == "uFP64_fast") kernel = k_ep<Unpacked<ufp64_fast>>;
     if (method == "DF64_48b") kernel = k_ep<FloatFloat>;
     if (method == "DF64_48b_fdlibm") kernel = k_ep<FloatFloatFdlibm>;
@@ -257,16 +277,23 @@ void bench_npb_ep(nvbench::state& state) {
     );
     stream.sync();
 
-    uint64_t gaussians = 0;
-    auto [sx, sy] = reduce_ep(h_out, gaussians);
+    const EpReduced red = reduce_ep(h_out);
+    const double sx = red.sx;
+    const double sy = red.sy;
+    const uint64_t gaussians = red.gaussians;
     const double err = std::max(std::abs(sx / cls.sx - 1.0), std::abs(sy / cls.sy - 1.0));
     if (!(err <= kEpsilon)) {
         throw std::runtime_error("NPB verification failed, relative error " + format("%.3e", err));
     }
-    const bool bit_exact = (std::bit_cast<uint64_t>(sx) == ref_bits.first) &&
-                           (std::bit_cast<uint64_t>(sy) == ref_bits.second);
+    bool annuli_exact = true;
+    for (int i = 0; i < 12; ++i) {
+        if (red.q[i] != ref_bits.q[i]) annuli_exact = false;
+    }
+    const bool bit_exact = (std::bit_cast<uint64_t>(sx) == ref_bits.sx_bits) &&
+                           (std::bit_cast<uint64_t>(sy) == ref_bits.sy_bits) && annuli_exact;
     if ((method == "uFP64" || method == "uFP64_native" || method == "uFP64_DualPipe" ||
-         method == "SoftFloat" || method == "CCCL_fp64emu_high" || method == "Native_FP64") &&
+         method == "SoftFloat" || method == "SoftFloat_Inline" || method == "CCCL_fp64emu_high" ||
+         method == "Native_FP64") &&
         !bit_exact) {
         throw std::runtime_error(method + " did not match Native_FP64 bit-for-bit on EP");
     }
@@ -290,6 +317,7 @@ NVBENCH_BENCH(bench_npb_ep)
             "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
+            "SoftFloat_Inline",
             "uFP64_fast",
             "DF64_48b",
             "DF64_48b_fdlibm",

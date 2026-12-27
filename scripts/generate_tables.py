@@ -273,9 +273,22 @@ def main(
                 domains.add(domain)
                 if op_name and op_name not in ops:
                     ops.append(op_name)
+            expected_methods = {
+                "Native_FP64",
+                "uFP64_Exact",
+                "uFP64_Exact_Native",
+                "uFP64_Fast",
+            }
+            seen_methods = {row.get("Method", "") for row in math_rows}
+            unknown_methods = sorted(seen_methods - expected_methods)
+            missing_methods = sorted(expected_methods - seen_methods)
+            if unknown_methods or missing_methods:
+                raise typer.BadParameter(
+                    f"bench_math method mismatch: unknown={unknown_methods}, missing={missing_methods}"
+                )
             summary_rows: list[list[str]] = []
             for domain in sorted(domains):
-                for method_name in ("uFP64_Exact", "uFP64_Exact_Pure"):
+                for method_name in ("uFP64_Exact", "uFP64_Exact_Native", "uFP64_Fast"):
                     ratios: list[tuple[float, str]] = []
                     for op_name in ops:
                         nat = times.get((op_name, domain, "Native_FP64"), float("nan"))

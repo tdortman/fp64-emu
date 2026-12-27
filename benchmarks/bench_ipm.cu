@@ -260,8 +260,8 @@ struct LpProblem {
 
 // Construct standard-form inequality LP: min c^T x s.t. A_0 x + z = b, x >= 0, z >= 0.
 // Half of constraints are active (z_i* = 0), a quarter are moderate inactive (z_i* ~ O(1)),
-// and a quarter are high-capacity / big-M inactive bounds (z_i* ~ 10^10), creating 3 clean
-// exponent bands along K with a >10^14 row span in A*D that separates Grade-A from Grade-B GEMM.
+// and a quarter are high-capacity / big-M inactive bounds (z_i* ~ 10^8), creating 3 clean
+// exponent bands along K with a wide row span in A*D that separates Grade-A from Grade-B GEMM.
 LpProblem make_lp(int m, int n0, uint64_t seed) {
     LpProblem lp;
     lp.m = m;

@@ -43,6 +43,9 @@ PolicyDispatch select_policy(const std::string& method) {
     if (method == "SoftFloat") {
         return {run_minimd_step0<SoftFloat>, run_minimd_steps<SoftFloat>};
     }
+    if (method == "SoftFloat_Inline") {
+        return {run_minimd_step0<SoftFloatInline>, run_minimd_steps<SoftFloatInline>};
+    }
     if (method == "uFP64_fast") {
         return {run_minimd_step0<Unpacked<ufp64_fast>>, run_minimd_steps<Unpacked<ufp64_fast>>};
     }
@@ -243,7 +246,7 @@ void bench_minimd(nvbench::state& state) {
                       std::max(std::fabs(t0_cur.tot_eng_per_atom), 1e-30);
 
     if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
-         method == "uFP64_DualPipe" || method == "SoftFloat") &&
+         method == "uFP64_DualPipe" || method == "SoftFloat" || method == "SoftFloat_Inline") &&
         (overflow != 0 || exact_atoms != n || rmsd != 0.0 || !bit_exact)) {
         throw std::runtime_error(
             workload + " " + method + " failed strict check: overflow=" + std::to_string(overflow) +
@@ -274,6 +277,7 @@ NVBENCH_BENCH(bench_minimd)
             "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
+            "SoftFloat_Inline",
             "uFP64_fast",
             "DF64_48b",
             "CCCL_fp32mp2_mid",
