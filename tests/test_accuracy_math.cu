@@ -1,5 +1,9 @@
 #include "detail/accuracy_common.cuh"
 
+#ifdef FP64_EMU_HAVE_MPFR
+#include "mpfr_oracle.hpp"
+#endif
+
 #include <fp64_emu/math.cuh>
 #include <fp64_emu/ufp64.cuh>
 #include "experimental/ufp64_fast.cuh"
@@ -1163,6 +1167,32 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
 
         for (int m = 0; m < 2; ++m) {
             const auto& g = (m == 0) ? h_ufp[i] : h_pure[i];
+#ifdef FP64_EMU_HAVE_MPFR
+            auto check_mpfr = [](double got, int fid, double x, const char* name) {
+                const uint64_t ref = fp64_emu_test::mpfr_oracle_36(
+                    fid, std::bit_cast<uint64_t>(x)
+                );
+                const uint64_t gb = std::bit_cast<uint64_t>(got);
+                ASSERT_TRUE(fp64_emu_test::bits_equal_ieee(gb, ref))
+                    << name << "(" << x << "): got=0x" << std::hex << gb << " mpfr=0x" << ref
+                    << std::dec;
+            };
+            check_mpfr(g.sinpi_v, 11, hx_trig[i], "sinpi");
+            check_mpfr(g.cospi_v, 12, hx_trig[i], "cospi");
+            ASSERT_EQ(std::bit_cast<uint64_t>(g.scpi_s), std::bit_cast<uint64_t>(g.sinpi_v));
+            ASSERT_EQ(std::bit_cast<uint64_t>(g.scpi_c), std::bit_cast<uint64_t>(g.cospi_v));
+            check_mpfr(g.asin_v, 15, hx_unit[i], "asin");
+            check_mpfr(g.acos_v, 16, hx_unit[i], "acos");
+            check_mpfr(g.asinh_v, 22, hx_trig[i], "asinh");
+            check_mpfr(g.acosh_v, 23, hx_pos1[i], "acosh");
+            check_mpfr(g.atanh_v, 24, hx_unit[i], "atanh");
+            check_mpfr(g.erf_v, 25, hx_trig[i], "erf");
+            check_mpfr(g.normcdf_v, 27, hx_trig[i], "normcdf");
+            check_mpfr(g.erfinv_v, 28, hx_unit[i], "erfinv");
+            check_mpfr(g.erfcinv_v, 29, hx_erfc[i], "erfcinv");
+            check_mpfr(g.lgamma_v, 30, hx_gam[i], "lgamma");
+            check_mpfr(g.tgamma_v, 31, hx_gam[i], "tgamma");
+#else
             const auto& r = h_ref[i];
             check_ulp(g.sinpi_v, r.sinpi_v, 1ULL, "sinpi", hx_trig[i]);
             check_ulp(g.cospi_v, r.cospi_v, 1ULL, "cospi", hx_trig[i]);
@@ -1175,8 +1205,6 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             check_ulp(g.atanh_v, ld_atanh, 1ULL, "atanh", hx_unit[i]);
             check_ulp(g.erf_v, ld_erf, 1ULL, "erf", hx_trig[i]);
             check_ulp(g.normcdf_v, ld_normcdf, 1ULL, "normcdf", hx_trig[i]);
-            // Verify erfinv & erfcinv by forward inversion in 80-bit long double (exact ground
-            // truth).
             if (hx_unit[i] != 0.0) {
                 const auto inv_err = std::fabsl(
                     std::erfl(static_cast<long double>(g.erfinv_v)) -
@@ -1187,9 +1215,13 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             }
             check_ulp(g.erfinv_v, r.erfinv_v, 5ULL, "erfinv_vs_cuda", hx_unit[i]);
             check_ulp(g.erfcinv_v, r.erfcinv_v, 5ULL, "erfcinv_vs_cuda", hx_erfc[i]);
-            const uint64_t lg_tol = (hx_gam[i] < 0.0 && std::fabs(ld_lgamma) < 0.5) ? 32ULL : 2ULL;
-            check_ulp(g.lgamma_v, ld_lgamma, lg_tol, "lgamma", hx_gam[i]);
-            check_ulp(g.tgamma_v, ld_tgamma, 2ULL, "tgamma", hx_gam[i]);
+            // Note: glibc 80-bit lgammal loses bits near negative roots; full 0-ULP verification
+            // against an independent oracle runs in verify-math-rne (and above when MPFR is linked).
+            if (hx_gam[i] > 0.0) {
+                check_ulp(g.lgamma_v, ld_lgamma, 1ULL, "lgamma", hx_gam[i]);
+            }
+            check_ulp(g.tgamma_v, ld_tgamma, 1ULL, "tgamma", hx_gam[i]);
+#endif
         }
         // 0-ULP bit-identity between pure ufp64 and ufp64_native across all 14 extra functions,
         // plus host == GPU 0-ULP bit-identity check on every 8th sample (512 vectors x 14 ops).

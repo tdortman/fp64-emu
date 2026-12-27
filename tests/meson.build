@@ -1,8 +1,18 @@
 gtest_main_dep = dependency('gtest_main', required: true)
+mpfr_dep = cpp_compiler.find_library('mpfr', required: false)
+gmp_dep = cpp_compiler.find_library('gmp', required: false)
+have_mpfr = mpfr_dep.found() and gmp_dep.found() and cpp_compiler.has_header('mpfr.h')
 
 minimd_data_arg = '-DMINIMD_DATA_DIR="' + (
     meson.project_source_root() / 'benchmarks/data'
 ) + '"'
+
+test_accuracy_deps = [internal_research_dep, cccl_dep, gtest_main_dep]
+test_accuracy_cuda_args = cuda_args + [minimd_data_arg]
+if have_mpfr
+    test_accuracy_deps += [mpfr_dep, gmp_dep]
+    test_accuracy_cuda_args += ['-DFP64_EMU_HAVE_MPFR=1']
+endif
 
 test_accuracy = executable(
     'test-accuracy',
@@ -11,8 +21,8 @@ test_accuracy = executable(
         'test_accuracy_apps.cu',
         'test_accuracy_math.cu',
     ],
-    dependencies: [internal_research_dep, cccl_dep, gtest_main_dep],
-    cuda_args: cuda_args + [minimd_data_arg],
+    dependencies: test_accuracy_deps,
+    cuda_args: test_accuracy_cuda_args,
     install: false,
 )
 
@@ -75,6 +85,14 @@ verify_math_rne = executable(
     install: false,
 )
 
+pure_sass_probe = executable(
+    'pure-sass-probe',
+    'pure_sass_probe.cu',
+    dependencies: [fp64_emu_dep, cccl_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
 test('accuracy', test_accuracy, protocol: 'gtest')
 test('edge-cases', test_edge_cases, protocol: 'gtest')
 test('ufp64-fma-fast-path', test_ufp64_fma_fast_path, protocol: 'gtest')
@@ -86,8 +104,8 @@ test(
     args: ['--target', 'all', '--rounds', '8', '--seed', '0x20261222'],
 )
 
-uv = find_program('uv', required: false)
-sass_targets = [test_accuracy, test_edge_cases, verify_math_rne]
+uv = find_program('uv', required: true)
+sass_targets = [test_accuracy, test_edge_cases, verify_math_rne, pure_sass_probe]
 
 if cublas_lib.found()
     test_dgemm_tc = executable(
@@ -138,13 +156,33 @@ if cublas_lib.found()
     test('multi-gpu', test_multi_gpu, protocol: 'gtest')
 endif
 
-if uv.found()
-    test(
-        'pure-sass-zero-fp64',
-        uv,
-        args: ['run', '--script', files('check_pure_sass.py'), sass_targets],
-        timeout: 90,
+test(
+    'pure-sass-zero-fp64',
+    uv,
+    args: ['run', '--script', files('check_pure_sass.py'), sass_targets],
+    timeout: 90,
+)
+if have_mpfr
+    mpfr_oracle_cli = executable(
+        'mpfr-oracle-cli',
+        'mpfr_oracle_cli.cpp',
+        dependencies: [mpfr_dep, gmp_dep],
+        install: false,
     )
+    test(
+        'verify-math-rne',
+        uv,
+        args: [
+            'run',
+            '--script',
+            files('verify_math_rne.py'),
+            verify_math_rne,
+            '--mpfr-oracle',
+            mpfr_oracle_cli,
+        ],
+        timeout: 120,
+    )
+else
     test(
         'verify-math-rne',
         uv,

@@ -1107,7 +1107,7 @@ TEST(MiniMdTest, LjAndEamReferenceAndBitExact) {
               << " " << name;
         };
         check_exact_md(run_minimd_steps<Unpacked<ufp64>>, "uFP64");
-        check_exact_md(run_minimd_steps<Unpacked<ufp64_native>>, "uFP64_pure");
+        check_exact_md(run_minimd_steps<Unpacked<ufp64_native>>, "uFP64_native");
         check_exact_md(run_minimd_steps<SoftFloat>, "SoftFloat");
         {
             dual_pipe::runner runner(dev);

@@ -15,7 +15,9 @@ from rich.console import Console
 from rich.table import Table
 
 FP64_OP = re.compile(
-    r"\b(DADD|DMUL|DFMA|DMNMX|DSET|DSETP|"
+    r"\b(DADD|DMUL|DFMA|DMNMX|DSET|DSETP|DSQRT|DDIV|"
+    r"FRND\.(?:[A-Z0-9_]+\.)*F64|"
+    r"MUFU\.(?:RCP64H|RSQ64H)|"
     r"F2F\.(?:[A-Z0-9_]+\.)*F64|F2F\.F64|"
     r"I2F\.(?:[A-Z0-9_]+\.)*F64|"
     r"F2I\.(?:[A-Z0-9_]+\.)*F64)\b"
@@ -25,6 +27,7 @@ FP64_OP = re.compile(
 PURE_FUNC = re.compile(
     r"(ufp64_modeE0|"  # ufp64 (default pure mode, enum value 0)
     r"dgemm_tc6detail|"  # all dgemm_tc kernels
+    r"k_pure_sass_probe|"  # dedicated full public-API SASS probe
     r"pure_mul_fallback|pure_add_fallback|pure_fma_fallback|pure_div_fallback|"
     r"pure_add_sf|pure_fma_sf|fma_exact_int)"
 )

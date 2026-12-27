@@ -990,7 +990,7 @@ TEST(Ufp64EdgeCases, IterativeBoundaryChainNoDrift) {
     stream.sync();
 
     for (int i = 0; i < n; ++i) {
-        EXPECT_LE(double_ulp_diff(h_ufp[i], h_nat[i]), 4ULL)
+        EXPECT_EQ(double_ulp_diff(h_ufp[i], h_nat[i]), 0ULL)
             << "chain drift at i=" << i << ": ufp=" << h_ufp[i] << ", nat=" << h_nat[i];
     }
 }

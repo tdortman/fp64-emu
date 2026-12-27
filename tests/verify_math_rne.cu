@@ -145,15 +145,15 @@ __global__ void k_check_tier1_hits(const double* xs, uint32_t* misses, int n) {
         atomicAdd(&misses[1], 1u);
     }
     auto tr = trig_reduce_q94(xf);
-    if (!tr.is_small) {
+    if (!tr.fallback && !tr.is_small) {
         int64_t sh = 0LL, sl = 0LL, ch = 0LL, cl = 0LL;
         eval_sin_q94(tr.r_hi, tr.r_lo, sh, sl);
         eval_cos_q94(tr.r_hi, tr.r_lo, ch, cl);
-        if (!try_finish_rne_q93<ufp64>(sh, sl, -2, 1u << 16, out)) atomicAdd(&misses[2], 1u);
-        if (!try_finish_rne_q93<ufp64>(ch, cl, -2, 1u << 16, out)) atomicAdd(&misses[3], 1u);
+        if (!try_finish_rne_q93<ufp64>(sh, sl, -2, 1u << 20, out)) atomicAdd(&misses[2], 1u);
+        if (!try_finish_rne_q93<ufp64>(ch, cl, -2, 1u << 20, out)) atomicAdd(&misses[3], 1u);
     }
     auto at = atan_pos_dd(ax, zero);
-    if (!try_finish_rne_dd<ufp64>(at.hi, at.lo, 1u << 14, out)) {
+    if (!try_finish_rne_dd<ufp64>(at.hi, at.lo, 1u << 19, out)) {
         atomicAdd(&misses[4], 1u);
     }
     ufp64_fast a2_hi{}, a2_lo{};
@@ -197,7 +197,7 @@ int run_tier1_check() {
 
     const char* names[6] = {"exp", "log", "sin", "cos", "atan", "erfc"};
     int failed = 0;
-    // Expected miss rate is ~2^-15..2^-17 (< 1 miss per 8192); allow <= 16 (< 0.2%) for margin.
+    // Expected miss rate is <= 2^-11 (~4 misses per 8192 at margin 1u<<20); allow <= 32 (< 0.4%).
     for (int k = 0; k < 6; ++k) {
         std::fprintf(
             stderr,
@@ -207,7 +207,7 @@ int run_tier1_check() {
             n,
             100.0 * static_cast<double>(h_misses[k]) / static_cast<double>(n)
         );
-        if (h_misses[k] > 16u) ++failed;
+        if (h_misses[k] > 32u) ++failed;
     }
     return failed == 0 ? 0 : 1;
 }

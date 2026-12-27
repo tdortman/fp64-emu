@@ -146,6 +146,8 @@
           buildInputs = [
             cudaToolkit
             pkgs.stdenv.cc.cc.lib
+            pkgs.mpfr
+            pkgs.gmp
           ];
 
           nativeBuildInputs = with pkgs; [
@@ -165,7 +167,11 @@
             inherit buildInputs nativeBuildInputs;
 
             env = {
-              CPATH = lib.makeIncludePath [ cuda.path ];
+              CPATH = lib.makeIncludePath [
+                cuda.path
+                pkgs.mpfr.dev
+                pkgs.gmp.dev
+              ];
               CUDA_HOME = cuda.path;
               LD_LIBRARY_PATH = "${
                 lib.makeLibraryPath (buildInputs ++ nativeBuildInputs)

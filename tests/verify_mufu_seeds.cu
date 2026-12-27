@@ -29,6 +29,8 @@ struct SeedStats {
     unsigned long long max_rsqrt_e_lo;       // low 64 bits
     unsigned long long max_rcp_raw_rel_u64;  // max |1 - x*r0| as uint64 double bits
     unsigned long long max_rsqrt_raw_rel_u64;
+    unsigned long long max_rsqrt_d2_err_u64;  // max |d2 - (3/8)*e^2*2^61| (Lean bound: 16)
+    unsigned long long max_sqrt_sec_err_u64;  // max |second - c_ex*2^60|  (Lean bound: 16)
     unsigned int violations;
 };
 
@@ -143,17 +145,19 @@ __global__ void k_sweep_rsqrt_seeds(SeedStats* stats) {
     const uint64_t x_min = b_min << odd;
     const uint64_t x_max = b_max << odd;
 
-    // Check SqrtSeedValid: |X - S0^2| <= 2^43.
+    // Check SqrtSeedValid: |X - S0^2| <= 2^43, and < 2^42 so |r_q60 >> 20| < 2^22 for
+    // ptx::small_to_float().
     const uint64_t s2 = S0 * S0;
     const uint64_t r_min = (x_min > s2) ? (x_min - s2) : (s2 - x_min);
     const uint64_t r_max = (x_max > s2) ? (x_max - s2) : (s2 - x_max);
     const uint64_t r_worst = (r_min > r_max) ? r_min : r_max;
-    if (r_worst > (1ULL << 43)) {
+    if (r_worst >= (1ULL << 42)) {
         atomicAdd(&stats->violations, 1u);
     }
     atomic_max_u64(&stats->max_sqrt_r, r_worst);
 
-    // Check RsqrtSeedValid: |2^106 - X * y0_q23^2| <= 2^87.
+    // Check RsqrtSeedValid: |2^106 - X * y0_q23^2| <= 2^87, and < 2^86 so |e_q59 >> 17| < 2^22
+    // for ptx::small_to_float().
     const unsigned __int128 two106 = static_cast<unsigned __int128>(1) << 106;
     const unsigned __int128 y2 = static_cast<unsigned __int128>(y0_q23) * y0_q23;
     const unsigned __int128 q_min = static_cast<unsigned __int128>(x_min) * y2;
@@ -161,16 +165,77 @@ __global__ void k_sweep_rsqrt_seeds(SeedStats* stats) {
     const unsigned __int128 re_min = (q_min > two106) ? (q_min - two106) : (two106 - q_min);
     const unsigned __int128 re_max = (q_max > two106) ? (q_max - two106) : (two106 - q_max);
     const unsigned __int128 re_worst = (re_min > re_max) ? re_min : re_max;
-    if (re_worst > (static_cast<unsigned __int128>(1) << 87)) {
+    if (re_worst >= (static_cast<unsigned __int128>(1) << 86)) {
         atomicAdd(&stats->violations, 1u);
     }
     atomic_max_u128_approx(&stats->max_rsqrt_e_hi, &stats->max_rsqrt_e_lo, re_worst);
+
+    // Check SqrtSeedValid FP32 second-order term `second` against exact c_ex_q60 at endpoints
+    // and midpoint of [x_min, x_max] (analytically bounded < 7.1 < 16 over all |R| <= 2^43 and
+    // |S0*Y0 - 2^60| <= 2^40: |r_trunc| <= 2^-40, |eps_err| <= 2^-44, |corr_err| < 2^-40.5,
+    // |second - c_ex_q60| <= 2.83 + 3.0 + 0.75 + 0.5 = 7.08 < 16).
+    const double s_d = static_cast<double>(S0) * 0x1p-30;
+    const double y_d = static_cast<double>(Y0) * 0x1p-30;
+    const double eps_ex = fma(s_d, y_d, -1.0);
+    const uint64_t x_pts[3] = {x_min, x_min + ((x_max - x_min) >> 1), x_max};
+    for (int pi = 0; pi < 3; ++pi) {
+        const int64_t r_q60 = static_cast<int64_t>(x_pts[pi] - s2);
+        const int32_t r_hi = static_cast<int32_t>(r_q60 >> 20);
+        const float r_hi_f = __fsub_rn(__int_as_float(r_hi + 0x4B400000), 12582912.0f);
+        const float tf = __fmul_rn(r_hi_f, y0f);
+        const float eps_f = __fmaf_rn(s0f, y0f, -1.0f);
+        const float corr_f = __fmaf_rn(__fmul_rn(tf, 0x1p-42f), y0f, eps_f);
+        const float sec_f = __fmaf_rn(__fmul_rn(tf, -0x1p19f), corr_f, 12582912.0f);
+        const int32_t sec_i = __float_as_int(sec_f) - 0x4B400000;
+        const double r_d = static_cast<double>(r_q60) * 0x1p-60;
+        const double t_d = 0.5 * r_d * y_d;
+        const double c_ex_q60 = -(t_d * (eps_ex + 0.5 * t_d * y_d)) * 0x1p60;
+        const double sec_err = fabs(static_cast<double>(sec_i) - c_ex_q60);
+        if (!(sec_err <= 16.0)) {
+            atomicAdd(&stats->violations, 1u);
+        }
+        const unsigned long long sec_err_bits =
+            static_cast<unsigned long long>(__double_as_longlong(sec_err));
+        atomic_max_u64(&stats->max_sqrt_sec_err_u64, sec_err_bits);
+    }
 
     // Raw FP32 MUFU.RSQRT relative error |y0f_raw - 1/sqrt(xf)| / (1/sqrt(xf)) = |y0f_raw *
     // sqrt(xf) - 1|.
     const double rel = fabs(static_cast<double>(y0f_raw) * sqrt(static_cast<double>(xf)) - 1.0);
     const unsigned long long rel_bits = static_cast<unsigned long long>(__double_as_longlong(rel));
     atomic_max_u64(&stats->max_rsqrt_raw_rel_u64, rel_bits);
+}
+
+// Exhaustive sweep of RsqrtSeedValid's FP32 second-order term `d2` over all 2^23 - 1 integer
+// values k_e = int32_t(e_q59 >> 17) in [-(2^22 - 1), +(2^22 - 1)], which is the full domain of
+// ptx::small_to_float() and covers 100% of all k_e reachable when |2^106 - X*y0^2| < 2^86
+// (exhaustively verified on hardware by k_sweep_rsqrt_seeds above).
+__global__ void k_sweep_rsqrt_d2(SeedStats* stats) {
+    constexpr uint32_t kCount = (1u << 23) - 1u;
+    const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (gid >= kCount) return;
+
+    const int32_t k_e = static_cast<int32_t>(gid) - ((1 << 22) - 1);
+    const float ef = __fsub_rn(__int_as_float(k_e + 0x4B400000), 12582912.0f);
+    const float d2_f = __fmaf_rn(__fmul_rn(ef, 0.75f * 0x1p-24f), ef, 12582912.0f);
+    const int32_t d2_i = __float_as_int(d2_f) - 0x4B400000;
+
+    // Since xy2_q59 = floor(X * y0^2 / 2^47) up to 2 LSBs, e_ex * 2^59 in [k_e*2^17 - 2, (k_e+1)*2^17 + 2].
+    const double e_lo = static_cast<double>(k_e) * 0x1p-42 - 0x1p-58;
+    const double e_hi = static_cast<double>(k_e + 1) * 0x1p-42 + 0x1p-58;
+    const double d2_ex_lo = 0.375 * e_lo * e_lo * 0x1p61;
+    const double d2_ex_hi = 0.375 * e_hi * e_hi * 0x1p61;
+    double err = fmax(fabs(static_cast<double>(d2_i) - d2_ex_lo),
+                      fabs(static_cast<double>(d2_i) - d2_ex_hi));
+    if (e_lo <= 0.0 && 0.0 <= e_hi) {
+        err = fmax(err, fabs(static_cast<double>(d2_i)));
+    }
+    if (!(err <= 16.0)) {
+        atomicAdd(&stats->violations, 1u);
+    }
+    const unsigned long long err_bits =
+        static_cast<unsigned long long>(__double_as_longlong(err));
+    atomic_max_u64(&stats->max_rsqrt_d2_err_u64, err_bits);
 }
 
 }  // namespace
@@ -190,8 +255,10 @@ int main() {
 
     constexpr uint32_t kRcpCount = (1u << 23) + 1u;
     constexpr uint32_t kRsqrtCount = 2u * ((1u << 23) + 1u);
+    constexpr uint32_t kD2Count = (1u << 23) - 1u;
     cuda::launch(stream, cuda::distribute<256>(kRcpCount), k_sweep_rcp_seeds, d_stats.data());
     cuda::launch(stream, cuda::distribute<256>(kRsqrtCount), k_sweep_rsqrt_seeds, d_stats.data());
+    cuda::launch(stream, cuda::distribute<256>(kD2Count), k_sweep_rsqrt_d2, d_stats.data());
 
     SeedStats h{};
     cuda::copy_bytes(
@@ -201,9 +268,11 @@ int main() {
     );
     stream.sync();
 
-    double rcp_raw_rel = 0.0, rsqrt_raw_rel = 0.0;
+    double rcp_raw_rel = 0.0, rsqrt_raw_rel = 0.0, rsqrt_d2_err = 0.0, sqrt_sec_err = 0.0;
     std::memcpy(&rcp_raw_rel, &h.max_rcp_raw_rel_u64, sizeof(double));
     std::memcpy(&rsqrt_raw_rel, &h.max_rsqrt_raw_rel_u64, sizeof(double));
+    std::memcpy(&rsqrt_d2_err, &h.max_rsqrt_d2_err_u64, sizeof(double));
+    std::memcpy(&sqrt_sec_err, &h.max_sqrt_sec_err_u64, sizeof(double));
 
     const double rcp_ratio = static_cast<double>(h.max_rcp_err_q90) / std::ldexp(1.0, 69);
     const double sqrt_r_ratio = static_cast<double>(h.max_sqrt_r) / std::ldexp(1.0, 43);
@@ -213,18 +282,23 @@ int main() {
     const double rsqrt_e_ratio = rsqrt_e_val / std::ldexp(1.0, 87);
 
     std::printf(
-        "Exhaustive sm_120 MUFU seed sweep (rcp: %u inputs, rsqrt: %u inputs)\n"
-        "  rcp.approx.ftz.f32   max raw rel err = %.3e | RcpSeedValid   |2^90 - B*R0|   <= %.4f * "
+        "Exhaustive sm_120 MUFU seed sweep (rcp: %u inputs, rsqrt: %u inputs, d2: %u inputs)\n"
+        "  rcp.approx.ftz.f32   max raw rel err = %.3e | RcpSeedValid   |2^90 - B*R0|    <= %.4f * "
         "2^69 (margin %.2fx)\n"
-        "  rsqrt.approx.ftz.f32 max raw rel err = %.3e | SqrtSeedValid  |X - S0^2|      <= %.4f * "
+        "  rsqrt.approx.ftz.f32 max raw rel err = %.3e | SqrtSeedValid  |X - S0^2|       <= %.4f * "
         "2^43 (margin %.2fx)\n"
-        "                                               | SqrtSeedValid  |S0*Y0 - 2^60|  <= %.4f * "
+        "                                               | SqrtSeedValid  |S0*Y0 - 2^60|   <= %.4f * "
         "2^40 (margin %.2fx)\n"
-        "                                               | RsqrtSeedValid |2^106 - X*y0^2|<= %.4f * "
-        "2^87 (margin %.2fx)\n"
+        "                                               | SqrtSeedValid  |second - c_ex|  <= %.4f "
+        "(bound 16, endpoint/mid sweep + analytic <= 7.1)\n"
+        "                                               | RsqrtSeedValid |2^106 - X*y0^2| <= %.4f "
+        "* 2^87 (margin %.2fx)\n"
+        "                                               | RsqrtSeedValid |d2 - d2_ex|     <= %.4f "
+        "(bound 16, exhaustive)\n"
         "  violations = %u\n",
         kRcpCount,
         kRsqrtCount,
+        kD2Count,
         rcp_raw_rel,
         rcp_ratio,
         1.0 / rcp_ratio,
@@ -233,8 +307,10 @@ int main() {
         1.0 / sqrt_r_ratio,
         sqrt_sy_ratio,
         1.0 / sqrt_sy_ratio,
+        sqrt_sec_err,
         rsqrt_e_ratio,
         1.0 / rsqrt_e_ratio,
+        rsqrt_d2_err,
         h.violations
     );
 
