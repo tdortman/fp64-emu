@@ -24,20 +24,20 @@ All logs in this directory except the retired archival `bench_cpu_native.md` wer
 
 ## Files
 
-| File | Source command | Status |
-| --- | --- | --- |
-| `env.txt` | `scripts/run_benchmarks_with_telemetry.sh` | `281dd668` |
-| `telemetry.log` | `nvidia-smi -i 0` (1 s cadence, 3,770 samples) | `281dd668` |
-| `generated_tables.md` | `./scripts/generate_tables.py benchmarks/results/rtx_5090` | `281dd668` |
-| `bench_arch.txt` | `./build/benchmarks/bench-arch` | `281dd668` |
-| `bench_dgemm.md` | `bench-dgemm` (`Demmel_2b`/`2c` at `N = 1024`) | `281dd668` |
-| `bench_ops.md` | `bench-ops` (unified `sqrt`/`rsqrt`, fixed `BFP64 mul`, `Narrow`/`Wide` math) | `281dd668` |
-| `bench_minimd.md` | `bench-minimd` (`LJ_32k`, `EAM_32k` Copper) | `281dd668` |
-| `bench_npb_ep.md` | `bench-npb-ep` (class B) | `281dd668` |
-| `bench_chaotic_ode.md` | `bench-chaotic-ode` (Burrau 3-body Yoshida-4) | `281dd668` |
-| `bench_stiff_ode.md` | `bench-stiff-ode` (`Max Tol Err`, `Native Share`) | `281dd668` |
-| `bench_orient2d.md` | `bench-orient2d` (unified `Inline = false` filtered bench) | `281dd668` |
-| `bench_workloads.md` | `bench-workloads` (`SparseOutliers`, `Max Rel Err`) | `281dd668` |
-| `bench_cccl_lib.md` | `bench-cccl-lib` (`-rdc=true` default-ABI library mode) | `281dd668` |
-| `bench_ipm.md` | `bench-ipm --m 4096 --n 16384` | `281dd668` |
-| `bench_cpu_native.md` | `bench-cpu-native` (2026-12-23) | Retired / archival |
+| File                   | Source command                                                                | Status             |
+| ---------------------- | ----------------------------------------------------------------------------- | ------------------ |
+| `env.txt`              | `scripts/run_benchmarks_with_telemetry.sh`                                    | `281dd668`         |
+| `telemetry.log`        | `nvidia-smi -i 0` (1 s cadence, 3,770 samples)                                | `281dd668`         |
+| `generated_tables.md`  | `./scripts/generate_tables.py benchmarks/results/rtx_5090`                    | `281dd668`         |
+| `bench_arch.txt`       | `./build/benchmarks/bench-arch`                                               | `281dd668`         |
+| `bench_dgemm.md`       | `bench-dgemm` (`Demmel_2b`/`2c` at `N = 1024`)                                | `281dd668`         |
+| `bench_ops.md`         | `bench-ops` (unified `sqrt`/`rsqrt`, fixed `BFP64 mul`, `Narrow`/`Wide` math) | `281dd668`         |
+| `bench_minimd.md`      | `bench-minimd` (`LJ_32k`, `EAM_32k` Copper)                                   | `281dd668`         |
+| `bench_npb_ep.md`      | `bench-npb-ep` (class B)                                                      | `281dd668`         |
+| `bench_chaotic_ode.md` | `bench-chaotic-ode` (Burrau 3-body Yoshida-4)                                 | `281dd668`         |
+| `bench_stiff_ode.md`   | `bench-stiff-ode` (`Max Tol Err`, `Native Share`)                             | `281dd668`         |
+| `bench_orient2d.md`    | `bench-orient2d` (unified `Inline = false` filtered bench)                    | `281dd668`         |
+| `bench_workloads.md`   | `bench-workloads` (`SparseOutliers`, `Max Rel Err`)                           | `281dd668`         |
+| `bench_cccl_lib.md`    | `bench-cccl-lib` (`-rdc=true` default-ABI library mode)                       | `281dd668`         |
+| `bench_ipm.md`         | `bench-ipm --m 4096 --n 16384`                                                | `281dd668`         |
+| `bench_cpu_native.md`  | `bench-cpu-native` (2026-12-23)                                               | Retired / archival |

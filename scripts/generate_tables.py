@@ -10,13 +10,13 @@ bench_npb_ep.md, bench_chaotic_ode.md, bench_stiff_ode.md, bench_orient2d.md,
 bench_workloads.md) and bench_ipm.md, rendering Markdown or Rich terminal tables.
 """
 
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Annotated
 
+import typer
 from rich.console import Console
 from rich.table import Table
-import typer
 
 
 def parse_markdown_tables(path: Path) -> dict[str, list[dict[str, str]]]:
@@ -79,7 +79,11 @@ def emit_table(
     if markdown:
         typer.echo(f"### {title}\n")
         typer.echo("| " + " | ".join(col for col, _ in columns) + " |")
-        typer.echo("| " + " | ".join("---:" if align == "right" else "---" for _, align in columns) + " |")
+        typer.echo(
+            "| "
+            + " | ".join("---:" if align == "right" else "---" for _, align in columns)
+            + " |"
+        )
         for row in rows:
             typer.echo("| " + " | ".join(row) + " |")
         typer.echo("")
@@ -108,7 +112,10 @@ def main(
     ],
     markdown: Annotated[
         bool,
-        typer.Option("--markdown/--rich", help="Emit raw Markdown tables or Rich terminal tables."),
+        typer.Option(
+            "--markdown/--rich",
+            help="Emit raw Markdown tables or Rich terminal tables.",
+        ),
     ] = True,
 ) -> None:
     console = Console()
@@ -211,17 +218,28 @@ def main(
     if ops_path.exists():
         secs = parse_markdown_tables(ops_path)
         ops_map: dict[str, dict[str, str]] = {}
-        for sec_name, op_label in [("bench_add", "add"), ("bench_mul", "mul"), ("bench_fma", "fma")]:
+        for sec_name, op_label in [
+            ("bench_add", "add"),
+            ("bench_mul", "mul"),
+            ("bench_fma", "fma"),
+        ]:
             for row in secs.get(sec_name, []):
                 method_name = row.get("Method", "")
-                ops_map.setdefault(method_name, {})[op_label] = f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+                ops_map.setdefault(method_name, {})[op_label] = (
+                    f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+                )
         for row in secs.get("bench_div_sqrt", []):
             method_name = row.get("Method", "")
             op_label = row.get("Op", "")
-            ops_map.setdefault(method_name, {})[op_label] = f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+            ops_map.setdefault(method_name, {})[op_label] = (
+                f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+            )
         rows = [
             [fmt_code(method_name, markdown)]
-            + [vals.get(op_key, "-") for op_key in ("add", "mul", "fma", "div", "sqrt", "rsqrt")]
+            + [
+                vals.get(op_key, "-")
+                for op_key in ("add", "mul", "fma", "div", "sqrt", "rsqrt")
+            ]
             for method_name, vals in ops_map.items()
         ]
         emit_table(
@@ -249,7 +267,9 @@ def main(
                 op_name = row.get("Op", "")
                 domain = row.get("Domain", "Narrow")
                 method_name = row.get("Method", "")
-                times[(op_name, domain, method_name)] = parse_time_ms(row.get("GPU Time", ""))
+                times[(op_name, domain, method_name)] = parse_time_ms(
+                    row.get("GPU Time", "")
+                )
                 domains.add(domain)
                 if op_name and op_name not in ops:
                     ops.append(op_name)
@@ -303,14 +323,35 @@ def main(
             continue
         cols = list(sec_rows[0].keys())
         keep = [
-            col for col in ("Problem", "Case", "Cells", "Method", "GPU Time", "Max Tol Err", "Native Share", "PosRMSD", "Exact", "Verdict")
+            col
+            for col in (
+                "Problem",
+                "Case",
+                "Cells",
+                "Method",
+                "GPU Time",
+                "Max Tol Err",
+                "Native Share",
+                "PosRMSD",
+                "Exact",
+                "Verdict",
+            )
             if col in cols
         ]
         rows = [[row.get(col, "") for col in keep] for row in sec_rows]
         emit_table(
             console,
             f"{label} (from {path.name})",
-            [(col, "right" if col in ("GPU Time", "Cells", "Max Tol Err", "Native Share", "PosRMSD") else "left") for col in keep],
+            [
+                (
+                    col,
+                    "right"
+                    if col
+                    in ("GPU Time", "Cells", "Max Tol Err", "Native Share", "PosRMSD")
+                    else "left",
+                )
+                for col in keep
+            ],
             rows,
             markdown,
         )
@@ -355,7 +396,17 @@ def main(
                 continue
             cols = list(sec_rows[0].keys())
             keep = [
-                col for col in ("Input", "Dist", "Method", "GPU Time", "Max Rel Err", "Max Hybrid Err", "Max ULP", "Verdict")
+                col
+                for col in (
+                    "Input",
+                    "Dist",
+                    "Method",
+                    "GPU Time",
+                    "Max Rel Err",
+                    "Max Hybrid Err",
+                    "Max ULP",
+                    "Verdict",
+                )
                 if col in cols
             ]
             if not keep:
@@ -364,7 +415,16 @@ def main(
             emit_table(
                 console,
                 f"Workloads {sec_name} (from bench_workloads.md)",
-                [(col, "right" if col in ("GPU Time", "Max Rel Err", "Max Hybrid Err", "Max ULP") else "left") for col in keep],
+                [
+                    (
+                        col,
+                        "right"
+                        if col
+                        in ("GPU Time", "Max Rel Err", "Max Hybrid Err", "Max ULP")
+                        else "left",
+                    )
+                    for col in keep
+                ],
                 rows,
                 markdown,
             )
