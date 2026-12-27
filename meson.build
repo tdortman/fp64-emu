@@ -83,10 +83,16 @@ install_headers(
 )
 install_headers(
     'include/fp64_emu/detail/math/cr.cuh',
+    'include/fp64_emu/detail/math/cr_exact_algebraic.cuh',
+    'include/fp64_emu/detail/math/cr_mpf_exp_log.cuh',
+    'include/fp64_emu/detail/math/cr_mpf_special.cuh',
+    'include/fp64_emu/detail/math/cr_mpf_trig.cuh',
     'include/fp64_emu/detail/math/exp_log.cuh',
     'include/fp64_emu/detail/math/extra.cuh',
     'include/fp64_emu/detail/math/hyperbolic.cuh',
     'include/fp64_emu/detail/math/kernels.cuh',
+    'include/fp64_emu/detail/math/mpf.cuh',
+    'include/fp64_emu/detail/math/mpf_constants.cuh',
     'include/fp64_emu/detail/math/tables.cuh',
     'include/fp64_emu/detail/math/trig.cuh',
     subdir: 'fp64_emu/detail/math',

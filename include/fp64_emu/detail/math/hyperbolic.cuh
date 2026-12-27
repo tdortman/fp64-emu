@@ -1,13 +1,15 @@
 #ifndef FP64_EMU_DETAIL_MATH_HYPERBOLIC_CUH
 #define FP64_EMU_DETAIL_MATH_HYPERBOLIC_CUH
 
-#include "exp_log.cuh"
+#include <fp64_emu/detail/math/cr_exact_algebraic.cuh>
+#include <fp64_emu/detail/math/cr_mpf_special.cuh>
+#include <fp64_emu/detail/math/exp_log.cuh>
 
 #include <cmath>
 
 namespace fp64_emu {
 
-// Overflow/underflow-free Euclidean hypotenuse via 128-bit integer sum of squares (<= 1 ULP).
+// Euclidean hypotenuse: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T hypot(T x, T y) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -35,18 +37,46 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T hypot(T x, T y) noexcept {
     int32_t eb = 0;
     detail::unpacked::normalize_60(a, neg, ma, ea);
     detail::unpacked::normalize_60(b, neg, mb, eb);
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        ufp64_fast a_s = ufp64_fast::from_raw(static_cast<int64_t>(ma), 0.0f);
+        ufp64_fast b_s =
+            ufp64_fast::from_raw(static_cast<int64_t>(mb), static_cast<float>(eb - ea));
+        ufp64_fast aa_hi{}, aa_lo{}, bb_hi{}, bb_lo{};
+        detail::math::exact_mul_pair(a_s, a_s, aa_hi, aa_lo);
+        detail::math::exact_mul_pair(b_s, b_s, bb_hi, bb_lo);
+        ufp64_fast s_hi{}, s_e{};
+        detail::math::two_sum_fast(aa_hi, bb_hi, s_hi, s_e);
+        ufp64_fast s_lo = detail::math::fast_add(s_e, detail::math::fast_add(aa_lo, bb_lo));
+        auto r = detail::math::dd_sqrt(s_hi, s_lo);
+        T out{};
+        if (FP64_EMU_LIKELY(
+                detail::math::try_finish_rne_dd<T>(
+                    detail::math::fast_ldexp(r.hi, ea),
+                    detail::math::fast_ldexp(r.lo, ea),
+                    1u << 14,
+                    out
+                )
+            )) {
+            return out;
+        }
+        return T{detail::math::cr::hypot_exact_rne(static_cast<double>(x), static_cast<double>(y))};
+    }
     uint64_t ua2 = ma << 2;
     uint64_t ub2 = (mb << 2) >> static_cast<uint32_t>(ea - eb);
     uint64_t s = __umul64hi(ua2, ua2) + __umul64hi(ub2, ub2);
     ufp64_fast r =
         detail::math::fast_sqrt(detail::unpacked::renorm(static_cast<int64_t>(s), 0.0f, 3));
-    return detail::math::finish<T>(detail::math::fast_ldexp(r, ea));
+    ufp64_fast out = detail::math::fast_ldexp(r, ea);
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::hypot_exact_rne(static_cast<double>(x), static_cast<double>(y))};
+    }
     return T{std::hypot(static_cast<double>(x), static_cast<double>(y))};
 #endif
 }
 
-// Cube root via FP32 seed and one 61-bit Halley step (<= 1 ULP).
+// Cube root: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cbrt(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -75,20 +105,83 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cbrt(T x) noexcept {
             detail::math::fast_add(detail::math::fast_ldexp(y3, 1), u)
         )
     );
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        ufp64_fast y2_hi{}, y2_lo{}, y3_hi{}, y3_lo{};
+        detail::math::exact_mul_pair(y, y, y2_hi, y2_lo);
+        detail::math::exact_mul_pair(y2_hi, y, y3_hi, y3_lo);
+        y3_lo = detail::math::fast_fma(y2_lo, y, y3_lo);
+        ufp64_fast d_hi{}, d_lo{};
+        detail::math::two_sum_fast(u, -y3_hi, d_hi, d_lo);
+        ufp64_fast rem = detail::math::fast_sub(detail::math::fast_add(d_hi, d_lo), y3_lo);
+        ufp64_fast dy = detail::math::fast_div(rem, detail::math::fast_mul(ufp64_fast{3.0}, y2_hi));
+        T out{};
+        if (FP64_EMU_LIKELY(
+                detail::math::try_finish_rne_dd<T>(
+                    detail::math::fast_ldexp(y, q), detail::math::fast_ldexp(dy, q), 1u << 14, out
+                )
+            )) {
+            return neg ? -out : out;
+        }
+        return T{detail::math::cr::cbrt_exact_rne(static_cast<double>(x))};
+    }
     ufp64_fast res = detail::math::fast_ldexp(y, q);
-    return detail::math::finish<T>(neg ? -res : res);
+    ufp64_fast out = neg ? -res : res;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::cbrt_exact_rne(static_cast<double>(x))};
+    }
     return T{std::cbrt(static_cast<double>(x))};
 #endif
 }
 
-// Hyperbolic sine via direct Q62 odd polynomial on |x| < 1 and table exp for |x| >= 1 (<= 1 ULP).
+// Hyperbolic sine: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sinh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x) || isinf(x)) return x;
     ufp64_fast ax = detail::math::to_fast(abs(x));
     if (ax.exp < -27.0f) return x;
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        if (ax > ufp64_fast{710.4758600739439}) {
+            return T::from_raw(
+                signbit(x) ? -detail::unpacked::kOne : detail::unpacked::kOne,
+                detail::unpacked::kInf
+            );
+        }
+        T out{};
+        bool ok = false;
+        if (ax.exp < -4.0f) {
+            ufp64_fast z = detail::math::fast_sqr(ax);
+            int64_t p = detail::math::eval_horner_q62(
+                detail::math::to_q62_unit(z), detail::math::kSinhTailQ62
+            );
+            ufp64_fast tail =
+                detail::math::fast_mul(detail::math::fast_mul(ax, z), detail::math::from_q62(p));
+            ufp64_fast s_hi{}, s_lo{};
+            detail::math::two_sum_fast(ax, tail, s_hi, s_lo);
+            ok = detail::math::try_finish_rne_dd<T>(s_hi, s_lo, 1u << 16, out);
+        } else if (ax < ufp64_fast{28.0}) {
+            auto ep = detail::math::exp_core_q93(ax, 0);
+            auto e_dd = detail::math::q93_to_dd(ep.hi_q61, ep.lo_q93, static_cast<float>(ep.k));
+            auto inv = detail::math::dd_rcp(e_dd.hi, e_dd.lo);
+            ufp64_fast s_hi{}, s_e{};
+            detail::math::two_sum_fast(e_dd.hi, -inv.hi, s_hi, s_e);
+            ufp64_fast s_lo = detail::math::fast_add(s_e, detail::math::fast_sub(e_dd.lo, inv.lo));
+            ok = detail::math::try_finish_rne_dd<T>(
+                detail::math::fast_ldexp(s_hi, -1),
+                detail::math::fast_ldexp(s_lo, -1),
+                1u << 16,
+                out
+            );
+        } else {
+            auto ep = detail::math::exp_core_q93(ax, -1);
+            ok = detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out);
+        }
+        if (FP64_EMU_LIKELY(ok)) return signbit(x) ? -out : out;
+        return T{detail::math::cr::sinh_exact_rne(static_cast<double>(x))};
+    }
+
     ufp64_fast res;
     if (ax.exp < 0.0f) {
         if (ax.exp < -4.0f) {
@@ -119,14 +212,17 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sinh(T x) noexcept {
             signbit(x) ? -detail::unpacked::kOne : detail::unpacked::kOne, detail::unpacked::kInf
         );
     }
-    return detail::math::finish<T>(signbit(x) ? -res : res);
+    ufp64_fast out = signbit(x) ? -res : res;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::sinh_exact_rne(static_cast<double>(x))};
+    }
     return T{std::sinh(static_cast<double>(x))};
 #endif
 }
 
-// Hyperbolic cosine via direct Q62 even polynomial on |x| < 1 and table exp for |x| >= 1 (<= 1
-// ULP).
+// Hyperbolic cosine: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cosh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -134,43 +230,118 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cosh(T x) noexcept {
     if (isinf(x)) return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
     ufp64_fast ax = detail::math::to_fast(abs(x));
     if (ax.exp < -27.0f) return T::from_raw(detail::unpacked::kOne, 0.0f);
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        if (ax > ufp64_fast{710.4758600739439}) {
+            return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
+        }
+        T out{};
+        bool ok = false;
+        if (ax.exp < -4.0f) {
+            ufp64_fast z_hi{}, z_lo{};
+            detail::math::exact_mul_pair(ax, ax, z_hi, z_lo);
+            int64_t zq = detail::math::to_q62_unit(z_hi);
+            int64_t acc = detail::math::kCoshTailQ62[9];
+            for (int i = 8; i >= 1; --i) {
+                acc = detail::math::mul_q62(acc, zq) + detail::math::kCoshTailQ62[i];
+            }
+            ufp64_fast tail = detail::math::fast_fma(
+                detail::math::fast_sqr(z_hi),
+                detail::math::from_q62(acc),
+                detail::math::fast_ldexp(z_lo, -1)
+            );
+            ufp64_fast s_hi{}, s_e{};
+            detail::math::two_sum_fast(
+                ufp64_fast{1.0}, detail::math::fast_ldexp(z_hi, -1), s_hi, s_e
+            );
+            ok = detail::math::try_finish_rne_dd<T>(
+                s_hi, detail::math::fast_add(s_e, tail), 1u << 15, out
+            );
+        } else if (ax < ufp64_fast{28.0}) {
+            auto ep = detail::math::exp_core_q93(ax, 0);
+            auto e_dd = detail::math::q93_to_dd(ep.hi_q61, ep.lo_q93, static_cast<float>(ep.k));
+            auto inv = detail::math::dd_rcp(e_dd.hi, e_dd.lo);
+            ufp64_fast s_hi{}, s_e{};
+            detail::math::two_sum_fast(e_dd.hi, inv.hi, s_hi, s_e);
+            ufp64_fast s_lo = detail::math::fast_add(s_e, detail::math::fast_add(e_dd.lo, inv.lo));
+            ok = detail::math::try_finish_rne_dd<T>(
+                detail::math::fast_ldexp(s_hi, -1),
+                detail::math::fast_ldexp(s_lo, -1),
+                1u << 15,
+                out
+            );
+        } else {
+            auto ep = detail::math::exp_core_q93(ax, -1);
+            ok = detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out);
+        }
+        if (FP64_EMU_LIKELY(ok)) return out;
+        return T{detail::math::cr::cosh_exact_rne(static_cast<double>(x))};
+    }
+
+    ufp64_fast res{};
     if (ax.exp < 0.0f) {
         int64_t zq = detail::math::to_q62_unit(detail::math::fast_sqr(ax));
         int64_t p = detail::math::eval_horner_q62(zq, detail::math::kCoshTailQ62);
-        return detail::math::finish<T>(
-            detail::math::from_q62(detail::math::kQ62One + detail::math::mul_q62(zq, p))
-        );
-    }
-    if (ax < ufp64_fast{22.0}) {
+        res = detail::math::from_q62(detail::math::kQ62One + detail::math::mul_q62(zq, p));
+    } else if (ax < ufp64_fast{22.0}) {
         detail::math::exp_parts ep = detail::math::exp_core_q61(ax, 0LL, 0);
         ufp64_fast e = detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k));
-        return detail::math::finish<T>(
-            detail::math::fast_ldexp(detail::math::fast_add(e, detail::math::fast_rcp(e)), -1)
-        );
-    }
-    if (ax <= ufp64_fast{710.4758600739439}) {
+        res = detail::math::fast_ldexp(detail::math::fast_add(e, detail::math::fast_rcp(e)), -1);
+    } else if (ax <= ufp64_fast{710.4758600739439}) {
         detail::math::exp_parts ep = detail::math::exp_core_q61(ax, 0LL, -1);
-        return detail::math::finish<T>(
-            detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k))
-        );
+        res = detail::math::from_q61(ep.val_q61, static_cast<float>(ep.k));
+    } else {
+        return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
     }
-    return T::from_raw(detail::unpacked::kOne, detail::unpacked::kInf);
+    return detail::math::finish<T>(res);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::cosh_exact_rne(static_cast<double>(x))};
+    }
     return T{std::cosh(static_cast<double>(x))};
 #endif
 }
 
-// Hyperbolic tangent via Q62 small-|x| polynomial or single-division expm1(2|x|)/(expm1(2|x|)+2).
+// Hyperbolic tangent: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tanh(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x) || iszero(x)) return x;
     ufp64_fast ax = detail::math::to_fast(abs(x));
     if (ax.exp < -27.0f) return x;
-    ufp64_fast res;
     if (isinf(x) || ax >= ufp64_fast{22.0}) {
-        res = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
-    } else if (ax.exp < -6.0f) {
+        return T::from_raw(signbit(x) ? -detail::unpacked::kOne : detail::unpacked::kOne, 0.0f);
+    }
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        T out{};
+        bool ok = false;
+        if (ax.exp < -7.0f) {
+            ufp64_fast z = detail::math::fast_sqr(ax);
+            int64_t p = detail::math::eval_horner_q62(
+                detail::math::to_q62_unit(z), detail::math::kTanhTailQ62
+            );
+            ufp64_fast tail =
+                detail::math::fast_mul(detail::math::fast_mul(ax, z), detail::math::from_q62(p));
+            ufp64_fast s_hi{}, s_lo{};
+            detail::math::two_sum_fast(ax, tail, s_hi, s_lo);
+            ok = detail::math::try_finish_rne_dd<T>(s_hi, s_lo, 1u << 15, out);
+        } else {
+            auto ep = detail::math::exp_core_q93(detail::math::fast_ldexp(ax, 1), 0);
+            auto e_dd = detail::math::q93_to_dd(ep.hi_q61, ep.lo_q93, static_cast<float>(ep.k));
+            ufp64_fast n_hi{}, n_e{}, d_hi{}, d_e{};
+            detail::math::two_sum_fast(e_dd.hi, ufp64_fast{-1.0}, n_hi, n_e);
+            detail::math::two_sum_fast(e_dd.hi, ufp64_fast{1.0}, d_hi, d_e);
+            ufp64_fast dn_hi{}, dn_lo{};
+            detail::math::two_sum_fast(d_hi, detail::math::fast_add(d_e, e_dd.lo), dn_hi, dn_lo);
+            auto q_dd =
+                detail::math::dd_div(n_hi, detail::math::fast_add(n_e, e_dd.lo), dn_hi, dn_lo);
+            ok = detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 16, out);
+        }
+        if (FP64_EMU_LIKELY(ok)) return signbit(x) ? -out : out;
+        return T{detail::math::cr::tanh_exact_rne(static_cast<double>(x))};
+    }
+
+    ufp64_fast res;
+    if (ax.exp < -6.0f) {
         ufp64_fast z = detail::math::fast_sqr(ax);
         int64_t p =
             detail::math::eval_horner_q62(detail::math::to_q62_unit(z), detail::math::kTanhTailQ62);
@@ -179,16 +350,21 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tanh(T x) noexcept {
         ufp64_fast t = detail::math::expm1_core_fast(detail::math::fast_ldexp(ax, 1));
         res = detail::math::fast_div(t, detail::math::fast_add(t, ufp64_fast{2.0}));
     }
-    return detail::math::finish<T>(signbit(x) ? -res : res);
+    ufp64_fast out = signbit(x) ? -res : res;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::tanh_exact_rne(static_cast<double>(x))};
+    }
     return T{std::tanh(static_cast<double>(x))};
 #endif
 }
 
-// Complementary error function across 5 minimax regions (<= 1 ULP including subnormal tail).
-template <ufp64_like T>
-FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfc(T x) noexcept {
+namespace detail::math {
+
 #if FP64_EMU_IS_DEVICE_CODE
+// Compute erfc(af) * exp(af^2) * af = g(af) for af > 1.25 (rational minimax in s = 1/af^2).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast erfcx_gt125_fast(ufp64_fast af) noexcept {
     static constexpr double kP3[8] = {
         -0x1.20dd738389183p-2,
         -0x1.48795f428cb63p+2,
@@ -243,7 +419,27 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfc(T x) noexcept {
         0x1.a5742fdcb8f5bp+10,
         0x1.70f9a6a2fca25p+9,
     };
+    ufp64_fast s = fast_rcp(fast_sqr(af));
+    ufp64_fast corr;
+    if (af <= ufp64_fast{2.5}) {
+        corr = fast_mul(s, fast_div(eval_horner_fast(s, kP3), eval_horner_fast(s, kQ3)));
+    } else if (af <= ufp64_fast{6.0}) {
+        corr = fast_mul(s, fast_div(eval_horner_fast(s, kP4), eval_horner_fast(s, kQ4)));
+    } else {
+        corr = fast_mul(s, fast_div(eval_horner_fast(s, kP5), eval_horner_fast(s, kQ5)));
+    }
+    ufp64_fast g = fast_add(ufp64_fast::from_raw(1300932607094779154LL, -1.0f), corr);
+    return fast_div(g, af);
+}
+#endif
 
+}  // namespace detail::math
+
+// Complementary error function: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host &
+// device).
+template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfc(T x) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
     if (isnan(x)) return x;
     if (iszero(x)) return T::from_raw(detail::unpacked::kOne, 0.0f);
     if (x <= T{-6.0}) return T{2.0};
@@ -251,59 +447,56 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfc(T x) noexcept {
 
     ufp64_fast xf = detail::math::to_fast(x);
     ufp64_fast af = abs(xf);
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
+        ufp64_fast a2_hi{}, a2_lo{};
+        if (af > ufp64_fast{1.25}) {
+            detail::math::exact_mul_pair(af, af, a2_hi, a2_lo);
+        }
+        auto ec = detail::math::erfc_pos_dd(af, zero, -a2_hi, -a2_lo);
+        ufp64_fast r_hi = ec.hi;
+        ufp64_fast r_lo = ec.lo;
+        if (signbit(x)) {
+            ufp64_fast s_hi{}, s_e{};
+            detail::math::two_sum_fast(ufp64_fast{2.0}, -ec.hi, s_hi, s_e);
+            r_hi = s_hi;
+            r_lo = detail::math::fast_sub(s_e, ec.lo);
+        }
+        T out{};
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
+            return out;
+        }
+        return T{detail::math::cr::erfc_exact_rne(static_cast<double>(x))};
+    }
+
+    ufp64_fast res{};
     if (af <= ufp64_fast{0.84375}) {
         int64_t xq = detail::math::to_q62_unit(xf);
         int64_t zq = detail::math::mul_q62(xq, xq);
         int64_t rq = detail::math::eval_horner_q62(zq, detail::math::kErfcP1Q62);
-        return detail::math::finish<T>(
-            detail::math::from_q62(detail::math::kQ62One - xq - detail::math::mul_q62(xq, rq))
-        );
-    }
-    if (af <= ufp64_fast{1.25}) {
+        res = detail::math::from_q62(detail::math::kQ62One - xq - detail::math::mul_q62(xq, rq));
+    } else if (af <= ufp64_fast{1.25}) {
         int64_t dq =
             detail::math::to_q62_unit(detail::math::fast_sub(af, ufp64_fast{0x1.0c00000000000p+0}));
         ufp64_fast val =
             detail::math::from_q62(detail::math::eval_horner_q62(dq, detail::math::kErfcP2Q62));
-        return detail::math::finish<T>(
-            signbit(x) ? detail::math::fast_sub(ufp64_fast{2.0}, val) : val
-        );
-    }
-
-    ufp64_fast s = detail::math::fast_rcp(detail::math::fast_sqr(af));
-    ufp64_fast corr;
-    if (af <= ufp64_fast{2.5}) {
-        corr = detail::math::fast_mul(
-            s,
-            detail::math::fast_div(
-                detail::math::eval_horner_fast(s, kP3), detail::math::eval_horner_fast(s, kQ3)
-            )
-        );
-    } else if (af <= ufp64_fast{6.0}) {
-        corr = detail::math::fast_mul(
-            s,
-            detail::math::fast_div(
-                detail::math::eval_horner_fast(s, kP4), detail::math::eval_horner_fast(s, kQ4)
-            )
-        );
+        res = signbit(x) ? detail::math::fast_sub(ufp64_fast{2.0}, val) : val;
     } else {
-        corr = detail::math::fast_mul(
-            s,
-            detail::math::fast_div(
-                detail::math::eval_horner_fast(s, kP5), detail::math::eval_horner_fast(s, kQ5)
-            )
-        );
+        ufp64_fast ex = detail::math::erfcx_gt125_fast(af);
+        ufp64_fast a2_hi;
+        ufp64_fast a2_lo;
+        detail::math::exact_mul_pair(af, af, a2_hi, a2_lo);
+        int64_t lo_q62 = detail::math::to_q62_unit(-a2_lo);
+        detail::math::exp_parts ep = detail::math::exp_core_q61(-a2_hi, lo_q62, 0);
+        ufp64_fast y = detail::math::from_q61(ep.val_q61);
+        ufp64_fast val = detail::math::fast_ldexp(detail::math::fast_mul(ex, y), ep.k);
+        res = signbit(x) ? detail::math::fast_sub(ufp64_fast{2.0}, val) : val;
     }
-    ufp64_fast g = detail::math::fast_add(ufp64_fast{0x1.20dd750429b6dp-1}, corr);
-    ufp64_fast a2_hi;
-    ufp64_fast a2_lo;
-    detail::math::exact_mul_pair(af, af, a2_hi, a2_lo);
-    int64_t lo_q62 = detail::math::to_q62_unit(-a2_lo);
-    detail::math::exp_parts ep = detail::math::exp_core_q61(-a2_hi, lo_q62, 0);
-    ufp64_fast y = detail::math::from_q61(ep.val_q61);
-    ufp64_fast val =
-        detail::math::fast_ldexp(detail::math::fast_div(detail::math::fast_mul(g, y), af), ep.k);
-    return detail::math::finish<T>(signbit(x) ? detail::math::fast_sub(ufp64_fast{2.0}, val) : val);
+    return detail::math::finish<T>(res);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::erfc_exact_rne(static_cast<double>(x))};
+    }
     return T{std::erfc(static_cast<double>(x))};
 #endif
 }

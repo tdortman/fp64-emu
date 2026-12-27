@@ -191,6 +191,21 @@ TEST(Ufp64MathTest, LogExpSinCosSincosAccuracyAndSpecials) {
             check_fn(out[i].exp_v, std::exp(x), x, label, max_ulp);
             check_fn(out[i].sin_v, std::sin(x), x, label, max_ulp);
             check_fn(out[i].cos_v, std::cos(x), x, label, max_ulp);
+            if constexpr (detail::unpacked::is_exact_v<T>) {
+                auto check_exact = [&](double g, double h, const char* fn) {
+                    if (std::isnan(h)) {
+                        EXPECT_TRUE(std::isnan(g)) << label << " " << fn << "(" << x << ")";
+                    } else {
+                        EXPECT_EQ(std::bit_cast<uint64_t>(g), std::bit_cast<uint64_t>(h))
+                            << label << " host!=gpu 0-ULP " << fn << "(" << x << ")";
+                    }
+                };
+                T hx{x};
+                check_exact(out[i].log_v, static_cast<double>(log(hx)), "log");
+                check_exact(out[i].exp_v, static_cast<double>(exp(hx)), "exp");
+                check_exact(out[i].sin_v, static_cast<double>(sin(hx)), "sin");
+                check_exact(out[i].cos_v, static_cast<double>(cos(hx)), "cos");
+            }
             if (!std::isnan(out[i].sin_v)) {
                 EXPECT_EQ(
                     std::bit_cast<uint64_t>(out[i].sc_s), std::bit_cast<uint64_t>(out[i].sin_v)
@@ -586,6 +601,29 @@ TEST(Ufp64MathTest, ExtendedTranscendentalsAccuracyAndSpecials) {
                 (p + " erfc").c_str(),
                 max_ulp
             );
+            if constexpr (detail::unpacked::is_exact_v<T>) {
+                auto check_exact = [&](double g, double h, const char* fn) {
+                    if (std::isnan(h)) {
+                        EXPECT_TRUE(std::isnan(g)) << label << " " << fn << "(" << x << ")";
+                    } else {
+                        EXPECT_EQ(std::bit_cast<uint64_t>(g), std::bit_cast<uint64_t>(h))
+                            << label << " host!=gpu 0-ULP " << fn << "(" << x << ")";
+                    }
+                };
+                T hx{x};
+                check_exact(out1[i].log2_v, static_cast<double>(log2(hx)), "log2");
+                check_exact(out1[i].log10_v, static_cast<double>(log10(hx)), "log10");
+                check_exact(out1[i].log1p_v, static_cast<double>(log1p(hx)), "log1p");
+                check_exact(out1[i].exp2_v, static_cast<double>(exp2(hx)), "exp2");
+                check_exact(out1[i].expm1_v, static_cast<double>(expm1(hx)), "expm1");
+                check_exact(out1[i].tan_v, static_cast<double>(tan(hx)), "tan");
+                check_exact(out1[i].atan_v, static_cast<double>(atan(hx)), "atan");
+                check_exact(out1[i].cbrt_v, static_cast<double>(cbrt(hx)), "cbrt");
+                check_exact(out1[i].sinh_v, static_cast<double>(sinh(hx)), "sinh");
+                check_exact(out1[i].cosh_v, static_cast<double>(cosh(hx)), "cosh");
+                check_exact(out1[i].tanh_v, static_cast<double>(tanh(hx)), "tanh");
+                check_exact(out1[i].erfc_v, static_cast<double>(erfc(hx)), "erfc");
+            }
         }
         for (std::size_t i = 0; i < n2; ++i) {
             double x = xs2[i];
@@ -594,11 +632,27 @@ TEST(Ufp64MathTest, ExtendedTranscendentalsAccuracyAndSpecials) {
             check_fn2(out2[i].pow_v, std::pow(x, y), x, y, (p + " pow").c_str(), max_ulp);
             check_fn2(out2[i].atan2_v, std::atan2(x, y), x, y, (p + " atan2").c_str(), max_ulp);
             check_fn2(out2[i].hypot_v, std::hypot(x, y), x, y, (p + " hypot").c_str(), max_ulp);
+            if constexpr (detail::unpacked::is_exact_v<T>) {
+                auto check_exact2 = [&](double g, double h, const char* fn) {
+                    if (std::isnan(h)) {
+                        EXPECT_TRUE(std::isnan(g))
+                            << label << " " << fn << "(" << x << "," << y << ")";
+                    } else {
+                        EXPECT_EQ(std::bit_cast<uint64_t>(g), std::bit_cast<uint64_t>(h))
+                            << label << " host!=gpu 0-ULP " << fn << "(" << x << "," << y << ")";
+                    }
+                };
+                T hx{x};
+                T hy{y};
+                check_exact2(out2[i].pow_v, static_cast<double>(pow(hx, hy)), "pow");
+                check_exact2(out2[i].atan2_v, static_cast<double>(atan2(hx, hy)), "atan2");
+                check_exact2(out2[i].hypot_v, static_cast<double>(hypot(hx, hy)), "hypot");
+            }
         }
     };
 
     run_type(ufp64{}, "ufp64", 1ULL);
-    run_type(ufp64_pure{}, "ufp64_pure", 1ULL);
+    run_type(ufp64_native{}, "ufp64_native", 1ULL);
     run_type(ufp64_fast{}, "ufp64_fast", 2ULL);
 
     // Host-path smoke check across all 15 new functions.
@@ -1137,11 +1191,110 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             check_ulp(g.lgamma_v, ld_lgamma, lg_tol, "lgamma", hx_gam[i]);
             check_ulp(g.tgamma_v, ld_tgamma, 2ULL, "tgamma", hx_gam[i]);
         }
-        // Extended-precision (~106-bit DD refined) cr_* checks:
-        // Note: cr_* is NOT guaranteed 0.5 ULP on worst-case TMD midpoints (e.g. R7
-        // cr_exp(0x1.9e9cbbfd6080bp-31) errs by 1 ULP). Verify <= 1 ULP against 80-bit long double
-        // on all inputs, 0 ULP away from near-midpoints, and real host cr_* comparison (including
-        // cr_sin and cr_cos, which use std::sinl/std::cosl on host so allow <= 1 ULP host/GPU).
+        // 0-ULP bit-identity between pure ufp64 and ufp64_native across all 14 extra functions,
+        // plus host == GPU 0-ULP bit-identity check on every 8th sample (512 vectors x 14 ops).
+        auto check_bit_eq = [](double a, double b, const char* fn, double x) {
+            if (std::isnan(b)) {
+                ASSERT_TRUE(std::isnan(a)) << fn << "(" << x << ")";
+            } else {
+                ASSERT_EQ(std::bit_cast<uint64_t>(a), std::bit_cast<uint64_t>(b))
+                    << fn << "(" << x << "): a=" << a << " b=" << b;
+            }
+        };
+        check_bit_eq(h_ufp[i].sinpi_v, h_pure[i].sinpi_v, "pure_vs_native sinpi", hx_trig[i]);
+        check_bit_eq(h_ufp[i].cospi_v, h_pure[i].cospi_v, "pure_vs_native cospi", hx_trig[i]);
+        check_bit_eq(h_ufp[i].asin_v, h_pure[i].asin_v, "pure_vs_native asin", hx_unit[i]);
+        check_bit_eq(h_ufp[i].acos_v, h_pure[i].acos_v, "pure_vs_native acos", hx_unit[i]);
+        check_bit_eq(h_ufp[i].asinh_v, h_pure[i].asinh_v, "pure_vs_native asinh", hx_trig[i]);
+        check_bit_eq(h_ufp[i].acosh_v, h_pure[i].acosh_v, "pure_vs_native acosh", hx_pos1[i]);
+        check_bit_eq(h_ufp[i].atanh_v, h_pure[i].atanh_v, "pure_vs_native atanh", hx_unit[i]);
+        check_bit_eq(h_ufp[i].erf_v, h_pure[i].erf_v, "pure_vs_native erf", hx_trig[i]);
+        check_bit_eq(h_ufp[i].normcdf_v, h_pure[i].normcdf_v, "pure_vs_native normcdf", hx_trig[i]);
+        check_bit_eq(h_ufp[i].erfinv_v, h_pure[i].erfinv_v, "pure_vs_native erfinv", hx_unit[i]);
+        check_bit_eq(h_ufp[i].erfcinv_v, h_pure[i].erfcinv_v, "pure_vs_native erfcinv", hx_erfc[i]);
+        check_bit_eq(h_ufp[i].lgamma_v, h_pure[i].lgamma_v, "pure_vs_native lgamma", hx_gam[i]);
+        check_bit_eq(h_ufp[i].tgamma_v, h_pure[i].tgamma_v, "pure_vs_native tgamma", hx_gam[i]);
+        if ((i & 7) == 0) {
+            check_bit_eq(
+                h_ufp[i].sinpi_v,
+                static_cast<double>(sinpi(ufp64{hx_trig[i]})),
+                "host_vs_gpu sinpi",
+                hx_trig[i]
+            );
+            check_bit_eq(
+                h_ufp[i].cospi_v,
+                static_cast<double>(cospi(ufp64{hx_trig[i]})),
+                "host_vs_gpu cospi",
+                hx_trig[i]
+            );
+            check_bit_eq(
+                h_ufp[i].asin_v,
+                static_cast<double>(asin(ufp64{hx_unit[i]})),
+                "host_vs_gpu asin",
+                hx_unit[i]
+            );
+            check_bit_eq(
+                h_ufp[i].acos_v,
+                static_cast<double>(acos(ufp64{hx_unit[i]})),
+                "host_vs_gpu acos",
+                hx_unit[i]
+            );
+            check_bit_eq(
+                h_ufp[i].asinh_v,
+                static_cast<double>(asinh(ufp64{hx_trig[i]})),
+                "host_vs_gpu asinh",
+                hx_trig[i]
+            );
+            check_bit_eq(
+                h_ufp[i].acosh_v,
+                static_cast<double>(acosh(ufp64{hx_pos1[i]})),
+                "host_vs_gpu acosh",
+                hx_pos1[i]
+            );
+            check_bit_eq(
+                h_ufp[i].atanh_v,
+                static_cast<double>(atanh(ufp64{hx_unit[i]})),
+                "host_vs_gpu atanh",
+                hx_unit[i]
+            );
+            check_bit_eq(
+                h_ufp[i].erf_v,
+                static_cast<double>(erf(ufp64{hx_trig[i]})),
+                "host_vs_gpu erf",
+                hx_trig[i]
+            );
+            check_bit_eq(
+                h_ufp[i].normcdf_v,
+                static_cast<double>(normcdf(ufp64{hx_trig[i]})),
+                "host_vs_gpu normcdf",
+                hx_trig[i]
+            );
+            check_bit_eq(
+                h_ufp[i].erfinv_v,
+                static_cast<double>(erfinv(ufp64{hx_unit[i]})),
+                "host_vs_gpu erfinv",
+                hx_unit[i]
+            );
+            check_bit_eq(
+                h_ufp[i].erfcinv_v,
+                static_cast<double>(erfcinv(ufp64{hx_erfc[i]})),
+                "host_vs_gpu erfcinv",
+                hx_erfc[i]
+            );
+            check_bit_eq(
+                h_ufp[i].lgamma_v,
+                static_cast<double>(lgamma(ufp64{hx_gam[i]})),
+                "host_vs_gpu lgamma",
+                hx_gam[i]
+            );
+            check_bit_eq(
+                h_ufp[i].tgamma_v,
+                static_cast<double>(tgamma(ufp64{hx_gam[i]})),
+                "host_vs_gpu tgamma",
+                hx_gam[i]
+            );
+        }
+        // Correctly rounded IEEE-754 RNE cr_* checks (0-ULP host == GPU bit-identity).
         auto check_cr = [&](double got,
                             double host_cr,
                             long double ref_ld,
@@ -1181,8 +1334,259 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             check_cr(g.log_v, h_log, ld_log, 0ULL, "cr_log", hx_pos[i]);
             check_cr(g.log2_v, h_log2, ld_log2, 0ULL, "cr_log2", hx_pos[i]);
             check_cr(g.log10_v, h_log10, ld_log10, 0ULL, "cr_log10", hx_pos[i]);
-            check_cr(g.sin_v, h_sin, ld_sin, 1ULL, "cr_sin", hx_cr_trig[i]);
-            check_cr(g.cos_v, h_cos, ld_cos, 1ULL, "cr_cos", hx_cr_trig[i]);
+            check_cr(g.sin_v, h_sin, ld_sin, 0ULL, "cr_sin", hx_cr_trig[i]);
+            check_cr(g.cos_v, h_cos, ld_cos, 0ULL, "cr_cos", hx_cr_trig[i]);
         }
+    }
+}
+
+namespace {
+
+template <typename U>
+__host__ __device__ double eval_exact33_fn(int id, double x_d, double y_d) {
+    U x{x_d};
+    U y{y_d};
+    switch (id) {
+        case 0:
+            return static_cast<double>(exp(x));
+        case 1:
+            return static_cast<double>(exp2(x));
+        case 2:
+            return static_cast<double>(expm1(x));
+        case 3:
+            return static_cast<double>(log(x));
+        case 4:
+            return static_cast<double>(log2(x));
+        case 5:
+            return static_cast<double>(log10(x));
+        case 6:
+            return static_cast<double>(log1p(x));
+        case 7:
+            return static_cast<double>(pow(x, y));
+        case 8:
+            return static_cast<double>(sin(x));
+        case 9:
+            return static_cast<double>(cos(x));
+        case 10:
+            return static_cast<double>(tan(x));
+        case 11:
+            return static_cast<double>(sinpi(x));
+        case 12:
+            return static_cast<double>(cospi(x));
+        case 13:
+            return static_cast<double>(atan(x));
+        case 14:
+            return static_cast<double>(atan2(x, y));
+        case 15:
+            return static_cast<double>(asin(x));
+        case 16:
+            return static_cast<double>(acos(x));
+        case 17:
+            return static_cast<double>(hypot(x, y));
+        case 18:
+            return static_cast<double>(cbrt(x));
+        case 19:
+            return static_cast<double>(sinh(x));
+        case 20:
+            return static_cast<double>(cosh(x));
+        case 21:
+            return static_cast<double>(tanh(x));
+        case 22:
+            return static_cast<double>(asinh(x));
+        case 23:
+            return static_cast<double>(acosh(x));
+        case 24:
+            return static_cast<double>(atanh(x));
+        case 25:
+            return static_cast<double>(erf(x));
+        case 26:
+            return static_cast<double>(erfc(x));
+        case 27:
+            return static_cast<double>(normcdf(x));
+        case 28:
+            return static_cast<double>(erfinv(x));
+        case 29:
+            return static_cast<double>(erfcinv(x));
+        case 30:
+            return static_cast<double>(lgamma(x));
+        case 31:
+            return static_cast<double>(tgamma(x));
+        case 32: {
+            U s{};
+            U c{};
+            sincos(x, s, c);
+            return static_cast<double>(s);
+        }
+        case 33: {
+            U s{};
+            U c{};
+            sincos(x, s, c);
+            return static_cast<double>(c);
+        }
+        case 34: {
+            U s{};
+            U c{};
+            sincospi(x, s, c);
+            return static_cast<double>(s);
+        }
+        case 35: {
+            U s{};
+            U c{};
+            sincospi(x, s, c);
+            return static_cast<double>(c);
+        }
+        default:
+            return 0.0;
+    }
+}
+
+template <typename U>
+__global__ void
+k_test_exact_rne_33(const int* ids, const uint64_t* xs, const uint64_t* ys, uint64_t* out, int n) {
+    int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (i >= n) return;
+    double x = fp64_emu::detail::math::mp::bits_to_f64(xs[i]);
+    double y = fp64_emu::detail::math::mp::bits_to_f64(ys[i]);
+    out[i] = fp64_emu::detail::math::mp::f64_to_bits(eval_exact33_fn<U>(ids[i], x, y));
+}
+
+}  // namespace
+
+TEST(Ufp64MathTest, CorrectlyRoundedRneExact33) {
+    struct ExactCase {
+        const char* name;
+        int id;
+        uint64_t bx;
+        uint64_t by;
+        uint64_t expected;
+    };
+    // Exact 0-ULP IEEE-754 RNE vectors verified against 400-1500-bit mpmath, including
+    // worst-case TMD midpoints, subnormals, overflow boundaries, and fast-path stitch points.
+    // clang-format off
+    const ExactCase cases[] = {
+        {"exp_tmd",      0, 0x3e09e9cbbfd6080bULL, 0x0000000000000000ULL, 0x3ff000000033d398ULL},
+        {"exp2_sub",     1, 0xc090cbffffffffffULL, 0x0000000000000000ULL, 0x0000000000000001ULL},
+        {"expm1_cut",    2, 0x4043526f5ad6ad8eULL, 0x0000000000000000ULL, 0x436aeffbf2276a89ULL},
+        {"log_1e-16",    3, 0x3c9cd2b297d889bcULL, 0x0000000000000000ULL, 0xc0426bb1bbb55516ULL},
+        {"log2_near1",   4, 0x3ff0a9eb35404a22ULL, 0x0000000000000000ULL, 0x3fae062a2be280bfULL},
+        {"log10_near1",  5, 0x3fee865c8051a86cULL, 0x0000000000000000ULL, 0xbf94fd05ca03af28ULL},
+        {"log1p_neg",    6, 0xbfe00e53731fa56aULL, 0x0000000000000000ULL, 0xbfe64af6c0a37ef5ULL},
+        {"pow_3_34",     7, 0x4008000000000000ULL, 0x4041000000000000ULL, 0x434d9fe779881944ULL},
+        {"pow_9_17.5",   7, 0x4022000000000000ULL, 0x4031800000000000ULL, 0x436637ed9b2612f3ULL},
+        {"sin_2p1000",   8, 0x7e70000000000000ULL, 0x0000000000000000ULL, 0xbfc460b8ae1c886eULL},
+        {"cos_2p1000",   9, 0x7e70000000000000ULL, 0x0000000000000000ULL, 0x3fef9785160c8815ULL},
+        {"tan_2p1000",  10, 0x7e70000000000000ULL, 0x0000000000000000ULL, 0xbfc4a41d560c08ccULL},
+        {"sinpi_small", 11, 0xbe33ef57e6367632ULL, 0x0000000000000000ULL, 0xbe4f505020b05356ULL},
+        {"cospi_large", 12, 0x418addbf939c2898ULL, 0x0000000000000000ULL, 0x3fc386fb25f897e1ULL},
+        {"atan",        13, 0x4003bc654eed886cULL, 0x0000000000000000ULL, 0x3ff2f8904763ce4eULL},
+        {"atan2_under", 14, 0x01a56e1fc2f8f359ULL, 0x7e37e43c8800759cULL, 0x0000000000000000ULL},
+        {"asin",        15, 0x3fe0c2f10219e36fULL, 0x0000000000000000ULL, 0x3fe1a44393097210ULL},
+        {"acos",        16, 0x3fe5b3625d5df77aULL, 0x0000000000000000ULL, 0x3fea6af7299a1d8dULL},
+        {"hypot_sub",   17, 0x0000000000000003ULL, 0x0000000000000004ULL, 0x0000000000000005ULL},
+        {"cbrt_neg",    18, 0xc094bafd8951b800ULL, 0x0000000000000000ULL, 0xc025f9fee75534adULL},
+        {"sinh_max",    19, 0x408633ce8fb9f87cULL, 0x0000000000000000ULL, 0x7feffffffffff93bULL},
+        {"cosh_max",    20, 0x408633ce8fb9f87cULL, 0x0000000000000000ULL, 0x7feffffffffff93bULL},
+        {"tanh",        21, 0x40096aea60654060ULL, 0x0000000000000000ULL, 0x3fefe38e82b0b3ceULL},
+        {"asinh_1e100", 22, 0x54b249ad2594c37dULL, 0x0000000000000000ULL, 0x406cde73f84a4f2cULL},
+        {"acosh_1e100", 23, 0x54b249ad2594c37dULL, 0x0000000000000000ULL, 0x406cde73f84a4f2cULL},
+        {"atanh",       24, 0x3fe41b1b1f513bd5ULL, 0x0000000000000000ULL, 0x3fe7a2c006788fdcULL},
+        {"erf_5.92",    25, 0x4017ae147ae147aeULL, 0x0000000000000000ULL, 0x3fefffffffffffffULL},
+        {"erfc_1.245",  26, 0x3ff3ed66e2c78e9eULL, 0x0000000000000000ULL, 0x3fb403996484145dULL},
+        {"normcdf_sub", 27, 0xc04339999999999aULL, 0x0000000000000000ULL, 0x0000000000000002ULL},
+        {"erfinv_1e-8", 28, 0x3e518abe56e19540ULL, 0x0000000000000000ULL, 0x3e4f17a2b8dee728ULL},
+        {"erfcinv_sub", 29, 0x0000000000000001ULL, 0x0000000000000000ULL, 0x403b369a6244e684ULL},
+        {"lgamma_neg",  30, 0xc00921fb54442d18ULL, 0x0000000000000000ULL, 0x3f8fe5e672b2793aULL},
+        {"tgamma_neg",  31, 0xc025f0f83153ec42ULL, 0x0000000000000000ULL, 0xbeaece49b6809c46ULL},
+        {"sincos_s",    32, 0x7e70000000000000ULL, 0x0000000000000000ULL, 0xbfc460b8ae1c886eULL},
+        {"sincos_c",    33, 0x7e70000000000000ULL, 0x0000000000000000ULL, 0x3fef9785160c8815ULL},
+        {"sincospi_s",  34, 0xbe33ef57e6367632ULL, 0x0000000000000000ULL, 0xbe4f505020b05356ULL},
+        {"sincospi_c",  35, 0x418addbf939c2898ULL, 0x0000000000000000ULL, 0x3fc386fb25f897e1ULL},
+        // Deep 61-78-bit TMD worst-case midpoints (crossing Tier 1 Ziv boundaries into mpf):
+        {"exp_tmd67",    0, 0x3fe75c28f5c29c29ULL, 0x0000000000000000ULL, 0x400099c3dc943820ULL},
+        {"exp2_tmd73",   1, 0x3ff5eb851ebbb6d8ULL, 0x0000000000000000ULL, 0x4004ad7a296abcc8ULL},
+        {"expm1_tmd70",  2, 0x3fcd70a3d70a40f6ULL, 0x0000000000000000ULL, 0x3fd08ce70e591f04ULL},
+        {"log_tmd62",    3, 0x3ffbae147ae147e0ULL, 0x0000000000000000ULL, 0x3fe18a35e8792bc3ULL},
+        {"log2_tmd72",   4, 0x4002f5c28f66fad5ULL, 0x0000000000000000ULL, 0x3ff3eb0eb16f8f56ULL},
+        {"log10_tmd69",  5, 0x40095c28f5c3cccaULL, 0x0000000000000000ULL, 0x3fe008ad6f1356f7ULL},
+        {"log1p_tmd61",  6, 0x3fd3d70a3d70a42bULL, 0x0000000000000000ULL, 0x3fd1481fe6d7350fULL},
+        {"pow_tmd75",    7, 0x40010a3d70a4220dULL, 0x3ff5eb851eb851ecULL, 0x40068a744fb4f47dULL},
+        {"sin_tmd72",    8, 0x3ff2147ae1490080ULL, 0x0000000000000000ULL, 0x3fecf0f1d4f0ac96ULL},
+        {"cos_tmd71",    9, 0x3febd70a3d720b61ULL, 0x0000000000000000ULL, 0x3fe4a26b487e8e34ULL},
+        {"tan_tmd71",   10, 0x3fe428f5c294311aULL, 0x0000000000000000ULL, 0x3fe754e869ab4cc3ULL},
+        {"tan_smallr",  10, 0x4022f94193fb8654ULL, 0x0000000000000000ULL, 0x3fafcf891341c75eULL},
+        {"sinpi_tmd77", 11, 0x3fd7ae147ae29700ULL, 0x0000000000000000ULL, 0x3fed5e3ef2e2e91cULL},
+        {"cospi_tmd78", 12, 0x3fd28f5c28f61cd3ULL, 0x0000000000000000ULL, 0x3fe39cef40dd3c03ULL},
+        {"atan_tmd68",  13, 0x3fea8f5c28f5e64eULL, 0x0000000000000000ULL, 0x3fe62b277398203bULL},
+        {"atan_large",  13, 0x40a385e1fc87053fULL, 0x0000000000000000ULL, 0x3ff92057b89a5db8ULL},
+        {"atan2_tmd66", 14, 0x3febd70a3d70a4fbULL, 0x3ff3ae147ae147aeULL, 0x3fe3b3287b7bb008ULL},
+        {"asin_tmd74",  15, 0x3fe3851eb8598731ULL, 0x0000000000000000ULL, 0x3fe4fe72c7d08b6aULL},
+        {"acos_tmd74",  16, 0x3fdb851eb85c981eULL, 0x0000000000000000ULL, 0x3ff20556defd4263ULL},
+        {"hypot_tmd73", 17, 0x4000e147ae26a4d0ULL, 0x3ff5eb851eb851ecULL, 0x40042041bcf59283ULL},
+        {"cbrt_tmd72",  18, 0x4005ae147ae14b22ULL, 0x0000000000000000ULL, 0x3ff64e9dfd40f2efULL},
+        {"sinh_tmd72",  19, 0x3ff3ae147aea4088ULL, 0x0000000000000000ULL, 0x3ff9081019b46c6bULL},
+        {"cosh_tmd71",  20, 0x3ff7851eb851f8aeULL, 0x0000000000000000ULL, 0x4002510f7bb38ad2ULL},
+        {"tanh_tmd74",  21, 0x3fe947ae147dd057ULL, 0x0000000000000000ULL, 0x3fe511afd39bdc32ULL},
+        {"asinh_tmd73", 22, 0x3ff4f5c28f625d21ULL, 0x0000000000000000ULL, 0x3ff15a3fc3d2f6c2ULL},
+        {"acosh_tmd70", 23, 0x4001851eb8686fc5ULL, 0x0000000000000000ULL, 0x3ff6b98b9c8fcdb6ULL},
+        {"atanh_tmd68", 24, 0x3fde147ae147e46aULL, 0x0000000000000000ULL, 0x3fe0527f06cd6142ULL},
+        {"erf_tmd75",   25, 0x3fe6b851eb8a5960ULL, 0x0000000000000000ULL, 0x3fe5e8c7ba5fc7dfULL},
+        {"erfc_tmd71",  26, 0x3ff87ae147ae38a5ULL, 0x0000000000000000ULL, 0x3f9f372494014c09ULL},
+        {"erfc_22.95",  26, 0x4036f2db837eecccULL, 0x0000000000000000ULL, 0x101d3e6c9c65b6eeULL},
+        {"normcdf_t72", 27, 0xbffbae147ae34bbaULL, 0x0000000000000000ULL, 0x3fa568cb3108a3d5ULL},
+        {"erfinv_t73",  28, 0x3fe0f5c28f5ff6d5ULL, 0x0000000000000000ULL, 0x3fe0590bb3421090ULL},
+        {"erfcinv_t72", 29, 0x3fd7ae147ae982a0ULL, 0x0000000000000000ULL, 0x3fe448edacd09932ULL},
+        {"lgamma_t72",  30, 0x400dae147ae4d969ULL, 0x0000000000000000ULL, 0x3ff709411929f6a2ULL},
+        {"tgamma_t67",  31, 0x4010851eb851ff86ULL, 0x0000000000000000ULL, 0x401c5302a3477cddULL},
+    };
+    // clang-format on
+
+    constexpr std::size_t n = sizeof(cases) / sizeof(cases[0]);
+    std::vector<int> h_ids(n);
+    std::vector<uint64_t> h_xs(n);
+    std::vector<uint64_t> h_ys(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        h_ids[i] = cases[i].id;
+        h_xs[i] = cases[i].bx;
+        h_ys[i] = cases[i].by;
+    }
+
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_ids = cuda::make_buffer<int>(stream, pool, n, cuda::no_init);
+    auto d_xs = cuda::make_buffer<uint64_t>(stream, pool, n, cuda::no_init);
+    auto d_ys = cuda::make_buffer<uint64_t>(stream, pool, n, cuda::no_init);
+    auto d_out = cuda::make_buffer<uint64_t>(stream, pool, n, cuda::no_init);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const int>{h_ids}, cuda::std::span<int>{d_ids.data(), n}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const uint64_t>{h_xs}, cuda::std::span<uint64_t>{d_xs.data(), n}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const uint64_t>{h_ys}, cuda::std::span<uint64_t>{d_ys.data(), n}
+    );
+    cuda::launch(
+        stream,
+        cuda::distribute<64>(n),
+        k_test_exact_rne_33<ufp64>,
+        d_ids.data(),
+        d_xs.data(),
+        d_ys.data(),
+        d_out.data(),
+        static_cast<int>(n)
+    );
+    std::vector<uint64_t> gpu_out(n);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const uint64_t>{d_out.data(), n}, cuda::std::span<uint64_t>{gpu_out}
+    );
+    stream.sync();
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const uint64_t host_out = std::bit_cast<uint64_t>(eval_exact33_fn<ufp64>(
+            cases[i].id, std::bit_cast<double>(cases[i].bx), std::bit_cast<double>(cases[i].by)
+        ));
+        EXPECT_EQ(gpu_out[i], cases[i].expected) << "GPU 0-ULP RNE mismatch on " << cases[i].name;
+        EXPECT_EQ(host_out, cases[i].expected) << "Host 0-ULP RNE mismatch on " << cases[i].name;
     }
 }

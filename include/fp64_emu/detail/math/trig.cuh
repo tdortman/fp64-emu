@@ -1,7 +1,8 @@
 #ifndef FP64_EMU_DETAIL_MATH_TRIG_CUH
 #define FP64_EMU_DETAIL_MATH_TRIG_CUH
 
-#include "kernels.cuh"
+#include <fp64_emu/detail/math/cr_mpf_trig.cuh>
+#include <fp64_emu/detail/math/kernels.cuh>
 
 #include <cmath>
 
@@ -13,7 +14,8 @@ struct sincos_result {
     T cos;
 };
 
-// Simultaneous sine and cosine, bit-identical to sin(x) and cos(x).
+// Simultaneous sine and cosine: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical to
+// sin(x) and cos(x) across host and device).
 template <ufp64_like T>
 FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -25,6 +27,42 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
     if (x.exp < -27.0f) {
         s = x;
         c = T::from_raw(detail::unpacked::kOne, 0.0f);
+        return;
+    }
+
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
+        T s_out{};
+        T c_out{};
+        bool s_ok = false;
+        bool c_ok = false;
+        if (FP64_EMU_LIKELY(!tr.is_small)) {
+            int64_t sr_hi = 0LL, sr_lo = 0LL;
+            int64_t cr_hi = 0LL, cr_lo = 0LL;
+            detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
+            detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
+            bool swap = (tr.q & 1u) != 0u;
+            int64_t sf_hi = swap ? cr_hi : sr_hi;
+            int64_t sf_lo = swap ? cr_lo : sr_lo;
+            int64_t cf_hi = swap ? sr_hi : cr_hi;
+            int64_t cf_lo = swap ? sr_lo : cr_lo;
+            s_ok = detail::math::try_finish_rne_q93<T>(sf_hi, sf_lo, -2, 1u << 16, s_out);
+            c_ok = detail::math::try_finish_rne_q93<T>(cf_hi, cf_lo, -2, 1u << 16, c_out);
+        } else {
+            auto sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+            auto cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+            bool swap = (tr.q & 1u) != 0u;
+            auto sf_dd = swap ? cr_dd : sr_dd;
+            auto cf_dd = swap ? sr_dd : cr_dd;
+            s_ok = detail::math::try_finish_rne_dd<T>(sf_dd.hi, sf_dd.lo, 1u << 16, s_out);
+            c_ok = detail::math::try_finish_rne_dd<T>(cf_dd.hi, cf_dd.lo, 1u << 16, c_out);
+        }
+        bool neg_s = ((tr.q & 2u) != 0u) ^ tr.neg_x;
+        bool neg_c = (tr.q == 1u || tr.q == 2u);
+        s = FP64_EMU_LIKELY(s_ok) ? (neg_s ? -s_out : s_out)
+                                  : T{detail::math::cr::sin_exact_rne(static_cast<double>(x))};
+        c = FP64_EMU_LIKELY(c_ok) ? (neg_c ? -c_out : c_out)
+                                  : T{detail::math::cr::cos_exact_rne(static_cast<double>(x))};
         return;
     }
 
@@ -65,8 +103,13 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
     c = detail::math::finish<T>(cf);
 #else
     double d = static_cast<double>(x);
-    s = T{std::sin(d)};
-    c = T{std::cos(d)};
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        s = T{detail::math::cr::sin_exact_rne(d)};
+        c = T{detail::math::cr::cos_exact_rne(d)};
+    } else {
+        s = T{std::sin(d)};
+        c = T{std::cos(d)};
+    }
 #endif
 }
 
@@ -77,7 +120,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE sincos_result<T> sincos(T x) noexcept {
     return out;
 }
 
-// Sine evaluating only the needed quadrant kernel (bit-identical to sincos(x).sin).
+// Sine: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical to sincos(x).sin).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -85,6 +128,30 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
         return T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
     }
     if (x.exp < -27.0f) return x;
+
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
+        T out{};
+        bool ok = false;
+        if (FP64_EMU_LIKELY(!tr.is_small)) {
+            int64_t hi = 0LL, lo = 0LL;
+            if ((tr.q & 1u) == 0u) {
+                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+            } else {
+                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+            }
+            ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 16, out);
+        } else {
+            auto dd = ((tr.q & 1u) == 0u) ? detail::math::eval_sin_small_dd(tr.r_small, tr.y_small)
+                                          : detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+            ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
+        }
+        if (FP64_EMU_LIKELY(ok)) {
+            bool neg = ((tr.q & 2u) != 0u) ^ tr.neg_x;
+            return neg ? -out : out;
+        }
+        return T{detail::math::cr::sin_exact_rne(static_cast<double>(x))};
+    }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
     ufp64_fast res;
@@ -105,11 +172,14 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
     if (tr.neg_x) res = -res;
     return detail::math::finish<T>(res);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::sin_exact_rne(static_cast<double>(x))};
+    }
     return T{std::sin(static_cast<double>(x))};
 #endif
 }
 
-// Cosine evaluating only the needed quadrant kernel (bit-identical to sincos(x).cos).
+// Cosine: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical to sincos(x).cos).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -117,6 +187,30 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
         return T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
     }
     if (x.exp < -27.0f) return T::from_raw(detail::unpacked::kOne, 0.0f);
+
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
+        T out{};
+        bool ok = false;
+        if (FP64_EMU_LIKELY(!tr.is_small)) {
+            int64_t hi = 0LL, lo = 0LL;
+            if ((tr.q & 1u) == 0u) {
+                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+            } else {
+                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+            }
+            ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 16, out);
+        } else {
+            auto dd = ((tr.q & 1u) == 0u) ? detail::math::eval_cos_small_dd(tr.r_small, tr.y_small)
+                                          : detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+            ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
+        }
+        if (FP64_EMU_LIKELY(ok)) {
+            bool neg = (tr.q == 1u || tr.q == 2u);
+            return neg ? -out : out;
+        }
+        return T{detail::math::cr::cos_exact_rne(static_cast<double>(x))};
+    }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
     ufp64_fast res;
@@ -136,11 +230,14 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
     if (tr.q == 1u || tr.q == 2u) res = -res;
     return detail::math::finish<T>(res);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::cos_exact_rne(static_cast<double>(x))};
+    }
     return T{std::cos(static_cast<double>(x))};
 #endif
 }
 
-// Tangent via shared Q62 sin/cos reduction and one 61-bit division (<= 1 ULP).
+// Tangent: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tan(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -148,6 +245,31 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tan(T x) noexcept {
         return T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
     }
     if (x.exp < -27.0f) return x;
+
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
+        detail::math::double_double_pair sr_dd{};
+        detail::math::double_double_pair cr_dd{};
+        if (FP64_EMU_LIKELY(!tr.is_small)) {
+            int64_t sr_hi = 0LL, sr_lo = 0LL;
+            int64_t cr_hi = 0LL, cr_lo = 0LL;
+            detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
+            detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
+            sr_dd = detail::math::q94_to_dd(sr_hi, sr_lo);
+            cr_dd = detail::math::q94_to_dd(cr_hi, cr_lo);
+        } else {
+            sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+            cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+        }
+        auto q_dd = ((tr.q & 1u) == 0u)
+                        ? detail::math::dd_div(sr_dd.hi, sr_dd.lo, cr_dd.hi, cr_dd.lo)
+                        : detail::math::dd_div(-cr_dd.hi, -cr_dd.lo, sr_dd.hi, sr_dd.lo);
+        T out{};
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 16, out))) {
+            return tr.neg_x ? -out : out;
+        }
+        return T{detail::math::cr::tan_exact_rne(static_cast<double>(x))};
+    }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
     ufp64_fast sr;
@@ -162,13 +284,17 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tan(T x) noexcept {
     }
     ufp64_fast res =
         ((tr.q & 1u) == 0u) ? detail::math::fast_div(sr, cr) : detail::math::fast_div(-cr, sr);
-    return detail::math::finish<T>(tr.neg_x ? -res : res);
+    ufp64_fast out = tr.neg_x ? -res : res;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::tan_exact_rne(static_cast<double>(x))};
+    }
     return T{std::tan(static_cast<double>(x))};
 #endif
 }
 
-// Arctangent using 4 anchor intervals and degree-11 Q62 minimax polynomial (<= 1 ULP).
+// Arctangent: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host & device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan(T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -178,14 +304,28 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan(T x) noexcept {
         return detail::math::finish<T>(signbit(x) ? -pio2 : pio2);
     }
     if (x.exp < -27.0f) return x;
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
+        auto dd = detail::math::atan_pos_dd(detail::math::to_fast(abs(x)), zero);
+        T out{};
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 14, out))) {
+            return signbit(x) ? -out : out;
+        }
+        return T{detail::math::cr::atan_exact_rne(static_cast<double>(x))};
+    }
     ufp64_fast res = detail::math::atan_pos_fast(detail::math::to_fast(abs(x)));
-    return detail::math::finish<T>(signbit(x) ? -res : res);
+    ufp64_fast out = signbit(x) ? -res : res;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::atan_exact_rne(static_cast<double>(x))};
+    }
     return T{std::atan(static_cast<double>(x))};
 #endif
 }
 
-// Two-argument arctangent with full C99 Annex F special table (<= 1 ULP).
+// Two-argument arctangent: correctly rounded IEEE-754 RNE (0 FP64 SASS, bit-identical host &
+// device).
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
 #if FP64_EMU_IS_DEVICE_CODE
@@ -222,16 +362,57 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
     if (diff_e > 60.0f) return detail::math::finish<T>(ny ? -pio2 : pio2);
     if (diff_e < -60.0f) {
         if (!nx) {
+            if constexpr (detail::unpacked::is_exact_v<T>) {
+                ufp64_fast zero =
+                    ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
+                auto ratio = detail::math::dd_div(ay, zero, ax, zero);
+                T out{};
+                if (FP64_EMU_LIKELY(
+                        detail::math::try_finish_rne_dd<T>(ratio.hi, ratio.lo, 1u << 14, out)
+                    )) {
+                    return ny ? -out : out;
+                }
+                return T{detail::math::cr::atan2_exact_rne(
+                    static_cast<double>(y), static_cast<double>(x)
+                )};
+            }
             ufp64_fast ratio = detail::math::fast_div(ay, ax);
-            return detail::math::finish<T>(ny ? -ratio : ratio);
+            ufp64_fast out = ny ? -ratio : ratio;
+            return detail::math::finish<T>(out);
         }
         return detail::math::finish<T>(ny ? -pi : pi);
     }
 
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
+        auto ratio = detail::math::dd_div(ay, zero, ax, zero);
+        auto z = detail::math::atan_pos_dd(ratio.hi, ratio.lo);
+        ufp64_fast r_hi = z.hi;
+        ufp64_fast r_lo = z.lo;
+        if (nx) {
+            auto pi_dd = detail::math::q94_to_dd(
+                detail::math::kAtanAnchorQ62[3], detail::math::kAtanAnchorLo32[3], 1.0f
+            );
+            ufp64_fast s_hi{};
+            ufp64_fast s_e{};
+            detail::math::two_sum_fast(pi_dd.hi, -z.hi, s_hi, s_e);
+            r_hi = s_hi;
+            r_lo = detail::math::fast_add(s_e, detail::math::fast_sub(pi_dd.lo, z.lo));
+        }
+        T out{};
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 15, out))) {
+            return ny ? -out : out;
+        }
+        return T{detail::math::cr::atan2_exact_rne(static_cast<double>(y), static_cast<double>(x))};
+    }
     ufp64_fast z = detail::math::atan_pos_fast(detail::math::fast_div(ay, ax));
     if (nx) z = detail::math::fast_sub(pi, z);
-    return detail::math::finish<T>(ny ? -z : z);
+    ufp64_fast out = ny ? -z : z;
+    return detail::math::finish<T>(out);
 #else
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::atan2_exact_rne(static_cast<double>(y), static_cast<double>(x))};
+    }
     return T{std::atan2(static_cast<double>(y), static_cast<double>(x))};
 #endif
 }

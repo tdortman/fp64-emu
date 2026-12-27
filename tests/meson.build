@@ -67,6 +67,14 @@ verify_mufu_seeds = executable(
     install: false,
 )
 
+verify_math_rne = executable(
+    'verify-math-rne',
+    'verify_math_rne.cu',
+    dependencies: [fp64_emu_dep, cccl_dep],
+    cuda_args: cuda_args,
+    install: false,
+)
+
 test('accuracy', test_accuracy, protocol: 'gtest')
 test('edge-cases', test_edge_cases, protocol: 'gtest')
 test('ufp64-fma-fast-path', test_ufp64_fma_fast_path, protocol: 'gtest')
@@ -79,7 +87,7 @@ test(
 )
 
 uv = find_program('uv', required: false)
-sass_targets = [test_accuracy, test_edge_cases]
+sass_targets = [test_accuracy, test_edge_cases, verify_math_rne]
 
 if cublas_lib.found()
     test_dgemm_tc = executable(
@@ -117,5 +125,12 @@ if uv.found()
         'pure-sass-zero-fp64',
         uv,
         args: ['run', '--script', files('check_pure_sass.py'), sass_targets],
+        timeout: 90,
+    )
+    test(
+        'verify-math-rne',
+        uv,
+        args: ['run', '--script', files('verify_math_rne.py'), verify_math_rne],
+        timeout: 120,
     )
 endif
