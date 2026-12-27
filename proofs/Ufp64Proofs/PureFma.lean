@@ -2,10 +2,10 @@ import Ufp64Proofs.Fma
 import Ufp64Proofs.Round
 
 /-!
-# Bit-exactness proof for `ufp64_pure`'s exact integer FMA fallback
+# Bit-exactness proof for `ufp64`'s exact integer FMA fallback
 
-Models `detail::unpacked::fma_exact_int` and `fma(ufp64_pure, ufp64_pure, ufp64_pure)`
-in `include/fp64_emu/detail/ufp64/pure_fallback.cuh` and `include/fp64_emu/ufp64_pure.cuh`,
+Models `detail::unpacked::fma_exact_int` and `fma(ufp64, ufp64, ufp64)`
+in `include/fp64_emu/detail/ufp64/pure_fallback.cuh` and `include/fp64_emu/detail/ufp64/fma.cuh`,
 factored into opaque helper stages:
 `normProd128Core`/`normProd128`, `align128`, `addSubW`/`addSub128`, `norm128`, and
 `roundNorm128Core`/`roundNorm128`.
@@ -1116,7 +1116,7 @@ private theorem roundNorm128_spec (r_hi r_lo : Nat) (stk : Bool) (e_res0 : Int)
             exact congrArg Nat.cast ht
           grind⟩
 
-/-! ## Exact model of `ufp64_fma_exact_int` (`include/fp64_emu/ufp64_pure.cuh`) -/
+/-! ## Exact model of `fma_exact_int` (`include/fp64_emu/detail/ufp64/pure_fallback.cuh`) -/
 
 def normC (mc : Nat) (ec : Int) : Nat × Int :=
   if mc * 256 ≥ 2 ^ 61 then (mc * 256 / 2, ec + 1) else (mc * 256, ec)
@@ -1150,7 +1150,7 @@ private theorem normC_spec (mc : Nat) (ec : Int) (hlo : 2 ^ 52 ≤ mc) (hhi : mc
 def packSignedUfp64 (s_res : Bool) (m_u : BitVec 64) (e : Exp) : Ufp64 :=
   ⟨if s_res then 0#64 - m_u else m_u, e⟩
 
-/-- Exact model of the subnormal/underflow branch of `fma_exact_int` (`ufp64_pure.cuh:169-191`). -/
+/-- Exact model of the subnormal/underflow branch of `fma_exact_int` (`detail/ufp64/pure_fallback.cuh`). -/
 def ufp64FmaExactIntSubnormal (r_hi r_lo : Nat) (stk s_res : Bool) (e_res0 : Int) : Ufp64 :=
   let sub_sh := (-1022 - e_res0).toNat
   if sub_sh > 53 then
@@ -1217,7 +1217,7 @@ def ufp64FmaExactInt (P : Policy) (a b c : Ufp64) : Ufp64 :=
             packSignedUfp64 s_res m_u (.finite e_res)
   | _, _, _ => fallback
 
-/-- Exact model of `ufp64_fma(ufp64_pure, ufp64_pure, ufp64_pure)` (`ufp64_pure.cuh`). -/
+/-- Exact model of `fma(ufp64, ufp64, ufp64)` without inline exact-tie resolution (`detail/ufp64/fma.cuh`). -/
 def ufp64PureFma (P : Policy) (a b c : Ufp64) (warpCold1 : Bool) : Ufp64 :=
   let x := Ufp64Proofs.Mul.ufp64MulHi96 a.m b.m
   let p := x.top
@@ -2484,14 +2484,14 @@ private theorem ufp64PureFma_eq_or_fallback (P : Policy) (hP : StdPolicy P) (a b
     exact ⟨ufp64Fma_valid P hP a b c ha hb hc warpCold1 false hw1 (by simp [hwc2]),
            ufp64Fma_correct P hP a b c ha hb hc warpCold1 false hw1 (by simp [hwc2])⟩
 
-/-- **`ufp64_fma` on `ufp64_pure` preserves `Valid`.** -/
+/-- **`ufp64_fma` on `ufp64` preserves `Valid`.** -/
 theorem ufp64PureFma_valid (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
     (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) (warpCold1 : Bool)
     (hw1 : ufp64FmaCold1 a b c = true → warpCold1 = true) :
     (ufp64PureFma P a b c warpCold1).Valid :=
   (ufp64PureFma_eq_or_fallback P hP a b c ha hb hc warpCold1 hw1).1
 
-/-- **`ufp64_fma` on `ufp64_pure` is bit-exact against `IEEEFloat.Spec.fma`.** -/
+/-- **`ufp64_fma` on `ufp64` is bit-exact against `IEEEFloat.Spec.fma`.** -/
 theorem ufp64PureFma_correct (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
     (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) (warpCold1 : Bool)
     (hw1 : ufp64FmaCold1 a b c = true → warpCold1 = true) :
@@ -2499,5 +2499,78 @@ theorem ufp64PureFma_correct (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
            ((Spec.fma P Format.binary64 .nearestEven
              (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) :=
   (ufp64PureFma_eq_or_fallback P hP a b c ha hb hc warpCold1 hw1).2
+
+/-- Exact model of shipped pure-mode `fma` (`detail/ufp64/fma.cuh` + `pure_fallback.cuh`):
+96-bit fast path with `amt >= 21`, inline exact-tie resolution, and `ufp64FmaExactInt` fallback. -/
+def ufp64PureFmaShipped (P : Policy) (a b c : Ufp64) : Ufp64 :=
+  let x := Ufp64Proofs.Mul.ufp64MulHi96 a.m b.m
+  let p := x.top
+  let p_exp := (a.exp.add b.exp).add (.finite 4)
+  let diff := p_exp.sub c.exp
+  let swap := diff.lt (.finite 0)
+  let n := diff.shiftCount
+  let small := if swap then p else c.m
+  let big := if swap then c.m else p
+  let sf := ufp64Fma96Sum big small x.mid n swap
+  let e := p_exp.maxNaN c.exp
+  if ufp64FmaFastExactTieColdOf sf e then
+    if ufp64FmaExactTieCond a b x sf e n swap then
+      ufp64FmaExactTieResolve sf e
+    else
+      ufp64FmaExactInt P a b c
+  else ufp64FmaPack sf e
+
+private theorem ufp64PureFmaShipped_spec (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    (ufp64PureFmaShipped P a b c).Valid ∧
+    bitsEq (ufp64ToDouble (ufp64PureFmaShipped P a b c))
+           ((Spec.fma P Format.binary64 .nearestEven
+             (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) := by
+  let x := Ufp64Proofs.Mul.ufp64MulHi96 a.m b.m
+  let p := x.top
+  let p_exp := (a.exp.add b.exp).add (.finite 4)
+  let diff := p_exp.sub c.exp
+  let swap := diff.lt (.finite 0)
+  let n := diff.shiftCount
+  let small := if swap then p else c.m
+  let big := if swap then c.m else p
+  let sf := ufp64Fma96Sum big small x.mid n swap
+  let e := p_exp.maxNaN c.exp
+  by_cases hcold : ufp64FmaFastExactTieColdOf sf e = true
+  · by_cases htie : ufp64FmaExactTieCond a b x sf e n swap = true
+    · have heq : ufp64PureFmaShipped P a b c = ufp64FmaFastExactTie P a b c := by
+        unfold ufp64PureFmaShipped ufp64FmaFastExactTie ufp64FmaFastExactTieAux
+        dsimp only
+        rw [if_pos hcold, if_pos htie, if_pos hcold, if_pos htie]
+      rw [heq]
+      exact ⟨ufp64FmaFastExactTie_valid P hP a b c ha hb hc,
+             ufp64FmaFastExactTie_correct P hP a b c ha hb hc⟩
+    · have heq : ufp64PureFmaShipped P a b c = ufp64FmaExactInt P a b c := by
+        unfold ufp64PureFmaShipped
+        dsimp only
+        rw [if_pos hcold, if_neg htie]
+      rw [heq]
+      exact ufp64FmaExactInt_spec P hP a b c ha hb hc
+  · have heq : ufp64PureFmaShipped P a b c = ufp64FmaFastExactTie P a b c := by
+      unfold ufp64PureFmaShipped ufp64FmaFastExactTie ufp64FmaFastExactTieAux
+      dsimp only
+      rw [if_neg hcold, if_neg hcold]
+    rw [heq]
+    exact ⟨ufp64FmaFastExactTie_valid P hP a b c ha hb hc,
+           ufp64FmaFastExactTie_correct P hP a b c ha hb hc⟩
+
+/-- **Shipped pure-mode `fma` preserves `Valid`.** -/
+theorem ufp64PureFmaShipped_valid (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    (ufp64PureFmaShipped P a b c).Valid :=
+  (ufp64PureFmaShipped_spec P hP a b c ha hb hc).1
+
+/-- **Shipped pure-mode `fma` is bit-exact against `IEEEFloat.Spec.fma`.** -/
+theorem ufp64PureFmaShipped_correct (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
+    bitsEq (ufp64ToDouble (ufp64PureFmaShipped P a b c))
+           ((Spec.fma P Format.binary64 .nearestEven
+             (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) :=
+  (ufp64PureFmaShipped_spec P hP a b c ha hb hc).2
 
 end Ufp64Proofs.PureFma

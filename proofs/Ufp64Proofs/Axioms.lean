@@ -47,6 +47,8 @@ axioms.
 #print axioms Ufp64Proofs.PureFma.ufp64FmaExactInt_correct
 #print axioms Ufp64Proofs.PureFma.ufp64PureFma_valid
 #print axioms Ufp64Proofs.PureFma.ufp64PureFma_correct
+#print axioms Ufp64Proofs.PureFma.ufp64PureFmaShipped_valid
+#print axioms Ufp64Proofs.PureFma.ufp64PureFmaShipped_correct
 #print axioms Ufp64Proofs.Cmp.ufp64IsNaN_correct
 #print axioms Ufp64Proofs.Cmp.ufp64IsZero_correct
 #print axioms Ufp64Proofs.Cmp.ufp64IsInf_correct
