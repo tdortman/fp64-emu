@@ -9,7 +9,7 @@
 
 // Arithmetic operator templates and mixed-scalar overloads for basic_ufp64<Mode>. Operators
 // delegate via unqualified ADL to the mode-specific add/sub/mul/div/fma overloads supplied by
-// ufp64.cuh, ufp64_pure.cuh, or ufp64_fast.cuh, keeping this header acyclic.
+// ufp64.cuh (default pure mode), ufp64_native.cuh, or ufp64_fast.cuh, keeping this header acyclic.
 
 namespace fp64_emu {
 

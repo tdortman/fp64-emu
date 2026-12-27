@@ -11,7 +11,7 @@
 
 namespace fp64_emu {
 
-#if FP64_EMU_IS_DEVICE_CODE
+#if defined(__CUDACC__) || defined(__CUDA__)
 
 template <ufp64_mode Mode = ufp64_mode::pure>
 FP64_EMU_DEVICE double atomic_add(double* address, double val) noexcept {
@@ -110,7 +110,7 @@ FP64_EMU_DEVICE double atomic_max(double* address, U val) noexcept {
     return __longlong_as_double(static_cast<long long>(old));
 }
 
-#endif  // FP64_EMU_IS_DEVICE_CODE
+#endif  // defined(__CUDACC__) || defined(__CUDA__)
 
 }  // namespace fp64_emu
 

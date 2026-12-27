@@ -247,7 +247,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqrt_dir(U a) noexcept {
 #endif  // FP64_EMU_IS_DEVICE_CODE
 
 // Mode-specific cold-path fallback trait specialized in ufp64.cuh (hardware __d*_{rz,rd,ru}) and
-// ufp64_pure.cuh (zero-FP64 SoftFloat<RM>).
+// ufp64 (zero-FP64 SoftFloat<RM>).
 template <ufp64_mode Mode>
 struct directed_fallback;
 
