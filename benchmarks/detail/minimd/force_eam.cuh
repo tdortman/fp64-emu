@@ -1,3 +1,15 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Modified CUDA C++20 port derived from Mantevo miniMD (ref/force_eam.cpp).
+// Modified by Tim Dortmann (2025-2026) for fp64-emu.
+//
+// Original upstream notice:
+//   Copyright (2008) Sandia Corporation. Under the terms of Contract
+//   DE-AC04-94AL85000 with Sandia Corporation, the U.S. Government retains
+//   certain rights in this software. Licensed under the GNU Lesser General
+//   Public License, version 3 or later (see LICENSES/LGPL-3.0-or-later.txt
+//   and LICENSES/GPL-3.0-or-later.txt).
+
 #pragma once
 
 namespace fp64_emu::minimd {
