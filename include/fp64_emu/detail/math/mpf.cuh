@@ -10,6 +10,10 @@
 #include <cmath>
 #include <cstdint>
 
+#ifndef FP64_EMU_MATH_SLOWPATH_HOOK
+    #define FP64_EMU_MATH_SLOWPATH_HOOK() ((void)0)
+#endif
+
 // Pure-integer runtime-precision multi-limb floating-point engine (`mpf_val`, up to 16 64-bit
 // limbs = 1024 bits). Emits zero hardware FP64 SASS and produces bit-identical results on host and
 // device.

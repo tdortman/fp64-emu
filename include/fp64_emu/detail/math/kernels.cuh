@@ -593,11 +593,12 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE trig_reduction payne_hanek(ufp64_fas
     ufp64_fast r_e;
     exact_mul_pair(f_hi, pio2_hi, r_hi, r_e);
     ufp64_fast r_lo = fast_add(r_e, fast_fma(f_hi, pio2_lo, fast_mul(f_lo, pio2_hi)));
-    ufp64_fast r = fast_add(r_hi, r_lo);
-    ufp64_fast y = fast_add(fast_sub(r_hi, r), r_lo);
+    ufp64_fast r{};
+    ufp64_fast y{};
+    two_sum_fast(r_hi, r_lo, r, y);
     out.r_small = r;
     out.y_small = y;
-    out.is_small = (r.exp < -4.0f);
+    out.is_small = (r.exp < -6.0f);
     out.r_q62 = out.is_small ? 0LL : to_q62_unit(r);
     return out;
 }
@@ -1044,13 +1045,38 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
     auto u_q62 =
         static_cast<int64_t>(((prod_hi << 4) | (prod_lo >> 60)) - static_cast<uint64_t>(kQ62One));
     auto u_rem32 = static_cast<int64_t>((prod_lo >> 28) & 0xFFFFFFFFULL);
-    auto v = static_cast<int64_t>(
-        (static_cast<uint64_t>(u_q62) << 6) | (static_cast<uint64_t>(u_rem32) >> 26)
+    // |u| <= 2^-7: evaluate -u^2/2 + u^3/3 - u^4/4 + u^5*(1/5 - u/6 + ...) in full Q62+Q94 (~90b
+    // accuracy, abs error <= 2^-88).
+    int64_t u2_hi = 0LL, u2_lo = 0LL;
+    mul_q62_q94(u_q62, u_rem32, u_q62, u_rem32, u2_hi, u2_lo);
+    int64_t u3_hi = 0LL, u3_lo = 0LL;
+    mul_q62_q94(u2_hi, u2_lo, u_q62, u_rem32, u3_hi, u3_lo);
+    int64_t u4_hi = 0LL, u4_lo = 0LL;
+    mul_q62_q94(u2_hi, u2_lo, u2_hi, u2_lo, u4_hi, u4_lo);
+
+    int64_t h2_hi = u2_hi >> 1;
+    int64_t h2_lo = static_cast<int64_t>(
+        ((static_cast<uint64_t>(u2_hi) & 1ULL) << 31) | (static_cast<uint64_t>(u2_lo) >> 1)
     );
-    int64_t p_q62 = eval_horner_q62(u_q62, kLogTail80Q62);
-    int64_t t74 = mul_q62(mul_q62(v, v), p_q62);
-    int64_t ln_lo = u_rem32 + ((t74 & 0xFFFLL) << 20);
-    int64_t ln_hi = u_q62 + (t74 >> 12) + (ln_lo >> 32);
+    int64_t t3_hi = 0LL, t3_lo = 0LL;
+    mul_q62_q94(u3_hi, u3_lo, 1537228672809129301LL, 1431655765LL, t3_hi, t3_lo);
+    int64_t q4_hi = u4_hi >> 2;
+    int64_t q4_lo = static_cast<int64_t>(
+        ((static_cast<uint64_t>(u4_hi) & 3ULL) << 30) | (static_cast<uint64_t>(u4_lo) >> 2)
+    );
+    // |u^3| <= 2^-21 (<<20 -> Q82), |u^2| <= 2^-14 (<<12 -> Q74) => mul_q62 gives u^5 in Q94
+    // with <= 2^-94 error by folding u3_lo/u2_lo bits into the shifted operands.
+    int64_t u3_q82 = static_cast<int64_t>(
+        (static_cast<uint64_t>(u3_hi) << 20) | (static_cast<uint64_t>(u3_lo) >> 12)
+    );
+    int64_t u2_q74 = static_cast<int64_t>(
+        (static_cast<uint64_t>(u2_hi) << 12) | (static_cast<uint64_t>(u2_lo) >> 20)
+    );
+    int64_t u5_q94 = mul_q62(u3_q82, u2_q74);
+    int64_t t5_q94 = mul_q62(u5_q94, eval_horner_q62(u_q62, kLogPowTailQ62));
+
+    int64_t ln_lo = u_rem32 - h2_lo + t3_lo - q4_lo + t5_q94;
+    int64_t ln_hi = u_q62 - h2_hi + t3_hi - q4_hi + (ln_lo >> 32);
     ln_lo = static_cast<int64_t>(static_cast<uint32_t>(ln_lo));
 
     if constexpr (Base == log_base::natural) {
@@ -1080,6 +1106,9 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
         int64_t tot_lo = static_cast<int64_t>(kLog2CenterLo32[idx]) + l2_lo;
         int64_t c_hi = kLog2CenterQ62[idx] + l2_hi + (tot_lo >> 32);
         tot_lo = static_cast<int64_t>(static_cast<uint32_t>(tot_lo));
+        if (e == 0) {
+            return q94_to_dd(c_hi, tot_lo);
+        }
         int64_t hi_q50 =
             static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(e)) << 50) +
             (c_hi >> 12);
@@ -1121,6 +1150,7 @@ struct trig_reduction_q94 {
     uint32_t q;
     bool is_small;
     bool neg_x;
+    bool fallback;
 };
 
 // ~78-bit range reduction for sin/cos/sincos/tan (|x| < 2^20 fast path + Payne-Hanek for |x| >=
@@ -1139,22 +1169,34 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
                        (diff_lo >> 32);
         int64_t r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
         int64_t ar = (r_hi < 0LL) ? -r_hi : r_hi;
-        if (FP64_EMU_LIKELY(ar >= (1LL << 58))) {
-            return {r_hi, r_lo, {}, {}, static_cast<uint32_t>(k) & 3u, false, false};
+        if (FP64_EMU_LIKELY(ar >= (1LL << 56))) {
+            return {r_hi, r_lo, {}, {}, static_cast<uint32_t>(k) & 3u, false, false, false};
         }
-        ufp64_fast kf = ufp64_fast{k};
-        ufp64_fast r1 = fast_fma(kf, ufp64_fast{-0x1.921fb40000000p+0}, xf);
-        ufp64_fast r2 = fast_fma(kf, ufp64_fast{-0x1.4442d00000000p-24}, r1);
-        ufp64_fast r3 = fast_fma(kf, ufp64_fast{-0x1.8469880000000p-48}, r2);
-        ufp64_fast neg_p4 = ufp64_fast{-0x1.8cc51701b839ap-72};
-        ufp64_fast r = fast_fma(kf, neg_p4, r3);
-        ufp64_fast y = fast_fma(kf, neg_p4, fast_sub(r3, r));
-        return {0LL, 0LL, r, y, static_cast<uint32_t>(k) & 3u, true, false};
+        // Near k*pi/2 cancellation (|r| < 2^-6): exact 4-part Cody-Waite via bit-exact ufp64
+        // products (each p1..p3 has <= 24 bits and |k| < 2^20 so k*p1..p3 are exact) chained with
+        // exact two_sum_fast. Residual truncation of p4 is <= |k|*2^-125 < 2^-105; for |r| >= 2^-25
+        // relative error <= 2^-80 (2^-27 ULP), and |r| < 2^-25 falls back to 512-bit mpf.
+        ufp64 ku{k};
+        ufp64_fast t1 = to_fast(::fp64_emu::mul(ku, ufp64{-0x1.921fb40000000p+0}));
+        ufp64_fast t2 = to_fast(::fp64_emu::mul(ku, ufp64{-0x1.4442d00000000p-24}));
+        ufp64_fast t3 = to_fast(::fp64_emu::mul(ku, ufp64{-0x1.8469880000000p-48}));
+        ufp64_fast t4_hi{}, t4_lo{};
+        exact_mul_pair(to_fast(ku), ufp64_fast{-0x1.8cc51701b839ap-72}, t4_hi, t4_lo);
+        ufp64_fast s1{}, e1{}, s2{}, e2{}, s3{}, e3{}, r{}, e4{};
+        two_sum_fast(xf, t1, s1, e1);
+        two_sum_fast(s1, t2, s2, e2);
+        two_sum_fast(s2, t3, s3, e3);
+        two_sum_fast(s3, t4_hi, r, e4);
+        ufp64_fast y = fast_add(fast_add(e1, e2), fast_add(fast_add(e3, e4), t4_lo));
+        bool fb = (r.exp < -25.0f);
+        return {0LL, 0LL, r, y, static_cast<uint32_t>(k) & 3u, true, false, fb};
     }
     trig_reduction ph = payne_hanek(abs(xf));
     bool neg_x = (xf.m < 0LL);
     if (ph.is_small) {
-        return {0LL, 0LL, ph.r_small, ph.y_small, ph.q, true, neg_x};
+        // 190-bit kTwoOverPi gives abs err <= 2^-139; for |r| >= 2^-45 rel err <= 2^-94.
+        bool fb = (ph.r_small.exp < -45.0f);
+        return {0LL, 0LL, ph.r_small, ph.y_small, ph.q, true, neg_x, fb};
     }
     uint64_t r_hi = 0ULL;
     uint32_t r_lo = 0u;
@@ -1165,7 +1207,8 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
     int64_t sum_lo = static_cast<int64_t>(r_lo) + static_cast<int64_t>(y_lo);
     int64_t sum_hi = static_cast<int64_t>(r_hi) + static_cast<int64_t>(y_hi) + (sum_lo >> 32);
     return {
-        sum_hi, static_cast<int64_t>(static_cast<uint32_t>(sum_lo)), {}, {}, ph.q, false, neg_x
+        sum_hi, static_cast<int64_t>(static_cast<uint32_t>(sum_lo)), {}, {}, ph.q, false, neg_x,
+        false
     };
 }
 
@@ -1301,11 +1344,22 @@ log1p_dd_pos(ufp64_fast u_hi, ufp64_fast u_lo) noexcept {
         ufp64_fast u2_hi{};
         ufp64_fast u2_lo{};
         exact_mul_pair(u_hi, u_hi, u2_hi, u2_lo);
-        int64_t p = eval_horner_q62(to_q62_unit(u_hi), kLog1pTailQ62);
-        ufp64_fast tail = fast_fma(u2_hi, from_q62(p), u_lo);
+        int64_t uq = to_q62_unit(u_hi);
+        int64_t acc = kLog1pTailQ62[9];
+        for (int i = 8; i >= 1; --i) {
+            acc = mul_q62(acc, uq) + kLog1pTailQ62[i];
+        }
+        // Separate exact -u_hi^2 / 2 so fast_mul only touches O(u^3) <= 2^-15.6 * |u|.
+        ufp64_fast h_hi = fast_ldexp(u2_hi, -1);
+        ufp64_fast h_lo = fast_fma(u_hi, u_lo, fast_ldexp(u2_lo, -1));
+        ufp64_fast tail =
+            fast_add(fast_sub(u_lo, h_lo), fast_mul(fast_mul(u2_hi, u_hi), from_q62(acc)));
+        ufp64_fast s_hi{};
+        ufp64_fast s_e{};
+        two_sum_fast(u_hi, -h_hi, s_hi, s_e);
         ufp64_fast r_hi{};
         ufp64_fast r_lo{};
-        two_sum_fast(u_hi, tail, r_hi, r_lo);
+        two_sum_fast(s_hi, fast_add(s_e, tail), r_hi, r_lo);
         return {r_hi, r_lo};
     }
     ufp64_fast s_hi{};
@@ -1448,7 +1502,8 @@ erfc_pos_dd(ufp64_fast u_hi, ufp64_fast u_lo, ufp64_fast neg_u2_hi, ufp64_fast n
 // ~85-bit DD atan(a_hi + a_lo) for positive finite (a_hi + a_lo) using 17-anchor table (|t|<=1/32).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair
 atan_pos_dd(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
-    if (a_hi.exp > 60.0f) {
+    // For a >= 2^85, |pi/2 - atan(a)| < 1/a <= 2^-85 (< 2^-32 ULP of pi/2).
+    if (a_hi.exp >= 85.0f) {
         return q94_to_dd(kAtanAnchorQ62[3], kAtanAnchorLo32[3]);
     }
     bool recip = (a_hi > ufp64_fast{1.0});
@@ -1483,10 +1538,10 @@ atan_pos_dd(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
         t = dd_div(num_hi, num_lo, den_hi, den_lo);
     }
 
-    // |t| <= 1/32 -> t^3 <= 2^-15; 7 Taylor terms + Q62+Lo32 on -1/3 give ~85+ bits!
+    // |t| < 2^-7: t^3/3 <= 2^-15.6 * |t|, so fast_mul error <= 4 * 2^-71.6 = 2^-69.6 (2^-16.6 ULP).
     ufp64_fast res_hi{};
     ufp64_fast res_lo{};
-    if (j == 0 && t.hi.exp < -4.0f) {
+    if (j == 0 && t.hi.exp < -7.0f) {
         ufp64_fast z = fast_sqr(t.hi);
         int64_t p = eval_horner_q62(to_q62_unit(z), kAtan16TailQ62);
         ufp64_fast tail = fast_fma(fast_mul(t.hi, z), from_q62(p), t.lo);

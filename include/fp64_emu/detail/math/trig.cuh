@@ -36,26 +36,32 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
         T c_out{};
         bool s_ok = false;
         bool c_ok = false;
-        if (FP64_EMU_LIKELY(!tr.is_small)) {
-            int64_t sr_hi = 0LL, sr_lo = 0LL;
-            int64_t cr_hi = 0LL, cr_lo = 0LL;
-            detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
-            detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
-            bool swap = (tr.q & 1u) != 0u;
-            int64_t sf_hi = swap ? cr_hi : sr_hi;
-            int64_t sf_lo = swap ? cr_lo : sr_lo;
-            int64_t cf_hi = swap ? sr_hi : cr_hi;
-            int64_t cf_lo = swap ? sr_lo : cr_lo;
-            s_ok = detail::math::try_finish_rne_q93<T>(sf_hi, sf_lo, -2, 1u << 16, s_out);
-            c_ok = detail::math::try_finish_rne_q93<T>(cf_hi, cf_lo, -2, 1u << 16, c_out);
-        } else {
-            auto sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
-            auto cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
-            bool swap = (tr.q & 1u) != 0u;
-            auto sf_dd = swap ? cr_dd : sr_dd;
-            auto cf_dd = swap ? sr_dd : cr_dd;
-            s_ok = detail::math::try_finish_rne_dd<T>(sf_dd.hi, sf_dd.lo, 1u << 16, s_out);
-            c_ok = detail::math::try_finish_rne_dd<T>(cf_dd.hi, cf_dd.lo, 1u << 16, c_out);
+        if (FP64_EMU_LIKELY(!tr.fallback)) {
+            if (FP64_EMU_LIKELY(!tr.is_small)) {
+                int64_t sr_hi = 0LL, sr_lo = 0LL;
+                int64_t cr_hi = 0LL, cr_lo = 0LL;
+                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
+                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
+                bool swap = (tr.q & 1u) != 0u;
+                int64_t sf_hi = swap ? cr_hi : sr_hi;
+                int64_t sf_lo = swap ? cr_lo : sr_lo;
+                int64_t cf_hi = swap ? sr_hi : cr_hi;
+                int64_t cf_lo = swap ? sr_lo : cr_lo;
+                // |r| >= 2^-6: eval_sin_q94 has abs err <= 4*2^-74 => rel <= 2^-66 (2^-13 ULP);
+                // eval_cos_q94 has abs err <= 4*2^-71 => rel <= 2^-68.5 (2^-15.5 ULP). Margin 1u<<20.
+                s_ok = detail::math::try_finish_rne_q93<T>(sf_hi, sf_lo, -2, 1u << 20, s_out);
+                c_ok = detail::math::try_finish_rne_q93<T>(cf_hi, cf_lo, -2, 1u << 20, c_out);
+            } else {
+                auto sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+                auto cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+                bool swap = (tr.q & 1u) != 0u;
+                auto sf_dd = swap ? cr_dd : sr_dd;
+                auto cf_dd = swap ? sr_dd : cr_dd;
+                // |r| < 2^-6 (and |r| >= 2^-25 CW / 2^-45 PH): rel err <= 2^-74 (2^-21 ULP).
+                // Margin 1u<<16 (2^-16 ULP).
+                s_ok = detail::math::try_finish_rne_dd<T>(sf_dd.hi, sf_dd.lo, 1u << 16, s_out);
+                c_ok = detail::math::try_finish_rne_dd<T>(cf_dd.hi, cf_dd.lo, 1u << 16, c_out);
+            }
         }
         bool neg_s = ((tr.q & 2u) != 0u) ^ tr.neg_x;
         bool neg_c = (tr.q == 1u || tr.q == 2u);
@@ -133,18 +139,23 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
         auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
         T out{};
         bool ok = false;
-        if (FP64_EMU_LIKELY(!tr.is_small)) {
-            int64_t hi = 0LL, lo = 0LL;
-            if ((tr.q & 1u) == 0u) {
-                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+        if (FP64_EMU_LIKELY(!tr.fallback)) {
+            if (FP64_EMU_LIKELY(!tr.is_small)) {
+                int64_t hi = 0LL, lo = 0LL;
+                if ((tr.q & 1u) == 0u) {
+                    detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+                } else {
+                    detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+                }
+                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin 1u<<20.
+                ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
             } else {
-                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+                auto dd = ((tr.q & 1u) == 0u)
+                              ? detail::math::eval_sin_small_dd(tr.r_small, tr.y_small)
+                              : detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+                // |r| < 2^-6 (and |r| >= 2^-25 CW / 2^-45 PH): rel err <= 2^-74 (2^-21 ULP).
+                ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
             }
-            ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 16, out);
-        } else {
-            auto dd = ((tr.q & 1u) == 0u) ? detail::math::eval_sin_small_dd(tr.r_small, tr.y_small)
-                                          : detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
-            ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
         }
         if (FP64_EMU_LIKELY(ok)) {
             bool neg = ((tr.q & 2u) != 0u) ^ tr.neg_x;
@@ -192,18 +203,23 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
         auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
         T out{};
         bool ok = false;
-        if (FP64_EMU_LIKELY(!tr.is_small)) {
-            int64_t hi = 0LL, lo = 0LL;
-            if ((tr.q & 1u) == 0u) {
-                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+        if (FP64_EMU_LIKELY(!tr.fallback)) {
+            if (FP64_EMU_LIKELY(!tr.is_small)) {
+                int64_t hi = 0LL, lo = 0LL;
+                if ((tr.q & 1u) == 0u) {
+                    detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
+                } else {
+                    detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+                }
+                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin 1u<<20.
+                ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
             } else {
-                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
+                auto dd = ((tr.q & 1u) == 0u)
+                              ? detail::math::eval_cos_small_dd(tr.r_small, tr.y_small)
+                              : detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+                // |r| < 2^-6 (and |r| >= 2^-25 CW / 2^-45 PH): rel err <= 2^-74 (2^-21 ULP).
+                ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
             }
-            ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 16, out);
-        } else {
-            auto dd = ((tr.q & 1u) == 0u) ? detail::math::eval_cos_small_dd(tr.r_small, tr.y_small)
-                                          : detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
-            ok = detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 16, out);
         }
         if (FP64_EMU_LIKELY(ok)) {
             bool neg = (tr.q == 1u || tr.q == 2u);
@@ -248,25 +264,31 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tan(T x) noexcept {
 
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
-        detail::math::double_double_pair sr_dd{};
-        detail::math::double_double_pair cr_dd{};
-        if (FP64_EMU_LIKELY(!tr.is_small)) {
-            int64_t sr_hi = 0LL, sr_lo = 0LL;
-            int64_t cr_hi = 0LL, cr_lo = 0LL;
-            detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
-            detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
-            sr_dd = detail::math::q94_to_dd(sr_hi, sr_lo);
-            cr_dd = detail::math::q94_to_dd(cr_hi, cr_lo);
-        } else {
-            sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
-            cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
-        }
-        auto q_dd = ((tr.q & 1u) == 0u)
-                        ? detail::math::dd_div(sr_dd.hi, sr_dd.lo, cr_dd.hi, cr_dd.lo)
-                        : detail::math::dd_div(-cr_dd.hi, -cr_dd.lo, sr_dd.hi, sr_dd.lo);
-        T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 16, out))) {
-            return tr.neg_x ? -out : out;
+        if (FP64_EMU_LIKELY(!tr.fallback)) {
+            detail::math::double_double_pair sr_dd{};
+            detail::math::double_double_pair cr_dd{};
+            if (FP64_EMU_LIKELY(!tr.is_small)) {
+                int64_t sr_hi = 0LL, sr_lo = 0LL;
+                int64_t cr_hi = 0LL, cr_lo = 0LL;
+                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
+                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
+                sr_dd = detail::math::q94_to_dd(sr_hi, sr_lo);
+                cr_dd = detail::math::q94_to_dd(cr_hi, cr_lo);
+            } else {
+                sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+                cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+            }
+            auto q_dd = ((tr.q & 1u) == 0u)
+                            ? detail::math::dd_div(sr_dd.hi, sr_dd.lo, cr_dd.hi, cr_dd.lo)
+                            : detail::math::dd_div(-cr_dd.hi, -cr_dd.lo, sr_dd.hi, sr_dd.lo);
+            // |r| >= 2^-6: sin/cos rel err <= 2^-66 + 2^-68.5 => tan rel err <= 2^-65 (2^-12 ULP).
+            // Margin 1u<<21 (2^-11 ULP).
+            T out{};
+            if (FP64_EMU_LIKELY(
+                    detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 21, out)
+                )) {
+                return tr.neg_x ? -out : out;
+            }
         }
         return T{detail::math::cr::tan_exact_rne(static_cast<double>(x))};
     }
@@ -307,8 +329,10 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
         auto dd = detail::math::atan_pos_dd(detail::math::to_fast(abs(x)), zero);
+        // atan_pos_dd: |t| < 2^-7 has rel err <= 2^-69.6 (2^-16.6 ULP); |t| >= 2^-7 Q82 has
+        // rel err <= 2^-73 (2^-20 ULP). Margin 1u<<18 (2^-14 ULP).
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 14, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 18, out))) {
             return signbit(x) ? -out : out;
         }
         return T{detail::math::cr::atan_exact_rne(static_cast<double>(x))};
@@ -359,13 +383,16 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
     ufp64_fast ay = detail::math::to_fast(abs(y));
     ufp64_fast ax = detail::math::to_fast(abs(x));
     float diff_e = ay.exp - ax.exp;
-    if (diff_e > 60.0f) return detail::math::finish<T>(ny ? -pio2 : pio2);
+    // For |y|/|x| >= 2^85, |pi/2 - atan(|y|/|x|)| < 2^-85 (< 2^-32 ULP of pi/2).
+    if (diff_e > 85.0f) return detail::math::finish<T>(ny ? -pio2 : pio2);
     if (diff_e < -60.0f) {
         if (!nx) {
             if constexpr (detail::unpacked::is_exact_v<T>) {
                 ufp64_fast zero =
                     ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
                 auto ratio = detail::math::dd_div(ay, zero, ax, zero);
+                // |q| < 2^-59: |atan(q) - q| < q^3/3 < 2^-119 * q and dd_div err <= 2^-105
+                // (<< 1u<<14 = 2^-18 ULP); exact midpoints fall through to atan2_exact_rne.
                 T out{};
                 if (FP64_EMU_LIKELY(
                         detail::math::try_finish_rne_dd<T>(ratio.hi, ratio.lo, 1u << 14, out)
@@ -399,8 +426,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
             r_hi = s_hi;
             r_lo = detail::math::fast_add(s_e, detail::math::fast_sub(pi_dd.lo, z.lo));
         }
+        // atan_pos_dd rel err <= 2^-69.6 (2^-16.6 ULP); pi - z adds <= 2^-85. Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 15, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return ny ? -out : out;
         }
         return T{detail::math::cr::atan2_exact_rne(static_cast<double>(y), static_cast<double>(x))};

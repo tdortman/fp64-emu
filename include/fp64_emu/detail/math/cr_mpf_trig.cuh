@@ -12,6 +12,13 @@
 // Certified Ziv-escalating correctly-rounded IEEE-754 RNE routines (0 FP64 SASS, identical host &
 // device) for the trigonometric and inverse-trigonometric family:
 //   sin, cos, sincos, tan, sinpi, cospi, sincospi, atan, atan2, asin, acos.
+// Last-level precision rationale (Table Maker's Dilemma):
+//   - Univariate sin/cos/tan/sinpi/cospi/atan/asin/acos: worst-case binary64 TMD is <= 160 bits
+//     (Lefevre & Muller); 8 limbs (512 bits) gives > 300 bits headroom after 1792-bit Payne-Hanek
+//     reduction.
+//   - Bivariate atan2(y, x): extreme ratios |y|/|x| <= 2^-61 (x > 0) are resolved via an exact
+//     128-bit integer midpoint test before entering Ziv; remaining inputs have worst-case TMD
+//     <= 160 bits, covered with > 300 bits headroom by 8 limbs (512 bits).
 
 namespace fp64_emu::detail::math::cr {
 
@@ -248,6 +255,7 @@ FP64_EMU_HOST_DEVICE_NOINLINE void mpf_tan_eval(mp::mpf_val& dst, uint64_t bx, i
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sin_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -267,6 +275,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sin_exact_rne(double x) 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cos_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -286,6 +295,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cos_exact_rne(double x) 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double tan_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -374,6 +384,7 @@ FP64_EMU_HOST_DEVICE_NOINLINE void mpf_cospi_eval(mp::mpf_val& dst, uint64_t ax,
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sinpi_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg_x = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -405,6 +416,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sinpi_exact_rne(double x
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cospi_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -552,6 +564,7 @@ mpf_acos_eval(mp::mpf_val& dst, uint64_t ax, bool neg, int n) noexcept {
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double atan_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -577,6 +590,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double atan_exact_rne(double x)
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
 atan2_exact_rne(double y, double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t by = mp::f64_to_bits(y);
     uint64_t bx = mp::f64_to_bits(x);
     bool ny = (by >> 63) != 0ULL;
@@ -619,6 +633,58 @@ atan2_exact_rne(double y, double x) noexcept {
         return mp::bits_to_f64(s_bit | mp::mpf_to_double_bits_rne(r));
     }
 
+    // For x > 0 and |y| / |x| < 2^-60 (ey - ex <= -61):
+    //   0 < q - atan(q) < q^3 / 3 < 2^-121 * q,
+    // while any non-midpoint distance |y/x - M| for binary64 inputs y, x and any binary64 midpoint
+    // M = (2k+1) * 2^e_M is >= 2^e_M / (2 * m_x) > 2^-108 * q. Hence fl_rne(atan(q)) == fl_rne(q)
+    // unless fl_rne(q) is positive even and y/x equals its exact lower midpoint M_-, in which case
+    // atan(q) < M_- forces rounding toward zero (q_bits - 1).
+    if (!nx) {
+        uint64_t my = 0ULL, mx = 0ULL;
+        int32_t ey = 0, ex = 0;
+        unpack_pos_double(ay, my, ey);  // |y| = my * 2^(ey - 52), my in [2^52, 2^53)
+        unpack_pos_double(ax, mx, ex);  // |x| = mx * 2^(ex - 52), mx in [2^52, 2^53)
+        if (ey - ex <= -61) {
+            uint64_t q_bits = mp::f64_div_bits(ay, ax);
+            if (q_bits > 0ULL && (q_bits & 1ULL) == 0ULL) {
+                uint64_t m_mid = 0ULL;
+                int32_t p_mid = 0;
+                const uint32_t q_exp = static_cast<uint32_t>(q_bits >> 52);
+                const uint64_t q_frac = q_bits & 0x000FFFFFFFFFFFFFULL;
+                if (q_exp == 0u) {
+                    m_mid = (q_bits << 1) - 1ULL;
+                    p_mid = -1075;
+                } else if (q_frac == 0ULL) {
+                    if (q_exp == 1u) {
+                        m_mid = (1ULL << 53) - 1ULL;
+                        p_mid = -1075;
+                    } else {
+                        m_mid = (1ULL << 54) - 1ULL;
+                        p_mid = static_cast<int32_t>(q_exp) - 1023 - 54;
+                    }
+                } else {
+                    m_mid = (((1ULL << 52) | q_frac) << 1) - 1ULL;
+                    p_mid = static_cast<int32_t>(q_exp) - 1023 - 53;
+                }
+                const int32_t shift = (ey - ex) - p_mid;
+                const unsigned __int128 rhs = static_cast<unsigned __int128>(m_mid) * mx;
+                bool exact_mid = false;
+                if (shift >= 0 && shift <= 75) {
+                    exact_mid = ((static_cast<unsigned __int128>(my) << shift) == rhs);
+                } else if (shift < 0 && shift >= -53) {
+                    const uint32_t rsh = static_cast<uint32_t>(-shift);
+                    exact_mid =
+                        ((my & ((1ULL << rsh) - 1ULL)) == 0ULL) &&
+                        (static_cast<unsigned __int128>(my >> rsh) == rhs);
+                }
+                if (exact_mid) --q_bits;
+            }
+            return mp::bits_to_f64(s_bit | q_bits);
+        }
+    }
+
+    // For all remaining inputs (x < 0 or |y|/|x| >= 2^-61), 8 limbs (512 bits) exceeds binary64
+    // worst-case Table Maker's Dilemma (~160 bits) with >300 bits headroom.
     for (int n = 2; n <= 8; n <<= 1) {
         mpf_atan2_eval(r, ay, ax, ny, nx, n);
         if (n == 8) break;
@@ -630,6 +696,7 @@ atan2_exact_rne(double y, double x) noexcept {
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double asin_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -654,6 +721,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double asin_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double acos_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;

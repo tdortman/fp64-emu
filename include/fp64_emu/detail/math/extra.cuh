@@ -632,7 +632,7 @@ FP64_EMU_HOST_DEVICE void sincospi(T x, T& s, T& c) noexcept {
         bool s_ok = false;
         bool c_ok = false;
         bool swap = (q & 1u) != 0u;
-        if (r.exp < -4.0f) {
+        if (r.exp < -8.0f) {
             auto pi_dd = detail::math::q94_to_dd(
                 detail::math::kAtanAnchorQ62[3], detail::math::kAtanAnchorLo32[3], 1.0f
             );
@@ -643,8 +643,10 @@ FP64_EMU_HOST_DEVICE void sincospi(T x, T& s, T& c) noexcept {
             auto cr_dd = detail::math::eval_cos_small_dd(t_hi, t_lo);
             auto sf_dd = swap ? cr_dd : sr_dd;
             auto cf_dd = swap ? sr_dd : cr_dd;
-            s_ok = detail::math::try_finish_rne_dd<T>(sf_dd.hi, sf_dd.lo, 1u << 16, s_out);
-            c_ok = detail::math::try_finish_rne_dd<T>(cf_dd.hi, cf_dd.lo, 1u << 16, c_out);
+            // |r| < 2^-8 => |t| = |pi*r| < 2^-6.34 => t^3/6 < 2^-15.3*|t|, fast_mul (2^-56) =>
+            // rel err <= 2^-69.3 (2^-16.3 ULP). Margin 1u<<18 (2^-14 ULP).
+            s_ok = detail::math::try_finish_rne_dd<T>(sf_dd.hi, sf_dd.lo, 1u << 18, s_out);
+            c_ok = detail::math::try_finish_rne_dd<T>(cf_dd.hi, cf_dd.lo, 1u << 18, c_out);
         } else {
             uint64_t r2_hi = 0ULL;
             uint32_t r2_lo = 0u;
@@ -662,11 +664,13 @@ FP64_EMU_HOST_DEVICE void sincospi(T x, T& s, T& c) noexcept {
             int64_t cr_hi = 0LL, cr_lo = 0LL;
             detail::math::eval_sin_q94(t_hi, t_lo, sr_hi, sr_lo);
             detail::math::eval_cos_q94(t_hi, t_lo, cr_hi, cr_lo);
+            // |r| >= 2^-8 => |t| >= 2^-6.35: eval_sin_q94 abs err <= 4*2^-74 => rel <= 2^-65.65
+            // (2^-12.65 ULP). Margin 1u<<21 (2^-11 ULP).
             s_ok = detail::math::try_finish_rne_q93<T>(
-                swap ? cr_hi : sr_hi, swap ? cr_lo : sr_lo, -2, 1u << 16, s_out
+                swap ? cr_hi : sr_hi, swap ? cr_lo : sr_lo, -2, 1u << 21, s_out
             );
             c_ok = detail::math::try_finish_rne_q93<T>(
-                swap ? sr_hi : cr_hi, swap ? sr_lo : cr_lo, -2, 1u << 16, c_out
+                swap ? sr_hi : cr_hi, swap ? sr_lo : cr_lo, -2, 1u << 21, c_out
             );
         }
         bool neg_s = (q >= 2u) ^ neg_x;
@@ -754,8 +758,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T asin(T x) noexcept {
                 s_e, detail::math::fast_sub(pio2.lo, detail::math::fast_ldexp(t.lo, 1))
             );
         }
+        // atan_pos_dd rel err <= 2^-69.6 (2^-16.6 ULP); pi/2 - 2*t adds <= 2^-75. Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 15, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return signbit(x) ? -out : out;
         }
         return T{detail::math::cr::asin_exact_rne(static_cast<double>(x))};
@@ -847,8 +852,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T acos(T x) noexcept {
                 r_lo = detail::math::fast_add(s_e, detail::math::fast_sub(pi_dd.lo, t2_lo));
             }
         }
+        // atan_pos_dd rel err <= 2^-69.6 (2^-16.6 ULP). Margin 1u<<18 (2^-14 ULP).
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 15, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return out;
         }
         return T{detail::math::cr::acos_exact_rne(static_cast<double>(x))};
@@ -898,7 +904,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T asinh(T x) noexcept {
     const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
     if constexpr (detail::unpacked::is_exact_v<T>) {
         ufp64_fast r_hi{}, r_lo{};
-        if (ax.exp >= 28.0f) {
+        // For x >= 2^40, 1/(4*x^2) <= 2^-82 (< 2^-33 ULP of ln(2x)).
+        if (ax.exp >= 40.0f) {
             auto lg = detail::math::log_dd_fast<detail::math::log_base::natural>(ax);
             auto ln2 = detail::math::q94_to_dd(detail::math::kLn2Q62, detail::math::kLn2Lo32);
             ufp64_fast s_hi{}, s_e{};
@@ -931,8 +938,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T asinh(T x) noexcept {
                 );
             }
         }
+        // log1p_dd_pos (<= 2^-16.6 ULP) / Q94 log_dd_fast (<= 2^-27 ULP). Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return signbit(x) ? -out : out;
         }
         return T{detail::math::cr::asinh_exact_rne(static_cast<double>(x))};
@@ -976,7 +984,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T acosh(T x) noexcept {
     if (xf == one) return T::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
     if constexpr (detail::unpacked::is_exact_v<T>) {
         ufp64_fast r_hi{}, r_lo{};
-        if (xf.exp >= 28.0f) {
+        // For x >= 2^40, 1/(4*x^2) <= 2^-82 (< 2^-33 ULP of ln(2x)).
+        if (xf.exp >= 40.0f) {
             auto lg = detail::math::log_dd_fast<detail::math::log_base::natural>(xf);
             auto ln2 = detail::math::q94_to_dd(detail::math::kLn2Q62, detail::math::kLn2Lo32);
             ufp64_fast s_hi{}, s_e{};
@@ -1006,8 +1015,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T acosh(T x) noexcept {
             r_hi = lp.hi;
             r_lo = lp.lo;
         }
+        // log1p_dd_pos (<= 2^-16.6 ULP) / Q94 log_dd_fast (<= 2^-27 ULP). Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return out;
         }
         return T{detail::math::cr::acosh_exact_rne(static_cast<double>(x))};
@@ -1074,8 +1084,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atanh(T x) noexcept {
                 detail::math::fast_add(lg.lo, detail::math::fast_div(q.lo, q.hi)), -1
             );
         }
+        // log1p_dd_pos (<= 2^-16.6 ULP) / Q94 log_dd_fast (<= 2^-27 ULP). Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return signbit(x) ? -out : out;
         }
         return T{detail::math::cr::atanh_exact_rne(static_cast<double>(x))};
@@ -1124,6 +1135,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erf(T x) noexcept {
             r_hi = s_hi;
             r_lo = detail::math::fast_sub(s_e, ec.lo);
         }
+        // erf_small_dd / 1 - erfc_pos_dd: Q94 Chebyshev + exp_core_q93_dd => rel err <= 2^-71
+        // (2^-18 ULP). Margin 1u<<16 (2^-16 ULP) gives 4x headroom.
         T out{};
         if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
             return signbit(x) ? -out : out;
@@ -1189,6 +1202,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T normcdf(T x) noexcept {
                 r_lo = detail::math::fast_ldexp(ec.lo, -1);
             }
         }
+        // normcdf via erfc_pos_dd(x / sqrt(2)): Q94 Chebyshev + exp_core_q93_dd => rel err <= 2^-71
+        // (2^-18 ULP). Margin 1u<<16 (2^-16 ULP) gives 4x headroom.
         T out{};
         if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 16, out))) {
             return out;
@@ -1252,7 +1267,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfinv(T y) noexcept {
         );
     }
     ufp64_fast out{};
-    if (ay.exp < -27.0f) {
+    // For |y| < 2^-30, (pi/12)*y^2 < 2^-61.9 (< 0.002 ULP); fast_mul error <= 0.0625 ULP.
+    if (ay.exp < -30.0f) {
         const ufp64_fast half_sqrt_pi = ufp64_fast::from_raw(2043500160632187560LL, -1.0f);
         out = detail::math::fast_mul(detail::math::to_fast(y), half_sqrt_pi);
     } else if (ay <= ufp64_fast{0.75}) {
@@ -1263,7 +1279,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfinv(T y) noexcept {
         out = signbit(y) ? -res : res;
     }
     if constexpr (detail::unpacked::is_exact_v<T>) {
-        if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(out, 64u))) {
+        // 61-bit ufp64_fast rational + Newton step: <= 5 ops * 0.0625 ULP = 0.3125 ULP (80/256).
+        if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(out, 80u))) {
             return T{detail::math::cr::erfinv_exact_rne(static_cast<double>(y))};
         }
     }
@@ -1293,7 +1310,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T erfcinv(T p) noexcept {
     ufp64_fast res = detail::math::erfcinv_pos_fast(q);
     ufp64_fast out = neg ? -res : res;
     if constexpr (detail::unpacked::is_exact_v<T>) {
-        if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(out, 64u))) {
+        // 61-bit ufp64_fast rational + Newton step: <= 5 ops * 0.0625 ULP = 0.3125 ULP (80/256).
+        if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(out, 80u))) {
             return T{detail::math::cr::erfcinv_exact_rne(static_cast<double>(p))};
         }
     }
@@ -1322,11 +1340,17 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T lgamma(T x) noexcept {
         }
         ufp64_fast res = detail::math::lgamma_pos_fast(xf);
         if constexpr (detail::unpacked::is_exact_v<T>) {
-            if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(res, 64u))) {
+            // Positive x: 61-bit ufp64_fast Stirling / polynomial <= 0.3125 ULP (80/256).
+            if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(res, 80u))) {
                 return T{detail::math::cr::lgamma_exact_rne(static_cast<double>(x))};
             }
         }
         return detail::math::finish<T>(res);
+    }
+    // Negative x: reflection log|pi/sin(pi*x)| - lgamma(1-x) cancels severely near poles and
+    // zeros; exact mode routes negative x directly to lgamma_exact_rne.
+    if constexpr (detail::unpacked::is_exact_v<T>) {
+        return T{detail::math::cr::lgamma_exact_rne(static_cast<double>(x))};
     }
     // Negative x: poles at all negative integers (sinpi(x) == 0).
     ufp64_fast ax = abs(xf);
@@ -1342,12 +1366,6 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T lgamma(T x) noexcept {
     ufp64_fast lg1mx = detail::math::lgamma_pos_fast(detail::math::fast_add(one, ax));
     ufp64_fast log_asp = detail::math::log_core_fast<detail::math::log_base::natural>(asp);
     ufp64_fast res = detail::math::fast_sub(detail::math::fast_sub(ln_pi, log_asp), lg1mx);
-    if constexpr (detail::unpacked::is_exact_v<T>) {
-        float max_e = fmaxf(lg1mx.exp, log_asp.exp);
-        if (FP64_EMU_UNLIKELY(!(res.exp > max_e - 4.0f) || !detail::math::cr_ziv_safe(res, 64u))) {
-            return T{detail::math::cr::lgamma_exact_rne(static_cast<double>(x))};
-        }
-    }
     return detail::math::finish<T>(res);
 #else
     if constexpr (detail::unpacked::is_exact_v<T>) {
@@ -1411,7 +1429,11 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tgamma(T x) noexcept {
         }
     }
     if constexpr (detail::unpacked::is_exact_v<T>) {
-        if (FP64_EMU_UNLIKELY(!detail::math::cr_ziv_safe(res, 64u))) {
+        // Guard negative near-poles and 61-bit ufp64_fast accumulation (<= 0.3125 ULP = 80/256).
+        if (FP64_EMU_UNLIKELY(
+                (signbit(x) && abs(detail::math::fast_sub(xf, rint(xf))) < ufp64_fast{0.0625}) ||
+                !detail::math::cr_ziv_safe(res, 80u)
+            )) {
             return T{detail::math::cr::tgamma_exact_rne(static_cast<double>(x))};
         }
     }

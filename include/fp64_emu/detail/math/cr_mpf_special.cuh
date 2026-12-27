@@ -13,6 +13,10 @@
 // Certified Ziv-escalating correctly-rounded IEEE-754 RNE routines (0 FP64 SASS, identical host &
 // device) for hyperbolic, inverse hyperbolic, error, normal CDF, and gamma functions:
 //   sinh, cosh, tanh, asinh, acosh, atanh, erf, erfc, normcdf, erfinv, erfcinv, lgamma, tgamma.
+// Last-level precision rationale (Table Maker's Dilemma):
+//   - All univariate special functions in this file escalate up to 8 limbs (512 bits), exceeding
+//     binary64 worst-case TMD runs (~159 bits for algebraic/elementary/erf/gamma) with > 300 bits
+//     headroom after reduction and asymptotic/Taylor rounding.
 
 namespace fp64_emu::detail::math::cr {
 
@@ -122,6 +126,7 @@ mpf_atanh_eval(mp::mpf_val& dst, uint64_t ax, bool neg, int n) noexcept {
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sinh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -145,6 +150,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double sinh_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cosh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -165,6 +171,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cosh_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double tanh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -186,6 +193,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double tanh_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double asinh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -206,6 +214,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double asinh_exact_rne(double x
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double acosh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     constexpr uint64_t kOne = 0x3FF0000000000000ULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -227,6 +236,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double acosh_exact_rne(double x
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double atanh_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -410,6 +420,7 @@ FP64_EMU_HOST_DEVICE_NOINLINE void mpf_normcdf_eval(mp::mpf_val& dst, double x, 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erf_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -431,6 +442,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erf_exact_rne(double x) 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfc_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -456,6 +468,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfc_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double normcdf_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -623,6 +636,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfcinv_pos_small_rne(do
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfinv_exact_rne(double p) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bp = mp::f64_to_bits(p);
     bool neg = (bp >> 63) != 0ULL;
     uint64_t ap = bp & 0x7FFFFFFFFFFFFFFFULL;
@@ -640,6 +654,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfinv_exact_rne(double 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfcinv_exact_rne(double p) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bp = mp::f64_to_bits(p);
     constexpr uint64_t kOne = 0x3FF0000000000000ULL;
     constexpr uint64_t kTwo = 0x4000000000000000ULL;
@@ -854,6 +869,8 @@ lgamma_try_level(double x, uint64_t ax, bool neg, int n, double& out) noexcept {
         if (!lsin.zero && lsin.exp > max_exp) max_exp = lsin.exp;
         if (!lpi.zero && lpi.exp > max_exp) max_exp = lpi.exp;
     }
+    // 8 limbs (512 bits) exceeds binary64 worst-case Table Maker's Dilemma (~160 bits for 1-arg
+    // elementary/special functions, Lefevre-Muller) with >300 bits headroom after cancellation.
     if (n == 8) {
         out = mp::mpf_to_double_rne(res);
         return true;
@@ -890,6 +907,7 @@ mpf_tgamma_eval(mp::mpf_val& dst, double x, uint64_t ax, bool neg, int n) noexce
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double lgamma_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
@@ -905,7 +923,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double lgamma_exact_rne(double 
         classify_double_int(ax, is_int, is_odd);
         if (is_int) return mp::bits_to_f64(kInf);
     }
-    if (ax >= 0x7F50000000000000ULL) return mp::bits_to_f64(kInf);
+    // Exact binary64 overflow boundary is between 0x7F5754D9278B51A7 (DBL_MAX) and
+    // 0x7F5754D9278B51A8 (+Inf); for x >= 2^1015 (0x7F60...), lgamma(x) > 2.46e308 >> DBL_MAX.
+    if (ax >= 0x7F60000000000000ULL) return mp::bits_to_f64(kInf);
 
     double out = 0.0;
     for (int n = 2; n <= 8; n <<= 1) {
@@ -915,6 +935,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double lgamma_exact_rne(double 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double tgamma_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     bool neg = (bx >> 63) != 0ULL;
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;

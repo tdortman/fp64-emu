@@ -103,6 +103,7 @@ FP64_EMU_HOST_DEVICE void unpack_pos_double(uint64_t abs_bits, uint64_t& m, int3
 // Exact IEEE-754 binary64 RNE hypot(x, y) (0 FP64 SASS, handles all specials/subnormals/ties).
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
 hypot_exact_rne(double x, double y) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x) & 0x7FFFFFFFFFFFFFFFULL;
     uint64_t by = mp::f64_to_bits(y) & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -228,6 +229,7 @@ hypot_exact_rne(double x, double y) noexcept {
 
 // Exact IEEE-754 binary64 RNE cbrt(x) (0 FP64 SASS, exact 192-bit (2y + 1)^3 vs 8X).
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cbrt_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bits = mp::f64_to_bits(x);
     uint64_t sign_bit = bits & (1ULL << 63);
     uint64_t abs_bits = bits & 0x7FFFFFFFFFFFFFFFULL;

@@ -12,6 +12,14 @@
 // Certified Ziv-escalating correctly-rounded IEEE-754 RNE routines (0 FP64 SASS, identical host &
 // device, runtime-precision mpf_val to avoid register explosion) for:
 //   exp, exp2, expm1, log, log2, log10, log1p, pow.
+// Last-level precision rationale (Table Maker's Dilemma):
+//   - Univariate exp/exp2/expm1/log/log2/log10/log1p: worst-case binary64 TMD run of identical
+//     bits after the rounding bit is <= 159 bits (Lefevre & Muller); 8 limbs (512 bits) gives
+//     > 300 bits headroom after argument reduction and polynomial rounding.
+//   - Bivariate pow(x, y): exact rational powers (small integer/dyadic y with exact base) are
+//     handled separately in exact 1024-bit integer arithmetic before entering Ziv; for all
+//     non-exact cases, Lefevre's worst-case binary64 pow TMD is <= 165 bits, and 16 limbs
+//     (1024 bits) provides > 800 bits headroom.
 
 namespace fp64_emu::detail::math::cr {
 
@@ -213,6 +221,7 @@ FP64_EMU_HOST_DEVICE_NOINLINE void mpf_log1p_core(mp::mpf_val& dst, const mp::mp
 // --- Public Ziv-escalating IEEE-754 RNE cold-path entry points ---
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double exp_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t abs_x = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -241,6 +250,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double exp_exact_rne(double x) 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double exp2_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t abs_x = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -278,6 +288,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double exp2_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double expm1_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t abs_x = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -305,6 +316,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double expm1_exact_rne(double x
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
     constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
@@ -328,6 +340,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log_exact_rne(double x) 
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log2_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
     constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
@@ -361,6 +374,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log2_exact_rne(double x)
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log10_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
     constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
@@ -401,6 +415,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log10_exact_rne(double x
 }
 
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log1p_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t abs_x = bx & 0x7FFFFFFFFFFFFFFFULL;
     constexpr uint64_t kInf = 0x7FF0000000000000ULL;
@@ -474,6 +489,7 @@ classify_double_int(uint64_t abs_by, bool& is_int, bool& is_odd_int) noexcept {
 // Exact IEEE-754 binary64 RNE pow(x, y) (0 FP64 SASS, C99 Annex F specials + exact dyadic
 // midpoint resolution + Ziv up to 1024 bits covering all known binary64 TMD worst cases).
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double pow_exact_rne(double x, double y) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
     uint64_t by = mp::f64_to_bits(y);
     uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;

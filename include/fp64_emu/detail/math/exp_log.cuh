@@ -22,6 +22,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T log(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto dd =
             detail::math::log_dd_fast<detail::math::log_base::natural>(detail::math::to_fast(x));
+        // log_dd_fast Q94 path has abs err <= 2^-88 for |ln(x)| >= 2^-5.45 (rel <= 2^-82.5);
+        // ln_dd_near1 has rel err <= 2^-80. Both <= 2^-27 ULP (<< 1u<<14 = 2^-18 ULP).
         T out{};
         if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 14, out))) {
             return out;
@@ -54,6 +56,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T log2(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto dd =
             detail::math::log_dd_fast<detail::math::log_base::base2>(detail::math::to_fast(x));
+        // Same Q94 log_dd_fast / ln_dd_near1 bound as log(): rel err <= 2^-80 (<< 2^-18 ULP).
         T out{};
         if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 14, out))) {
             return out;
@@ -86,6 +89,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T log10(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto dd =
             detail::math::log_dd_fast<detail::math::log_base::base10>(detail::math::to_fast(x));
+        // Same Q94 log_dd_fast / ln_dd_near1 bound as log(): rel err <= 2^-80 (<< 2^-18 ULP).
         T out{};
         if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 14, out))) {
             return out;
@@ -121,11 +125,23 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T log1p(T x) noexcept {
             ufp64_fast x2_hi{};
             ufp64_fast x2_lo{};
             detail::math::exact_mul_pair(xf, xf, x2_hi, x2_lo);
-            int64_t p = detail::math::eval_horner_q62(
-                detail::math::to_q62_unit(xf), detail::math::kLog1pTailQ62
+            int64_t xq = detail::math::to_q62_unit(xf);
+            int64_t acc = detail::math::kLog1pTailQ62[9];
+            for (int i = 8; i >= 1; --i) {
+                acc = detail::math::mul_q62(acc, xq) + detail::math::kLog1pTailQ62[i];
+            }
+            // Separate exact -x^2/2 so fast_mul only touches x^3/3 <= 2^-15.6 * |x|
+            // (err <= 4 * 2^-71.6 = 2^-69.6 = 2^-16.6 ULP).
+            ufp64_fast h_hi = detail::math::fast_ldexp(x2_hi, -1);
+            ufp64_fast tail = detail::math::fast_fma(
+                detail::math::fast_mul(x2_hi, xf),
+                detail::math::from_q62(acc),
+                -detail::math::fast_ldexp(x2_lo, -1)
             );
-            ufp64_fast tail = detail::math::fast_mul(x2_hi, detail::math::from_q62(p));
-            detail::math::two_sum_fast(xf, tail, r_hi, r_lo);
+            ufp64_fast s_hi{};
+            ufp64_fast s_e{};
+            detail::math::two_sum_fast(xf, -h_hi, s_hi, s_e);
+            detail::math::two_sum_fast(s_hi, detail::math::fast_add(s_e, tail), r_hi, r_lo);
         } else {
             ufp64_fast s_hi{};
             ufp64_fast s_lo{};
@@ -140,8 +156,10 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T log1p(T x) noexcept {
             r_lo = iszero(s_lo) ? dd.lo
                                 : detail::math::fast_add(dd.lo, detail::math::fast_div(s_lo, s_hi));
         }
+        // Small branch <= 2^-16.6 ULP; large branch <= 2^-27 ULP (s_lo/s_hi <= 2^-60 so fast_div
+        // err <= 2^-116). Margin 1u<<18 (2^-14 ULP) gives >6x headroom.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 15, out))) {
+        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
             return out;
         }
         return T{detail::math::cr::log1p_exact_rne(static_cast<double>(x))};
@@ -180,6 +198,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T exp(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto ep = detail::math::exp_core_q93(detail::math::to_fast(x), 0);
         T out{};
+        // exp_core_q93: reduction <= 2^-78.9, Q76 poly <= 2^-73 => rel err <= 2^-72.5 (2^-19.5 ULP).
+        // Margin 1u<<14 (2^-18 ULP) gives ~2.8x headroom.
         if (FP64_EMU_LIKELY(
                 detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out)
             )) {
@@ -225,6 +245,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T exp2(T x) noexcept {
             r_lo
         );
         auto ep = detail::math::exp_eval_q93(r_hi, r_lo, n);
+        // d = x - n/64 exact in Q94; r = d*ln2 has abs err <= 2^-90; exp_eval_q93 rel err <=
+        // 2^-72.5 (2^-19.5 ULP). Margin 1u<<14 (2^-18 ULP) gives ~2.8x headroom.
         T out{};
         if (FP64_EMU_LIKELY(
                 detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out)
@@ -264,6 +286,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T expm1(T x) noexcept {
         T out{};
         if (xf.exp >= 5.0f && xf >= ufp64_fast{56.0}) {
             auto ep = detail::math::exp_core_q93(xf, 0);
+            // x >= 56: 1/exp(x) < 2^-80.7, so exp(x) - 1 agrees with exp(x) to 80+ bits;
+            // exp_core_q93 rel err <= 2^-72.5 (2^-19.5 ULP). Margin 1u<<14 (2^-18 ULP).
             if (FP64_EMU_LIKELY(
                     detail::math::try_finish_rne_q93<T>(
                         ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out
@@ -289,9 +313,11 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T expm1(T x) noexcept {
             ufp64_fast s_hi{};
             ufp64_fast s_e{};
             detail::math::two_sum_fast(xf, h_hi, s_hi, s_e);
+            // |x| < 2^-5: x^3/6 <= 2^-12.6 * |x|, fast_mul/fma (2^-56) => rel err <= 4 * 2^-68.6
+            // = 2^-66.6 (2^-13.6 ULP). Margin 1u<<19 (2^-13 ULP) covers all |x| < 2^-5.
             if (FP64_EMU_LIKELY(
                     detail::math::try_finish_rne_dd<T>(
-                        s_hi, detail::math::fast_add(s_e, tail), 1u << 15, out
+                        s_hi, detail::math::fast_add(s_e, tail), 1u << 19, out
                     )
                 )) {
                 return out;
@@ -302,9 +328,11 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T expm1(T x) noexcept {
             ufp64_fast s_hi{};
             ufp64_fast s_e{};
             detail::math::two_sum_fast(e_dd.hi, ufp64_fast{-1.0}, s_hi, s_e);
+            // 2^-5 <= |x| < 56: exp_core_q93 rel err <= 2^-72.5, cancellation <= 2^5.05 =>
+            // rel err <= 2^-67.45 (2^-14.45 ULP). Margin 1u<<18 (2^-14 ULP).
             if (FP64_EMU_LIKELY(
                     detail::math::try_finish_rne_dd<T>(
-                        s_hi, detail::math::fast_add(s_e, e_dd.lo), 1u << 16, out
+                        s_hi, detail::math::fast_add(s_e, e_dd.lo), 1u << 18, out
                     )
                 )) {
                 return out;
@@ -389,8 +417,13 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T pow(T x, T y) noexcept {
         if (p_hi < ufp64_fast{-1076.0}) return neg_res ? nzero : pzero;
 
         int32_t n = __float2int_rn(static_cast<float>(p_hi) * 64.0f);
-        ufp64_fast d_hi_f =
-            detail::math::fast_sub(p_hi, detail::math::fast_ldexp(ufp64_fast{n}, -6));
+        // Exact TwoSum avoids dropping the low bit of p_hi when p_hi is just below a power of 2.
+        ufp64_fast d_hi_f{};
+        ufp64_fast d_hi_err{};
+        detail::math::two_sum_fast(
+            p_hi, -detail::math::fast_ldexp(ufp64_fast{n}, -6), d_hi_f, d_hi_err
+        );
+        p_lo = detail::math::fast_add(p_lo, d_hi_err);
         uint64_t dh_u = 0ULL;
         uint32_t dl_u = 0u;
         uint64_t ph_u = 0ULL;
@@ -405,6 +438,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T pow(T x, T y) noexcept {
             d_hi, d_lo, detail::math::kLn2Q62, detail::math::kLn2Lo32, r_hi, r_lo
         );
         auto ep = detail::math::exp_eval_q93(r_hi, r_lo, n);
+        // |p| <= 1076 < 2^10.1; log2 rel err <= 2^-80 (near1) or abs err <= 2^-88 with |log2| >=
+        // 2^-4.9 (table) => |dp| <= 2^-69.9 => rel err(2^p) <= ln2*2^-69.9 + 2^-72.5 <= 2^-17 ULP.
+        // Margin 1u<<17 (2^-15 ULP) gives 4x headroom.
         T out{};
         if (FP64_EMU_LIKELY(
                 detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 17, out)
