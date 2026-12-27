@@ -187,8 +187,8 @@ def processLine (lineNo : Nat) (line : String) (st : Stats) : Except String Stat
     let ub := ufp64FromDouble b
     let res :=
       match op with
-      | "ADD"  => ufp64Add cudaPolicy ua ub wc1 wc2
-      | "SUB"  => ufp64Sub cudaPolicy ua ub wc1 wc2
+      | "ADD"  => ufp64PureAdd cudaPolicy ua ub wc1 wc2
+      | "SUB"  => ufp64PureSub cudaPolicy ua ub wc1 wc2
       | "ADDC" => ufp64AddCancelling cudaPolicy ua ub wc1 wc2
       | _      => ufp64Mul cudaPolicy ua ub wc1 wc2
     checkOutput s!"L{lineNo} {op}({hex64 a},{hex64 b})" res gm ge gd
@@ -209,12 +209,12 @@ def processLine (lineNo : Nat) (line : String) (st : Stats) : Except String Stat
     let a ← parseHexBV64 parts[1]!
     let b ← parseHexBV64 parts[2]!
     let c ← parseHexBV64 parts[3]!
-    let _ ← parseBoolStr parts[4]!
+    let wc1 ← parseBoolStr parts[4]!
     let _ ← parseBoolStr parts[5]!
     let gm ← parseHexBV64 parts[6]!
     let ge ← f32BitsToExp (← parseHexBV32 parts[7]!)
     let gd ← parseHexBV64 parts[8]!
-    let res := ufp64FmaFastExactTie cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c)
+    let res := ufp64PureFma cudaPolicy (ufp64FromDouble a) (ufp64FromDouble b) (ufp64FromDouble c) wc1
     checkOutput s!"L{lineNo} FMA({hex64 a},{hex64 b},{hex64 c})" res gm ge gd
     return { st with total := st.total + 1 }
   | "PURE_FMA" =>

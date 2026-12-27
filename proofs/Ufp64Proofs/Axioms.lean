@@ -19,6 +19,10 @@ axioms.
 #print axioms Ufp64Proofs.Add.ufp64Add_correct
 #print axioms Ufp64Proofs.Add.ufp64Sub_valid
 #print axioms Ufp64Proofs.Add.ufp64Sub_correct
+#print axioms Ufp64Proofs.Add.ufp64PureAdd_valid
+#print axioms Ufp64Proofs.Add.ufp64PureAdd_correct
+#print axioms Ufp64Proofs.Add.ufp64PureSub_valid
+#print axioms Ufp64Proofs.Add.ufp64PureSub_correct
 #print axioms Ufp64Proofs.Add.ufp64AddCancelling_valid
 #print axioms Ufp64Proofs.Add.ufp64AddCancelling_correct
 #print axioms Ufp64Proofs.Fma.ufp64Fma_valid

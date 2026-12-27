@@ -3033,4 +3033,70 @@ theorem ufp64AddCancelling_correct (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
            ((Spec.add P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble b)).1) :=
   (ufp64AddCancelling_spec P hP a b ha hb warpCold1 warpCold2 hw1 hw2).2
 
+/-- Exact model of `ufp64` pure-mode addition (`pure_add_fallback` in `pure_fallback.cuh`):
+normal-range cold path delegates to `ufp64AddCancelling`; out-of-range delegates to SoftFloat. -/
+def ufp64PureAdd (P : Policy) (a b : Ufp64) (warpCold1 warpCold2 : Bool) : Ufp64 :=
+  if warpCold1 && warpCold2 && a.exp.absLt 1022 && b.exp.absLt 1022 then
+    ufp64AddCancelling P a b (ufp64AddCancellingCold1 a b) (ufp64AddCancellingCold2 a b)
+  else
+    ufp64Add P a b warpCold1 warpCold2
+
+/-- Exact model of `ufp64` pure-mode subtraction (`add(a, -b)`). -/
+def ufp64PureSub (P : Policy) (a b : Ufp64) (warpCold1 warpCold2 : Bool) : Ufp64 :=
+  ufp64PureAdd P a ⟨-b.m, b.exp⟩ warpCold1 warpCold2
+
+theorem ufp64PureAdd_valid (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (warpCold1 warpCold2 : Bool)
+    (hw1 : ufp64AddCold1 a b = true → warpCold1 = true)
+    (hw2 : ufp64AddCold2 a b = true → warpCold2 = true) :
+    (ufp64PureAdd P a b warpCold1 warpCold2).Valid := by
+  unfold ufp64PureAdd
+  split
+  · exact ufp64AddCancelling_valid P hP a b ha hb _ _ (fun h => h) (fun h => h)
+  · exact ufp64Add_valid P hP a b ha hb warpCold1 warpCold2 hw1 hw2
+
+theorem ufp64PureAdd_correct (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (warpCold1 warpCold2 : Bool)
+    (hw1 : ufp64AddCold1 a b = true → warpCold1 = true)
+    (hw2 : ufp64AddCold2 a b = true → warpCold2 = true) :
+    bitsEq (ufp64ToDouble (ufp64PureAdd P a b warpCold1 warpCold2))
+           ((Spec.add P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble b)).1) := by
+  unfold ufp64PureAdd
+  split
+  · exact ufp64AddCancelling_correct P hP a b ha hb _ _ (fun h => h) (fun h => h)
+  · exact ufp64Add_correct P hP a b ha hb warpCold1 warpCold2 hw1 hw2
+
+theorem ufp64PureSub_valid (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (warpCold1 warpCold2 : Bool)
+    (hw1 : ufp64AddCold1 a ⟨-b.m, b.exp⟩ = true → warpCold1 = true)
+    (hw2 : ufp64AddCold2 a ⟨-b.m, b.exp⟩ = true → warpCold2 = true) :
+    (ufp64PureSub P a b warpCold1 warpCold2).Valid :=
+  ufp64PureAdd_valid P hP a ⟨-b.m, b.exp⟩ ha (neg_valid hb) warpCold1 warpCold2 hw1 hw2
+
+theorem ufp64PureSub_correct (P : Policy) (hP : StdPolicy P) (a b : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (warpCold1 warpCold2 : Bool)
+    (hw1 : ufp64AddCold1 a ⟨-b.m, b.exp⟩ = true → warpCold1 = true)
+    (hw2 : ufp64AddCold2 a ⟨-b.m, b.exp⟩ = true → warpCold2 = true) :
+    bitsEq (ufp64ToDouble (ufp64PureSub P a b warpCold1 warpCold2))
+           ((Spec.sub P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble b)).1) := by
+  have h1 := ufp64PureAdd_correct P hP a ⟨-b.m, b.exp⟩ ha (neg_valid hb) warpCold1 warpCold2 hw1 hw2
+  by_cases hnan : b.exp = .nan
+  · have hbn : Bits.isNaN (f := Format.binary64) (ufp64ToDouble b) = true := by
+      rw [ufp64ToDouble_nan hnan]; decide
+    have hbn' : Bits.isNaN (f := Format.binary64) (ufp64ToDouble ⟨-b.m, b.exp⟩) = true := by
+      rw [ufp64ToDouble_nan (u := ⟨-b.m, b.exp⟩) hnan]; decide
+    have hadd_nan : Bits.isNaN (f := Format.binary64)
+        (Spec.add P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble ⟨-b.m, b.exp⟩)).1 = true := by
+      unfold Spec.add Policy.unpack2; rw [hP.no_flush_in]; dsimp only
+      obtain ⟨r, hr, hrin⟩ := hP.nan2_some (ufp64ToDouble a) (ufp64ToDouble ⟨-b.m, b.exp⟩) (Or.inr hbn')
+      rw [hr]; exact hrin
+    have hsub_nan : Bits.isNaN (f := Format.binary64)
+        (Spec.sub P Format.binary64 .nearestEven (ufp64ToDouble a) (ufp64ToDouble b)).1 = true := by
+      unfold Spec.sub Policy.unpack2; rw [hP.no_flush_in]; dsimp only
+      obtain ⟨r, hr, hrin⟩ := hP.nan2_some (ufp64ToDouble a) (ufp64ToDouble b) (Or.inr hbn)
+      rw [hr]; exact hrin
+    exact bitsEq_trans h1 (bitsEq_of_isNaN hadd_nan hsub_nan)
+  · rw [ufp64ToDouble_neg_eq hb hnan] at h1
+    exact bitsEq_trans h1 (spec_sub_eq_add_neg hP (ufp64ToDouble a) (ufp64ToDouble b))
+
 end Ufp64Proofs.Add
