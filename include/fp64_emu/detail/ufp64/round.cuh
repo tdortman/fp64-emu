@@ -6,11 +6,11 @@
 #include <cmath>
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "cmp.cuh"
-#include "cvt.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/cmp.cuh>
+#include <fp64_emu/detail/ufp64/cvt.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Direct-(m, exp) IEEE-754 rounding, decomposition, scaling, remainder, and step utilities for
 // basic_ufp64<Mode>. Emits zero FP64 instructions on device and matches IEEE-754 binary64

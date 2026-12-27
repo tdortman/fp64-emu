@@ -1,17 +1,17 @@
 #include "detail/accuracy_common.cuh"
 
-#include "../benchmarks/orient2d_kernels.cuh"
-#include "../benchmarks/workload_kernels.cuh"
-#include "fp64_emu/bfp64.cuh"
-#include "fp64_emu/df64.cuh"
-#include "fp64_emu/dual_pipe.cuh"
-#include "fp64_emu/math.cuh"
-#include "fp64_emu/ozaki2_fp64.cuh"
-#include "fp64_emu/tc_fp64.cuh"
-#include "fp64_emu/tf72.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/dual_pipe.cuh>
+#include <fp64_emu/math.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "benchmarks/baselines/df64.cuh"
+#include "benchmarks/baselines/tf72.cuh"
+#include "benchmarks/orient2d_kernels.cuh"
+#include "benchmarks/workload_kernels.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -1220,7 +1220,7 @@ TEST(Orient2dTest, ExactAndFilteredVariants) {
         k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancelling, false>>, "FilteredCompact uFP64"
     );
     run_compact(
-        k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancellingPure, false>>,
+        k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancellingNative, false>>,
         "FilteredCompact uFP64_pure"
     );
     run_compact(
@@ -1269,7 +1269,7 @@ TEST(Orient2dTest, ExactAndFilteredVariants) {
                 EXPECT_EQ(hw[i], h_wref[i]) << label << " WideNearCollinear wrong sign at " << i;
             }
         };
-        check_wide(k_orient2d<UnpackedCancellingPure, false>, "uFP64_pure");
+        check_wide(k_orient2d<UnpackedCancellingNative, false>, "uFP64_native");
         check_wide(k_orient2d<SoftFloat, false>, "SoftFloat");
         {
             dual_pipe::runner runner(dev);

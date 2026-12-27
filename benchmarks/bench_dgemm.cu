@@ -1,6 +1,7 @@
-#include "dgemm_kernels.cuh"
-#include "fp64_emu/dgemm_tc.cuh"
-#include "fp64_emu/dual_pipe.cuh"
+#include <fp64_emu/dgemm.cuh>
+#include <fp64_emu/dgemm_tc.cuh>
+#include <fp64_emu/dual_pipe.cuh>
+#include "experimental/dgemm_tc_grade_a.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -482,10 +483,6 @@ void bench_dgemm(nvbench::state& state) {
             gemm_bit_exact(
                 dp, stream, d_a.data(), d_b.data(), d_c.data(), n, n, n, mode::ufp64_exact
             );
-        } else if (method == "uFP64_Pure") {
-            gemm_bit_exact(
-                dp, stream, d_a.data(), d_b.data(), d_c.data(), n, n, n, mode::ufp64_pure_exact
-            );
         } else if (method == "DualPipe_BitExact") {
             gemm_bit_exact(
                 dp, stream, d_a.data(), d_b.data(), d_c.data(), n, n, n, mode::dual_pipe
@@ -633,7 +630,6 @@ NVBENCH_BENCH(bench_dgemm)
             "cuBLAS_Bal_Emu_Fixed55",
             "Native_FP64",
             "uFP64",
-            "uFP64_Pure",
             "DualPipe_BitExact",
             "GradeA_TC_uFP64",
             "Exact_TC_uFP64",

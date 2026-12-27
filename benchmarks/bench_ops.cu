@@ -1,14 +1,14 @@
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/math.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "baselines/df64.cuh"
 #include "baselines/mesa_float64.cuh"
-#include "fp64_emu/bfp64.cuh"
-#include "fp64_emu/detail/softfloat_f64.cuh"
-#include "fp64_emu/df64.cuh"
-#include "fp64_emu/math.cuh"
-#include "fp64_emu/ozaki2_fp64.cuh"
-#include "fp64_emu/tc_fp64.cuh"
-#include "fp64_emu/tf72.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include "baselines/tf72.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/buffer>
 #include <cuda/devices>
@@ -69,8 +69,10 @@ static void bench_add(nvbench::state& state) {
             );
         } else if (method == "uFP64_Exact") {
             cuda::launch(s, cfg, k_add_ufp64<ufp64, ITERS>, d_out.data(), 0.1234567890123456);
-        } else if (method == "uFP64_Exact_Pure") {
-            cuda::launch(s, cfg, k_add_ufp64<ufp64_pure, ITERS>, d_out.data(), 0.1234567890123456);
+        } else if (method == "uFP64_Exact_Native") {
+            cuda::launch(
+                s, cfg, k_add_ufp64<ufp64_native, ITERS>, d_out.data(), 0.1234567890123456
+            );
         } else if (method == "SoftFloat") {
             cuda::launch(s, cfg, k_add_softfloat<ITERS>, d_out.data(), 0.1234567890123456);
         } else if (method == "Mesa_float64") {
@@ -122,7 +124,7 @@ NVBENCH_BENCH(bench_add).add_string_axis(
         "uFP64_61b",
         "uFP64_DualPipe",
         "uFP64_Exact",
-        "uFP64_Exact_Pure",
+        "uFP64_Exact_Native",
         "SoftFloat",
         "Mesa_float64",
         "uFP64_Exact_DualPipe",
@@ -190,8 +192,8 @@ static void bench_mul(nvbench::state& state) {
             );
         } else if (method == "uFP64_Exact") {
             cuda::launch(s, cfg, k_mul_ufp64<ufp64, ITERS>, d_out.data(), 0.999999123456789);
-        } else if (method == "uFP64_Exact_Pure") {
-            cuda::launch(s, cfg, k_mul_ufp64<ufp64_pure, ITERS>, d_out.data(), 0.999999123456789);
+        } else if (method == "uFP64_Exact_Native") {
+            cuda::launch(s, cfg, k_mul_ufp64<ufp64_native, ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "SoftFloat") {
             cuda::launch(s, cfg, k_mul_softfloat<ITERS>, d_out.data(), 0.999999123456789);
         } else if (method == "Mesa_float64") {
@@ -247,7 +249,7 @@ NVBENCH_BENCH(bench_mul).add_string_axis(
         "uFP64_61b",
         "uFP64_DualPipe",
         "uFP64_Exact",
-        "uFP64_Exact_Pure",
+        "uFP64_Exact_Native",
         "SoftFloat",
         "Mesa_float64",
         "uFP64_Exact_DualPipe",
@@ -349,11 +351,11 @@ static void bench_fma(nvbench::state& state) {
                 0.999999123456789,
                 0.1234567890123456
             );
-        } else if (method == "uFP64_Exact_Pure") {
+        } else if (method == "uFP64_Exact_Native") {
             cuda::launch(
                 s,
                 cfg,
-                k_fma_ufp64<ufp64_pure, ITERS>,
+                k_fma_ufp64<ufp64_native, ITERS>,
                 d_out.data(),
                 0.999999123456789,
                 0.1234567890123456
@@ -487,7 +489,7 @@ NVBENCH_BENCH(bench_fma).add_string_axis(
         "uFP64_61b",
         "uFP64_DualPipe",
         "uFP64_Exact",
-        "uFP64_Exact_Pure",
+        "uFP64_Exact_Native",
         "SoftFloat",
         "uFP64_Exact_DualPipe",
         "BFP64_SplitAcc_58b",
@@ -562,9 +564,9 @@ static void bench_div_sqrt(nvbench::state& state) {
                 );
             } else if (method == "uFP64_Exact") {
                 cuda::launch(s, cfg, k_div_ufp64<ufp64, ITERS>, d_out.data(), 3.141592653589793);
-            } else if (method == "uFP64_Exact_Pure") {
+            } else if (method == "uFP64_Exact_Native") {
                 cuda::launch(
-                    s, cfg, k_div_ufp64<ufp64_pure, ITERS>, d_out.data(), 3.141592653589793
+                    s, cfg, k_div_ufp64<ufp64_native, ITERS>, d_out.data(), 3.141592653589793
                 );
             } else if (method == "SoftFloat") {
                 cuda::launch(s, cfg, k_div_softfloat<ITERS>, d_out.data(), 3.141592653589793);
@@ -608,8 +610,8 @@ static void bench_div_sqrt(nvbench::state& state) {
                 cuda::launch(s, cfg, k_sqrt_ufp64<ufp64_fast, ITERS>, d_out.data());
             } else if (method == "uFP64_Exact") {
                 cuda::launch(s, cfg, k_sqrt_ufp64<ufp64, ITERS>, d_out.data());
-            } else if (method == "uFP64_Exact_Pure") {
-                cuda::launch(s, cfg, k_sqrt_ufp64<ufp64_pure, ITERS>, d_out.data());
+            } else if (method == "uFP64_Exact_Native") {
+                cuda::launch(s, cfg, k_sqrt_ufp64<ufp64_native, ITERS>, d_out.data());
             } else if (method == "SoftFloat") {
                 cuda::launch(s, cfg, k_sqrt_softfloat<ITERS>, d_out.data());
             } else if (method == "Mesa_float64") {
@@ -636,8 +638,8 @@ static void bench_div_sqrt(nvbench::state& state) {
                 cuda::launch(s, cfg, k_rsqrt_ufp64<ufp64_fast, ITERS>, d_out.data());
             } else if (method == "uFP64_Exact") {
                 cuda::launch(s, cfg, k_rsqrt_ufp64<ufp64, ITERS>, d_out.data());
-            } else if (method == "uFP64_Exact_Pure") {
-                cuda::launch(s, cfg, k_rsqrt_ufp64<ufp64_pure, ITERS>, d_out.data());
+            } else if (method == "uFP64_Exact_Native") {
+                cuda::launch(s, cfg, k_rsqrt_ufp64<ufp64_native, ITERS>, d_out.data());
             } else if (method == "CCCL_fp64emu_high") {
                 cuda::launch(s, cfg, k_rsqrt_cccl_fpemu<cuda::fp64emu_high, ITERS>, d_out.data());
             } else if (method == "CCCL_fp64emu_unp_mid") {
@@ -659,7 +661,7 @@ NVBENCH_BENCH(bench_div_sqrt)
             "uFP64_Cubic_60b",
             "uFP64_DualPipe",
             "uFP64_Exact",
-            "uFP64_Exact_Pure",
+            "uFP64_Exact_Native",
             "SoftFloat",
             "Mesa_float64",
             "uFP64_Exact_DualPipe",
@@ -694,8 +696,8 @@ void bench_math(nvbench::state& state) {
                     cuda::launch(s, cfg, k_math_native<Op, ITERS, Wide>, d_out.data());
                 } else if (method == "uFP64_Exact") {
                     cuda::launch(s, cfg, k_math_ufp64<ufp64, Op, ITERS, Wide>, d_out.data());
-                } else if (method == "uFP64_Exact_Pure") {
-                    cuda::launch(s, cfg, k_math_ufp64<ufp64_pure, Op, ITERS, Wide>, d_out.data());
+                } else if (method == "uFP64_Exact_Native") {
+                    cuda::launch(s, cfg, k_math_ufp64<ufp64_native, Op, ITERS, Wide>, d_out.data());
                 } else if (method == "uFP64_Fast") {
                     cuda::launch(s, cfg, k_math_ufp64<ufp64_fast, Op, ITERS, Wide>, d_out.data());
                 }
@@ -760,7 +762,7 @@ NVBENCH_BENCH(bench_math)
         {
             "Native_FP64",
             "uFP64_Exact",
-            "uFP64_Exact_Pure",
+            "uFP64_Exact_Native",
             "uFP64_Fast",
         }
     );

@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DETAIL_OZAKI2_TABLES_CUH
 #define FP64_EMU_DETAIL_OZAKI2_TABLES_CUH
 
-#include "../config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 #include <cstdint>
 #include <utility>

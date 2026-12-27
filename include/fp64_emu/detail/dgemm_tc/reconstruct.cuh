@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_RECONSTRUCT_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_RECONSTRUCT_CUH
 
-#include "crt.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
 
 #include <cub/block/block_scan.cuh>
 
@@ -47,8 +47,8 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
     int col_cnt,
     const int* __restrict__ fast_b_k,
     const double* __restrict__ fast_b_vals,
-    ufp64_pure& hi,
-    ufp64_pure& lo,
+    ufp64& hi,
+    ufp64& lo,
     int32_t& cell_max_exp
 ) noexcept {
     const int64_t a_base = static_cast<int64_t>(i) * kInlineOutlierCapacity;
@@ -60,8 +60,8 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
         if constexpr (TrackExact) {
             update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
         }
-        ufp64_pure prod, prod_err, err;
-        two_prod_pure(ufp64_pure{a_value}, ufp64_pure{b_value}, prod, prod_err);
+        ufp64 prod, prod_err, err;
+        two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
         two_sum_pure(hi, prod, hi, err);
         lo = add(lo, add(err, prod_err));
     }
@@ -86,8 +86,8 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
                 if constexpr (TrackExact) {
                     update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
                 }
-                ufp64_pure prod, prod_err, err;
-                two_prod_pure(ufp64_pure{a_value}, ufp64_pure{b_value}, prod, prod_err);
+                ufp64 prod, prod_err, err;
+                two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
                 two_sum_pure(hi, prod, hi, err);
                 lo = add(lo, add(err, prod_err));
             }
@@ -158,9 +158,9 @@ __global__ void crt_reconstruct_accumulate_kernel(
         if (first_band && row_cnt == 0 && col_cnt == 0) {
             double out_val = pack_u148_to_double_rne(c0, c1, c2, c_neg, exp_scale);
             if (has_alpha || has_beta) {
-                ufp64_pure v{out_val};
-                if (has_alpha) v = mul(v, ufp64_pure{alpha});
-                if (has_beta) v = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, v);
+                ufp64 v{out_val};
+                if (has_alpha) v = mul(v, ufp64{alpha});
+                if (has_beta) v = fma(ufp64{beta}, ufp64{C[out_idx]}, v);
                 out_val = static_cast<double>(v);
             }
             C[out_idx] = out_val;
@@ -171,22 +171,22 @@ __global__ void crt_reconstruct_accumulate_kernel(
         }
     }
 
-    ufp64_pure val_hi, val_lo;
+    ufp64 val_hi, val_lo;
     int32_t band_exp = kEmptyExponent;
-    u148_to_ufp64_pure_dd(c0, c1, c2, c_neg, exp_scale, val_hi, val_lo, band_exp);
+    u148_to_ufp64_dd(c0, c1, c2, c_neg, exp_scale, val_hi, val_lo, band_exp);
 
-    ufp64_pure hi, lo;
+    ufp64 hi, lo;
     int32_t cell_max_exp = kEmptyExponent;
     if (first_band) {
         hi = val_hi;
         lo = val_lo;
         cell_max_exp = band_exp;
     } else {
-        const ufp64_pure prev_hi = ufp64_pure::from_raw(acc_hi_m[out_idx], acc_hi_e[out_idx]);
-        const ufp64_pure prev_lo = ufp64_pure::from_raw(acc_lo_m[out_idx], acc_lo_e[out_idx]);
-        ufp64_pure s, e;
+        const ufp64 prev_hi = ufp64::from_raw(acc_hi_m[out_idx], acc_hi_e[out_idx]);
+        const ufp64 prev_lo = ufp64::from_raw(acc_lo_m[out_idx], acc_lo_e[out_idx]);
+        ufp64 s, e;
         two_sum_pure(prev_hi, val_hi, s, e);
-        const ufp64_pure new_lo = add(add(prev_lo, val_lo), e);
+        const ufp64 new_lo = add(add(prev_lo, val_lo), e);
         two_sum_pure(s, new_lo, hi, lo);
         if constexpr (ExactMode) {
             cell_max_exp = cell_max_exp_buf[out_idx];
@@ -231,9 +231,9 @@ __global__ void crt_reconstruct_accumulate_kernel(
                 }
                 double out_val = dot_val;
                 if (has_alpha || has_beta) {
-                    ufp64_pure val{dot_val};
-                    if (has_alpha) val = mul(val, ufp64_pure{alpha});
-                    if (has_beta) val = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, val);
+                    ufp64 val{dot_val};
+                    if (has_alpha) val = mul(val, ufp64{alpha});
+                    if (has_beta) val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
                     out_val = static_cast<double>(val);
                 }
                 C[out_idx] = out_val;
@@ -242,9 +242,9 @@ __global__ void crt_reconstruct_accumulate_kernel(
                 }
                 return;
             } else {
-                ufp64_pure val = add(hi, lo);
-                if (has_alpha) val = mul(val, ufp64_pure{alpha});
-                if (has_beta) val = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, val);
+                ufp64 val = add(hi, lo);
+                if (has_alpha) val = mul(val, ufp64{alpha});
+                if (has_beta) val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
                 const double out_val = static_cast<double>(val);
                 C[out_idx] = out_val;
                 if (sym_out && i != j) {
@@ -263,7 +263,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
     }
 }
 
-// --- Stage 5: Exact deterministic CSR ufp64_pure outlier residual ---
+// --- Stage 5: Exact deterministic CSR ufp64 outlier residual ---
 // Parallel 256-thread BlockScan per row preserves exact ascending kl order with coalesced loads.
 __global__ void fill_outlier_a_csr_kernel(
     const double* __restrict__ A,
@@ -450,12 +450,11 @@ __global__ void accumulate_csr_outliers_kernel(
         return;
 
     const int64_t out_idx = static_cast<int64_t>(i) * static_cast<int64_t>(N) + j;
-    ufp64_pure hi = ufp64_pure::from_raw(acc_hi_m[out_idx], acc_hi_e[out_idx]);
-    ufp64_pure lo =
-        has_lo ? ufp64_pure::from_raw(acc_lo_m[out_idx], acc_lo_e[out_idx])
-               : ufp64_pure::from_raw(
-                     ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
-                 );
+    ufp64 hi = ufp64::from_raw(acc_hi_m[out_idx], acc_hi_e[out_idx]);
+    ufp64 lo = has_lo ? ufp64::from_raw(acc_lo_m[out_idx], acc_lo_e[out_idx])
+                      : ufp64::from_raw(
+                            ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
+                        );
     int32_t cell_max_exp = ExactMode ? cell_max_exp_buf[out_idx] : kEmptyExponent;
 
     if (a_start < a_end || b_start < b_end) {
@@ -469,8 +468,8 @@ __global__ void accumulate_csr_outliers_kernel(
             if constexpr (ExactMode) {
                 update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
             }
-            ufp64_pure prod, prod_err, err;
-            two_prod_pure(ufp64_pure{a_value}, ufp64_pure{b_value}, prod, prod_err);
+            ufp64 prod, prod_err, err;
+            two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
             two_sum_pure(hi, prod, hi, err);
             lo = add(lo, add(err, prod_err));
         }
@@ -496,8 +495,8 @@ __global__ void accumulate_csr_outliers_kernel(
                     if constexpr (ExactMode) {
                         update_cell_max_product_exponent(a_value, b_value, cell_max_exp);
                     }
-                    ufp64_pure prod, prod_err, err;
-                    two_prod_pure(ufp64_pure{a_value}, ufp64_pure{b_value}, prod, prod_err);
+                    ufp64 prod, prod_err, err;
+                    two_prod_pure(ufp64{a_value}, ufp64{b_value}, prod, prod_err);
                     two_sum_pure(hi, prod, hi, err);
                     lo = add(lo, add(err, prod_err));
                 }
@@ -515,9 +514,9 @@ __global__ void accumulate_csr_outliers_kernel(
             }
             double out_val = dot_val;
             if (has_alpha || has_beta) {
-                ufp64_pure val{dot_val};
-                if (has_alpha) val = mul(val, ufp64_pure{alpha});
-                if (has_beta) val = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, val);
+                ufp64 val{dot_val};
+                if (has_alpha) val = mul(val, ufp64{alpha});
+                if (has_beta) val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
                 out_val = static_cast<double>(val);
             }
             C[out_idx] = out_val;
@@ -525,12 +524,12 @@ __global__ void accumulate_csr_outliers_kernel(
                 C[static_cast<int64_t>(j) * static_cast<int64_t>(N) + i] = out_val;
             }
         } else {
-            ufp64_pure val = add(hi, lo);
+            ufp64 val = add(hi, lo);
             if (has_alpha) {
-                val = mul(val, ufp64_pure{alpha});
+                val = mul(val, ufp64{alpha});
             }
             if (has_beta) {
-                val = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, val);
+                val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
             }
             const double out_val = static_cast<double>(val);
             C[out_idx] = out_val;
@@ -549,7 +548,7 @@ __global__ void accumulate_csr_outliers_kernel(
     }
 }
 
-// --- Stage 6: Finalize C = alpha * (acc_hi + acc_lo) + beta * C in ufp64_pure ---
+// --- Stage 6: Finalize C = alpha * (acc_hi + acc_lo) + beta * C in ufp64 ---
 template <bool ExactMode>
 __global__ void finalize_output_kernel(
     const int64_t* __restrict__ acc_hi_m,
@@ -578,10 +577,10 @@ __global__ void finalize_output_kernel(
         const int64_t j = idx - i * N;
         if (j > i) return;
     }
-    const ufp64_pure hi = ufp64_pure::from_raw(acc_hi_m[idx], acc_hi_e[idx]);
-    const ufp64_pure lo =
-        has_lo ? ufp64_pure::from_raw(acc_lo_m[idx], acc_lo_e[idx])
-               : ufp64_pure::from_raw(
+    const ufp64 hi = ufp64::from_raw(acc_hi_m[idx], acc_hi_e[idx]);
+    const ufp64 lo =
+        has_lo ? ufp64::from_raw(acc_lo_m[idx], acc_lo_e[idx])
+               : ufp64::from_raw(
                      ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
                  );
     if constexpr (ExactMode) {
@@ -593,9 +592,9 @@ __global__ void finalize_output_kernel(
         }
         double out_val = dot_val;
         if (has_alpha || has_beta) {
-            ufp64_pure val{dot_val};
-            if (has_alpha) val = mul(val, ufp64_pure{alpha});
-            if (has_beta) val = fma(ufp64_pure{beta}, ufp64_pure{C[idx]}, val);
+            ufp64 val{dot_val};
+            if (has_alpha) val = mul(val, ufp64{alpha});
+            if (has_beta) val = fma(ufp64{beta}, ufp64{C[idx]}, val);
             out_val = static_cast<double>(val);
         }
         C[idx] = out_val;
@@ -605,12 +604,12 @@ __global__ void finalize_output_kernel(
             if (i != j) C[j * N + i] = out_val;
         }
     } else {
-        ufp64_pure val = add(hi, lo);
+        ufp64 val = add(hi, lo);
         if (has_alpha) {
-            val = mul(val, ufp64_pure{alpha});
+            val = mul(val, ufp64{alpha});
         }
         if (has_beta) {
-            val = fma(ufp64_pure{beta}, ufp64_pure{C[idx]}, val);
+            val = fma(ufp64{beta}, ufp64{C[idx]}, val);
         }
         const double out_val = static_cast<double>(val);
         C[idx] = out_val;

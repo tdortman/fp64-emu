@@ -1,15 +1,13 @@
 #ifndef FP64_EMU_COMPLEX_CUH
 #define FP64_EMU_COMPLEX_CUH
 
-#include "detail/config.cuh"
-#include "math.cuh"
-#include "ufp64.cuh"
-#include "ufp64_fast.cuh"
-#include "ufp64_pure.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/math.cuh>
+#include <fp64_emu/ufp64.cuh>
 
-// Complex FP64 arithmetic over ufp64 / ufp64_pure / ufp64_fast with overflow-safe Smith
-// division, FMA-protected multiplication, and elementary functions (abs, arg, sqrt, exp, log,
-// sin, cos). Zero external dependency and zero hardware FP64 SASS with ufp64_pure.
+// Complex FP64 arithmetic over ufp64 with overflow-safe Smith division, FMA-protected
+// multiplication, and elementary functions (abs, arg, sqrt, exp, log, sin, cos). Zero external
+// dependency and zero hardware FP64 SASS.
 
 namespace fp64_emu {
 
@@ -67,8 +65,6 @@ struct complex {
 };
 
 using complex_ufp64 = complex<ufp64>;
-using complex_ufp64_pure = complex<ufp64_pure>;
-using complex_ufp64_fast = complex<ufp64_fast>;
 
 template <ufp64_like U>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE complex<U> operator+(const complex<U>& a) noexcept {

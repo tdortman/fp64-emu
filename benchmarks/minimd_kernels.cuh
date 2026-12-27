@@ -1,7 +1,7 @@
 #pragma once
 
+#include <fp64_emu/dual_pipe.cuh>
 #include "arithmetic_policies.cuh"
-#include "fp64_emu/dual_pipe.cuh"
 
 #include <cub/device/device_radix_sort.cuh>
 #include <cuda/algorithm>

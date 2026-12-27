@@ -1,12 +1,12 @@
 #pragma once
 
-#include "fp64_emu/detail/softfloat_f64.cuh"
-#include "fp64_emu/df64.cuh"
-#include "fp64_emu/math.cuh"
-#include "fp64_emu/tf72.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/math.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "baselines/df64.cuh"
+#include "baselines/tf72.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/fpemu>
 #include <cuda/fpmp>
@@ -297,7 +297,7 @@ struct Unpacked {
     }
 };
 
-// uFP64 for kernels made of error-free transformations.
+// Default pure-integer uFP64 (zero hardware FP64 instructions) for error-free transformations.
 struct UnpackedCancelling : Unpacked<ufp64> {
     __device__ __forceinline__ static ufp64 add(ufp64 a, ufp64 b) {
         return add_cancelling(a, b);
@@ -307,12 +307,12 @@ struct UnpackedCancelling : Unpacked<ufp64> {
     }
 };
 
-// Pure-integer uFP64 (zero hardware FP64 instructions) for error-free transformations.
-struct UnpackedCancellingPure : Unpacked<ufp64_pure> {
-    __device__ __forceinline__ static ufp64_pure add(ufp64_pure a, ufp64_pure b) {
+// Native-FP64 cold-fallback uFP64 ablation for error-free transformations.
+struct UnpackedCancellingNative : Unpacked<ufp64_native> {
+    __device__ __forceinline__ static ufp64_native add(ufp64_native a, ufp64_native b) {
         return add_cancelling(a, b);
     }
-    __device__ __forceinline__ static ufp64_pure sub(ufp64_pure a, ufp64_pure b) {
+    __device__ __forceinline__ static ufp64_native sub(ufp64_native a, ufp64_native b) {
         return add_cancelling(a, -b);
     }
 };

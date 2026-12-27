@@ -5,11 +5,11 @@
 #include <cmath>
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "../softfloat_f64.cuh"
-#include "divsqrt.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/detail/ufp64/divsqrt.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // IEEE-754 directed rounding modes (_rz = toward zero, _rd = toward -Inf, _ru = toward +Inf)
 // for ufp64 and ufp64_pure. Fast paths run on Blackwell's integer + FP32 pipes at full uFP64

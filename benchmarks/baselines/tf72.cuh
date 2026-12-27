@@ -3,7 +3,7 @@
 
 #include <type_traits>
 
-#include "detail/config.cuh"
+#include <fp64_emu/detail/config.cuh>
 #include "df64.cuh"
 
 // Triple-Float (TF72 / triple-word float3, ~72-bit significand, 8-bit exponent).

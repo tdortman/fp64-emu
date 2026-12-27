@@ -59,7 +59,7 @@
 #include <climits>
 #include <cstdint>
 
-#include "config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 namespace fp64_emu::softfloat {
 

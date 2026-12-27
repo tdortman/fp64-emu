@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "detail/config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 // Double-Float (DF64 / float-float, ~48-bit significand, 8-bit exponent).
 // Includes baseline algorithms (Joldes-Muller-Popescu 2017, Zhang-Aiken 2025,

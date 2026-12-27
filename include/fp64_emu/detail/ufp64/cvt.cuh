@@ -6,10 +6,10 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "cmp.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/cmp.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Conversions between basic_ufp64<Mode> and IEEE-754 double/float, integer types, bool, and other
 // ufp64 modes. Every direct-(m, exp) conversion emits zero FP64 instructions on device.

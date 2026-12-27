@@ -1,5 +1,5 @@
+#include <fp64_emu/dual_pipe.cuh>
 #include "arithmetic_policies.cuh"
-#include "fp64_emu/dual_pipe.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -186,7 +186,7 @@ void bench_npb_ep(nvbench::state& state) {
     if (method == "Native_FP64_libm") kernel = k_ep<NativeLibm>;
     if (method == "Native_FP64") kernel = k_ep<Native>;
     if (method == "uFP64") kernel = k_ep<Unpacked<ufp64>>;
-    if (method == "uFP64_pure") kernel = k_ep<Unpacked<ufp64_pure>>;
+    if (method == "uFP64_native") kernel = k_ep<Unpacked<ufp64_native>>;
     if (method == "SoftFloat") kernel = k_ep<SoftFloat>;
     if (method == "uFP64_fast") kernel = k_ep<Unpacked<ufp64_fast>>;
     if (method == "DF64_48b") kernel = k_ep<FloatFloat>;
@@ -265,7 +265,7 @@ void bench_npb_ep(nvbench::state& state) {
     }
     const bool bit_exact = (std::bit_cast<uint64_t>(sx) == ref_bits.first) &&
                            (std::bit_cast<uint64_t>(sy) == ref_bits.second);
-    if ((method == "uFP64" || method == "uFP64_pure" || method == "uFP64_DualPipe" ||
+    if ((method == "uFP64" || method == "uFP64_native" || method == "uFP64_DualPipe" ||
          method == "SoftFloat" || method == "CCCL_fp64emu_high" || method == "Native_FP64") &&
         !bit_exact) {
         throw std::runtime_error(method + " did not match Native_FP64 bit-for-bit on EP");
@@ -287,7 +287,7 @@ NVBENCH_BENCH(bench_npb_ep)
             "Native_FP64_libm",
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
             "uFP64_fast",

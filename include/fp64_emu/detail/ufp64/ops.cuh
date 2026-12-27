@@ -1,11 +1,11 @@
 #ifndef FP64_EMU_DETAIL_UFP64_OPS_CUH
 #define FP64_EMU_DETAIL_UFP64_OPS_CUH
 
-#include "../config.cuh"
-#include "cmp.cuh"
-#include "cvt.cuh"
-#include "limits.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ufp64/cmp.cuh>
+#include <fp64_emu/detail/ufp64/cvt.cuh>
+#include <fp64_emu/detail/ufp64/limits.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Arithmetic operator templates and mixed-scalar overloads for basic_ufp64<Mode>. Operators
 // delegate via unqualified ADL to the mode-specific add/sub/mul/div/fma overloads supplied by

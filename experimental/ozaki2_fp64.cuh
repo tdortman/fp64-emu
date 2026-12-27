@@ -4,7 +4,7 @@
 #include <utility>
 #include "detail/ozaki2/tables.cuh"
 
-#include "detail/config.cuh"
+#include <fp64_emu/detail/config.cuh>
 #include "tc_fp64.cuh"
 #include "ufp64_fast.cuh"
 

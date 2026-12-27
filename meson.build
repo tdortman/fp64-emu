@@ -43,22 +43,23 @@ fp64_emu_dep = declare_dependency(
 )
 meson.override_dependency('fp64-emu', fp64_emu_dep)
 
+# Internal-only include paths for literature baselines (benchmarks/baselines/) and
+# experimental methods (experimental/). Never exported in fp64_emu_dep or installed.
+internal_inc = include_directories('.')
+internal_research_dep = declare_dependency(
+    include_directories: internal_inc,
+    dependencies: [fp64_emu_dep],
+)
+
 install_headers(
     'include/fp64_emu/atomic.cuh',
-    'include/fp64_emu/bfp64.cuh',
     'include/fp64_emu/complex.cuh',
-    'include/fp64_emu/df64.cuh',
     'include/fp64_emu/dgemm.cuh',
     'include/fp64_emu/dgemm_tc.cuh',
     'include/fp64_emu/dual_pipe.cuh',
     'include/fp64_emu/fp64_emu.cuh',
     'include/fp64_emu/math.cuh',
-    'include/fp64_emu/ozaki2_fp64.cuh',
-    'include/fp64_emu/tc_fp64.cuh',
-    'include/fp64_emu/tf72.cuh',
     'include/fp64_emu/ufp64.cuh',
-    'include/fp64_emu/ufp64_fast.cuh',
-    'include/fp64_emu/ufp64_pure.cuh',
     subdir: 'fp64_emu',
 )
 install_headers(
@@ -91,10 +92,6 @@ install_headers(
     subdir: 'fp64_emu/detail/math',
 )
 install_headers(
-    'include/fp64_emu/detail/ozaki2/tables.cuh',
-    subdir: 'fp64_emu/detail/ozaki2',
-)
-install_headers(
     'include/fp64_emu/detail/ufp64/add.cuh',
     'include/fp64_emu/detail/ufp64/cmp.cuh',
     'include/fp64_emu/detail/ufp64/cvt.cuh',
@@ -103,7 +100,6 @@ install_headers(
     'include/fp64_emu/detail/ufp64/fma.cuh',
     'include/fp64_emu/detail/ufp64/limits.cuh',
     'include/fp64_emu/detail/ufp64/mul.cuh',
-    'include/fp64_emu/detail/ufp64/native_fallback.cuh',
     'include/fp64_emu/detail/ufp64/ops.cuh',
     'include/fp64_emu/detail/ufp64/pure_fallback.cuh',
     'include/fp64_emu/detail/ufp64/round.cuh',

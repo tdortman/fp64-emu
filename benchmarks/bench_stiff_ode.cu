@@ -1,4 +1,4 @@
-#include "fp64_emu/dual_pipe.cuh"
+#include <fp64_emu/dual_pipe.cuh>
 #include "stiff_ode_kernels.cuh"
 
 #include <cuda/algorithm>
@@ -64,7 +64,7 @@ Kernel select_kernel(const std::string& method) {
     using cuda::fp64emu_unpacked_mid;
     if (method == "Native_FP64") return k_stiff_ode<Native, Problem, kBlockSize>;
     if (method == "uFP64") return k_stiff_ode<Unpacked<ufp64>, Problem, kBlockSize>;
-    if (method == "uFP64_pure") return k_stiff_ode<Unpacked<ufp64_pure>, Problem, kBlockSize>;
+    if (method == "uFP64_native") return k_stiff_ode<Unpacked<ufp64_native>, Problem, kBlockSize>;
     if (method == "SoftFloat") return k_stiff_ode<SoftFloat, Problem, kBlockSize>;
     if (method == "uFP64_fast") return k_stiff_ode<Unpacked<ufp64_fast>, Problem, kBlockSize>;
     if (method == "DF64_48b") return k_stiff_ode<FloatFloat, Problem, kBlockSize>;
@@ -373,7 +373,7 @@ void bench_stiff_ode(nvbench::state& state) {
         }
     }
     const bool bit_exact = (exact_count == n_cells);
-    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_pure" ||
+    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
          method == "uFP64_DualPipe" || method == "SoftFloat") &&
         (ok_count != n_cells || !bit_exact)) {
         throw std::runtime_error(
@@ -412,7 +412,7 @@ NVBENCH_BENCH(bench_stiff_ode)
         {
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
             "uFP64_fast",

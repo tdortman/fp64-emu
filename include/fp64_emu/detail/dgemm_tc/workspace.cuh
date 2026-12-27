@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_WORKSPACE_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_WORKSPACE_CUH
 
-#include "crt.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
 
 #include <cuda/buffer>
 #include <cuda/devices>

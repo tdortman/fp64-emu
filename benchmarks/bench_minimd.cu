@@ -37,8 +37,8 @@ PolicyDispatch select_policy(const std::string& method) {
     if (method == "uFP64") {
         return {run_minimd_step0<Unpacked<ufp64>>, run_minimd_steps<Unpacked<ufp64>>};
     }
-    if (method == "uFP64_pure") {
-        return {run_minimd_step0<Unpacked<ufp64_pure>>, run_minimd_steps<Unpacked<ufp64_pure>>};
+    if (method == "uFP64_native") {
+        return {run_minimd_step0<Unpacked<ufp64_native>>, run_minimd_steps<Unpacked<ufp64_native>>};
     }
     if (method == "SoftFloat") {
         return {run_minimd_step0<SoftFloat>, run_minimd_steps<SoftFloat>};
@@ -242,7 +242,7 @@ void bench_minimd(nvbench::state& state) {
     const double de = std::fabs(cur.thermo_end.tot_eng_per_atom - t0_cur.tot_eng_per_atom) /
                       std::max(std::fabs(t0_cur.tot_eng_per_atom), 1e-30);
 
-    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_pure" ||
+    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
          method == "uFP64_DualPipe" || method == "SoftFloat") &&
         (overflow != 0 || exact_atoms != n || rmsd != 0.0 || !bit_exact)) {
         throw std::runtime_error(
@@ -271,7 +271,7 @@ NVBENCH_BENCH(bench_minimd)
         {
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
             "uFP64_fast",

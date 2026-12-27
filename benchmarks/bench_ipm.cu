@@ -1,6 +1,6 @@
-#include "fp64_emu/dgemm.cuh"
-#include "fp64_emu/dgemm_tc.cuh"
-#include "fp64_emu/dual_pipe.cuh"
+#include <fp64_emu/dgemm.cuh>
+#include <fp64_emu/dgemm_tc.cuh>
+#include <fp64_emu/dual_pipe.cuh>
 
 #include <cuda/algorithm>
 #include <cuda/buffer>

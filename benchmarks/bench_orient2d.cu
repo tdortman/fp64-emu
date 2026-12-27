@@ -1,4 +1,4 @@
-#include "fp64_emu/dual_pipe.cuh"
+#include <fp64_emu/dual_pipe.cuh>
 #include "orient2d_kernels.cuh"
 
 #include <cuda/algorithm>
@@ -238,7 +238,7 @@ void bench_orient2d(nvbench::state& state) {
     Kernel kernel = nullptr;
     if (method == "Native_FP64") kernel = select<Native>(inlined);
     if (method == "uFP64") kernel = select<UnpackedCancelling>(inlined);
-    if (method == "uFP64_pure") kernel = select<UnpackedCancellingPure>(inlined);
+    if (method == "uFP64_native") kernel = select<UnpackedCancellingNative>(inlined);
     if (method == "SoftFloat") kernel = select<SoftFloat>(inlined);
     if (method == "uFP64_fast") kernel = select<Unpacked<ufp64_fast>>(inlined);
     if (method == "DF64_48b") kernel = select<FloatFloat>(inlined);
@@ -300,7 +300,7 @@ void bench_orient2d(nvbench::state& state) {
 
     int64_t wrong = 0;
     for (int i = 0; i < kTriangles; ++i) wrong += h_out[i] != ds.signs[i];
-    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_pure" ||
+    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
          method == "uFP64_DualPipe" || method == "SoftFloat") &&
         wrong != 0) {
         throw std::runtime_error(
@@ -337,9 +337,9 @@ void bench_orient2d_filtered(nvbench::state& state) {
     } else if (method == "uFP64") {
         fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<UnpackedCancelling, false>>;
         indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancelling, false>>;
-    } else if (method == "uFP64_pure") {
-        fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<UnpackedCancellingPure, false>>;
-        indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancellingPure, false>>;
+    } else if (method == "uFP64_native") {
+        fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<UnpackedCancellingNative, false>>;
+        indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<UnpackedCancellingNative, false>>;
     } else if (method == "SoftFloat") {
         fused_kernel = k_orient2d_filtered_fused<ExactPolicyTag<SoftFloat, false>>;
         indexed_kernel = k_orient2d_exact_indexed<ExactPolicyTag<SoftFloat, false>>;
@@ -443,7 +443,7 @@ void bench_orient2d_filtered(nvbench::state& state) {
 
     int64_t wrong = 0;
     for (int i = 0; i < kTriangles; ++i) wrong += h_out[i] != ds.signs[i];
-    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_pure" ||
+    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
          method == "SoftFloat" || method == "FP32_Expansion" || method == "Int128_Bounded") &&
         wrong != 0) {
         throw std::runtime_error(
@@ -473,7 +473,7 @@ NVBENCH_BENCH(bench_orient2d)
         {
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
             "uFP64_fast",
@@ -498,7 +498,7 @@ NVBENCH_BENCH(bench_orient2d_filtered)
         {
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "SoftFloat",
             "CCCL_fp64emu_high",
             "FP32_Expansion",

@@ -5,13 +5,13 @@
 #include <limits>
 #include <type_traits>
 
-#include "../config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 namespace fp64_emu {
 
 enum class ufp64_mode {
-    exact,
     pure,
+    native_fallback,
     fast,
 };
 
@@ -79,8 +79,8 @@ struct basic_ufp64 {
         : m(mantissa), exp(exponent) {}
 };
 
-using ufp64 = basic_ufp64<ufp64_mode::exact>;
-using ufp64_pure = basic_ufp64<ufp64_mode::pure>;
+using ufp64 = basic_ufp64<ufp64_mode::pure>;
+using ufp64_native = basic_ufp64<ufp64_mode::native_fallback>;
 using ufp64_fast = basic_ufp64<ufp64_mode::fast>;
 
 static_assert(sizeof(ufp64) == 16);
@@ -89,11 +89,11 @@ static_assert(std::is_trivially_copyable_v<ufp64>);
 static_assert(std::is_trivially_default_constructible_v<ufp64>);
 static_assert(std::is_standard_layout_v<ufp64>);
 
-static_assert(sizeof(ufp64_pure) == 16);
-static_assert(alignof(ufp64_pure) == 8);
-static_assert(std::is_trivially_copyable_v<ufp64_pure>);
-static_assert(std::is_trivially_default_constructible_v<ufp64_pure>);
-static_assert(std::is_standard_layout_v<ufp64_pure>);
+static_assert(sizeof(ufp64_native) == 16);
+static_assert(alignof(ufp64_native) == 8);
+static_assert(std::is_trivially_copyable_v<ufp64_native>);
+static_assert(std::is_trivially_default_constructible_v<ufp64_native>);
+static_assert(std::is_standard_layout_v<ufp64_native>);
 
 static_assert(sizeof(ufp64_fast) == 16);
 static_assert(alignof(ufp64_fast) == 8);
@@ -101,10 +101,10 @@ static_assert(std::is_trivially_copyable_v<ufp64_fast>);
 static_assert(std::is_trivially_default_constructible_v<ufp64_fast>);
 static_assert(std::is_standard_layout_v<ufp64_fast>);
 static_assert(!std::is_constructible_v<ufp64, int64_t, float>);
-static_assert(!std::is_constructible_v<ufp64_pure, int64_t, float>);
+static_assert(!std::is_constructible_v<ufp64_native, int64_t, float>);
 static_assert(!std::is_constructible_v<ufp64_fast, int64_t, float>);
 static_assert(!std::is_convertible_v<ufp64, double>);
-static_assert(!std::is_convertible_v<ufp64_pure, double>);
+static_assert(!std::is_convertible_v<ufp64_native, double>);
 static_assert(!std::is_convertible_v<ufp64_fast, double>);
 
 namespace detail::unpacked {
@@ -119,12 +119,12 @@ inline constexpr bool is_exact_v = false;
 template <>
 inline constexpr bool is_exact_v<ufp64> = true;
 template <>
-inline constexpr bool is_exact_v<ufp64_pure> = true;
+inline constexpr bool is_exact_v<ufp64_native> = true;
 
 template <typename T>
 inline constexpr bool is_pure_v = false;
 template <>
-inline constexpr bool is_pure_v<ufp64_pure> = true;
+inline constexpr bool is_pure_v<ufp64> = true;
 
 template <typename A, typename B, typename C>
 struct common_ufp64 {

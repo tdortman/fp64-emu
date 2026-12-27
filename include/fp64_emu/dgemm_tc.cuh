@@ -1,27 +1,23 @@
 #ifndef FP64_EMU_DGEMM_TC_CUH
 #define FP64_EMU_DGEMM_TC_CUH
 
-// Exact and Grade-A Banded Tensor-Core + uFP64 DGEMM for Blackwell (sm_120).
+// Exact Banded Tensor-Core + uFP64 DGEMM for Blackwell (sm_120).
 //
-// Provides two 100% bit-reproducible, zero-FP64-SASS Tensor-Core DGEMM entry points:
+// Provides 100% bit-reproducible, zero-FP64-SASS exact Tensor-Core DGEMM entry points:
 //
-//   - gemm_exact_tc (primary): Exact fl(A * B) (correctly rounded to nearest-even IEEE-754 double,
+//   - gemm_exact_tc: Exact fl(A * B) (correctly rounded to nearest-even IEEE-754 double,
 //     0 ULP across ties, subnormals, and catastrophic cancellation), using exact 148-bit CRT
 //     reconstruction on the single-band hot path, a rigorous DD error certificate, and a
 //     warp-cooperative 138-limb exact Kulisch superaccumulator fallback for any multi-band or
 //     outlier cell whose error bound could cross a rounding midpoint.
-//   - gemm_grade_a: Explicit non-exact Demmel et al. (arXiv:2609.12307) Grade-A componentwise mode
-//     (|C - AB| <= f(n) * eps * |A||B|), bit-reproducible across runs (inline outliers sorted by
-//     ascending k to match the CSR path), using exact 148-bit CRT reconstruction on the single-band
-//     hot path and 106-bit ufp64_pure double-double accumulation across multiple bands / outliers.
 //   - gemm_exact_kulisch_ref: Standalone exact Kulisch GPU reference for fl(A * B).
 
-#include "detail/dgemm_tc/crt.cuh"
-#include "detail/dgemm_tc/kulisch.cuh"
-#include "detail/dgemm_tc/launch.cuh"
-#include "detail/dgemm_tc/quantize.cuh"
-#include "detail/dgemm_tc/reconstruct.cuh"
-#include "detail/dgemm_tc/workspace.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
+#include <fp64_emu/detail/dgemm_tc/kulisch.cuh>
+#include <fp64_emu/detail/dgemm_tc/launch.cuh>
+#include <fp64_emu/detail/dgemm_tc/quantize.cuh>
+#include <fp64_emu/detail/dgemm_tc/reconstruct.cuh>
+#include <fp64_emu/detail/dgemm_tc/workspace.cuh>
 
 #include <cuda/algorithm>
 #include <cuda/launch>
@@ -56,50 +52,7 @@ inline void validate_gemm_spans(
 
 }  // namespace detail
 
-// Computes row-major C[M x N] = alpha * op(A, B) + beta * C with Demmel Grade-A accuracy and
-// 100% bit-reproducibility (zero FP64 SASS):
-//   TransB == false: A[M x K] * B[K x N]
-//   TransB == true : A[M x K] * B[N x K]^T
-template <bool TransB = false>
-inline void gemm_grade_a(
-    cublasHandle_t cublas_handle,
-    workspace& work,
-    cuda::stream_ref stream,
-    const double* d_a,
-    const double* d_b,
-    double* d_c,
-    int M,
-    int N,
-    int K,
-    double alpha = 1.0,
-    double beta = 0.0
-) {
-    detail::launch_banded_tc_gemm<TransB, false>(
-        cublas_handle, work, stream, d_a, d_b, d_c, M, N, K, alpha, beta
-    );
-}
-
-template <bool TransB = false>
-inline void gemm_grade_a(
-    cublasHandle_t cublas_handle,
-    workspace& work,
-    cuda::stream_ref stream,
-    cuda::std::span<const double> a,
-    cuda::std::span<const double> b,
-    cuda::std::span<double> c,
-    int M,
-    int N,
-    int K,
-    double alpha = 1.0,
-    double beta = 0.0
-) {
-    detail::validate_gemm_spans(a.size(), b.size(), c.size(), M, N, K);
-    gemm_grade_a<TransB>(
-        cublas_handle, work, stream, a.data(), b.data(), c.data(), M, N, K, alpha, beta
-    );
-}
-
-// Prototype exact fl(A * B) Tensor-Core DGEMM: exact 148-bit CRT on single-band hot path plus
+// Exact fl(A * B) Tensor-Core DGEMM: exact 148-bit CRT on single-band hot path plus
 // rigorous DD error certificate and exact Kulisch superaccumulator fallback for flagged cells.
 template <bool TransB = false>
 inline void gemm_exact_tc(

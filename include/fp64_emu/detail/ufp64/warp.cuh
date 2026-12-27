@@ -3,9 +3,9 @@
 
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Warp shuffle helpers for basic_ufp64<Mode>. Shuffles only the three live 32-bit registers
 // (m lo, m hi, exp), skipping the 4 padding bytes and emitting zero FP64 instructions.

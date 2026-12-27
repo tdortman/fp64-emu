@@ -2,13 +2,13 @@
 // fpemu/*.pass.cpp), Copyright (c) NVIDIA Corporation & Affiliates, licensed under Apache License
 // v2.0 with LLVM Exceptions (https://llvm.org/LICENSE.txt).
 //
-#include "fp64_emu/bfp64.cuh"
-#include "fp64_emu/detail/softfloat_f64.cuh"
-#include "fp64_emu/ozaki2_fp64.cuh"
-#include "fp64_emu/tc_fp64.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -36,7 +36,7 @@ using namespace fp64_emu;
 
 // Mirror NVIDIA CCCL fpemu/volatile.pass.cpp & bit_cast.pass.cpp type-trait guards.
 static_assert(std::is_trivially_copyable_v<ufp64>);
-static_assert(std::is_trivially_copyable_v<ufp64_pure>);
+static_assert(std::is_trivially_copyable_v<ufp64_native>);
 static_assert(std::is_trivially_copyable_v<bfp64::split_acc>);
 static_assert(std::is_trivially_copyable_v<tc::acc>);
 static_assert(std::is_trivially_copyable_v<tc::b_frag>);
@@ -1311,7 +1311,7 @@ __global__ void k_cccl_matrix_exact_baselines(
     if (idx >= total) return;
     double a = vals[idx / nv];
     double b = vals[idx % nv];
-    ufp64_pure pa = ufp64_pure(a), pb = ufp64_pure(b);
+    ufp64_native pa = ufp64_native(a), pb = ufp64_native(b);
     uint64_t sa = softfloat::from_double(a), sb = softfloat::from_double(b);
     int base = idx * 4;
     out_pure[base + 0] = static_cast<double>(add(pa, pb));
@@ -1384,17 +1384,17 @@ TEST(CcclVectors, Ufp64PureAndSoftFloatSpecialMatrix) {
     }
 }
 
-static_assert(std::is_same_v<ufp64, basic_ufp64<ufp64_mode::exact>>);
-static_assert(std::is_same_v<ufp64_pure, basic_ufp64<ufp64_mode::pure>>);
+static_assert(std::is_same_v<ufp64, basic_ufp64<ufp64_mode::pure>>);
+static_assert(std::is_same_v<ufp64_native, basic_ufp64<ufp64_mode::native_fallback>>);
 static_assert(std::is_same_v<ufp64_fast, basic_ufp64<ufp64_mode::fast>>);
 static_assert(sizeof(ufp64) == 16 && alignof(ufp64) == 8);
 static_assert(std::is_trivially_copyable_v<ufp64>);
 static_assert(std::is_trivially_default_constructible_v<ufp64>);
 static_assert(std::is_standard_layout_v<ufp64>);
-static_assert(sizeof(ufp64_pure) == 16 && alignof(ufp64_pure) == 8);
-static_assert(std::is_trivially_copyable_v<ufp64_pure>);
-static_assert(std::is_trivially_default_constructible_v<ufp64_pure>);
-static_assert(std::is_standard_layout_v<ufp64_pure>);
+static_assert(sizeof(ufp64_native) == 16 && alignof(ufp64_native) == 8);
+static_assert(std::is_trivially_copyable_v<ufp64_native>);
+static_assert(std::is_trivially_default_constructible_v<ufp64_native>);
+static_assert(std::is_standard_layout_v<ufp64_native>);
 static_assert(sizeof(ufp64_fast) == 16 && alignof(ufp64_fast) == 8);
 static_assert(std::is_trivially_copyable_v<ufp64_fast>);
 static_assert(std::is_trivially_default_constructible_v<ufp64_fast>);
@@ -1402,10 +1402,10 @@ static_assert(std::is_standard_layout_v<ufp64_fast>);
 
 static_assert(std::numeric_limits<ufp64>::is_specialized);
 static_assert(std::numeric_limits<ufp64>::is_iec559);
-static_assert(std::numeric_limits<ufp64_pure>::is_iec559);
+static_assert(std::numeric_limits<ufp64_native>::is_iec559);
 static_assert(!std::numeric_limits<ufp64_fast>::is_iec559);
 static_assert(std::numeric_limits<ufp64>::digits == std::numeric_limits<double>::digits);
-static_assert(std::numeric_limits<ufp64_pure>::digits == std::numeric_limits<double>::digits);
+static_assert(std::numeric_limits<ufp64_native>::digits == std::numeric_limits<double>::digits);
 static_assert(std::numeric_limits<ufp64_fast>::digits == std::numeric_limits<double>::digits);
 static_assert(
     std::numeric_limits<ufp64>::min_exponent == std::numeric_limits<double>::min_exponent
@@ -1486,10 +1486,10 @@ __host__ __device__ void fill_basic_ufp64_api_out(BasicUfp64ApiOut& o) {
     o.rt_f32 = static_cast<double>(T{-3.25f});
 
     ufp64 x_exact{T{-42.5}};
-    ufp64_pure x_pure{x_exact};
+    ufp64_native x_pure{x_exact};
     ufp64_fast x_fast{x_pure};
     o.cross_mode_exact = static_cast<double>(ufp64{x_fast});
-    o.cross_mode_pure = static_cast<double>(ufp64_pure{x_fast});
+    o.cross_mode_pure = static_cast<double>(ufp64_native{x_fast});
     o.cross_mode_fast = static_cast<double>(x_fast);
 
     o.nan_to_i32 = static_cast<double>(static_cast<int32_t>(Lim::quiet_NaN()));
@@ -1576,14 +1576,14 @@ TEST(CcclVectors, BasicUfp64ClassLimitsAndConversions) {
     verify_basic_ufp64_api_out(h_exact, false, "host:ufp64");
 
     BasicUfp64ApiOut h_pure{};
-    fill_basic_ufp64_api_out<ufp64_pure>(h_pure);
-    verify_basic_ufp64_api_out(h_pure, false, "host:ufp64_pure");
+    fill_basic_ufp64_api_out<ufp64_native>(h_pure);
+    verify_basic_ufp64_api_out(h_pure, false, "host:ufp64_native");
 
     BasicUfp64ApiOut h_fast{};
     fill_basic_ufp64_api_out<ufp64_fast>(h_fast);
     verify_basic_ufp64_api_out(h_fast, true, "host:ufp64_fast");
 
     run_basic_ufp64_api_device<ufp64>(false, "dev:ufp64");
-    run_basic_ufp64_api_device<ufp64_pure>(false, "dev:ufp64_pure");
+    run_basic_ufp64_api_device<ufp64_native>(false, "dev:ufp64_native");
     run_basic_ufp64_api_device<ufp64_fast>(true, "dev:ufp64_fast");
 }

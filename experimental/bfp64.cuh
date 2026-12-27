@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-#include "detail/config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 // BFP64: Warp-adaptive 64-bit block-floating-point fixed-point arithmetic for sm_120.
 //

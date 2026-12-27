@@ -1,7 +1,7 @@
 #pragma once
 
+#include <fp64_emu/dual_pipe.cuh>
 #include "arithmetic_policies.cuh"
-#include "fp64_emu/dual_pipe.cuh"
 
 #include <cmath>
 #include <cstdint>

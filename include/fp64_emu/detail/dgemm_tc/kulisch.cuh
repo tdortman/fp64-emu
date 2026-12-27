@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_KULISCH_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_KULISCH_CUH
 
-#include "crt.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
 
 namespace fp64_emu::dgemm_tc::detail {
 
@@ -198,9 +198,9 @@ __global__ void exact_kulisch_cells_kernel(
     if (lane == 0) {
         double out_val = kulisch_finalize_to_double(w_acc, any_nan, any_pos_inf, any_neg_inf);
         if (has_alpha || has_beta) {
-            ufp64_pure val{out_val};
-            if (has_alpha) val = mul(val, ufp64_pure{alpha});
-            if (has_beta) val = fma(ufp64_pure{beta}, ufp64_pure{C[out_idx]}, val);
+            ufp64 val{out_val};
+            if (has_alpha) val = mul(val, ufp64{alpha});
+            if (has_beta) val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
             out_val = static_cast<double>(val);
         }
         C[out_idx] = out_val;

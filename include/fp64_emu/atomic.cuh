@@ -3,19 +3,17 @@
 
 #include <cstdint>
 
-#include "detail/config.cuh"
-#include "ufp64.cuh"
-#include "ufp64_fast.cuh"
-#include "ufp64_pure.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/ufp64.cuh>
 
-// Lock-free 64-bit CAS-based FP64 atomics on `double*` using ufp64 / ufp64_pure / ufp64_fast.
-// Avoids hardware FP64 atomic pipes; emits zero FP64 SASS when instantiated with ufp64_pure.
+// Lock-free 64-bit CAS-based FP64 atomics on `double*` using ufp64.
+// Avoids hardware FP64 atomic pipes and emits zero FP64 SASS by default.
 
 namespace fp64_emu {
 
 #if FP64_EMU_IS_DEVICE_CODE
 
-template <ufp64_mode Mode = ufp64_mode::exact>
+template <ufp64_mode Mode = ufp64_mode::pure>
 FP64_EMU_DEVICE double atomic_add(double* address, double val) noexcept {
     auto* addr_ull = reinterpret_cast<unsigned long long int*>(address);
     unsigned long long int old = *addr_ull;
@@ -46,7 +44,7 @@ FP64_EMU_DEVICE double atomic_add(double* address, U val) noexcept {
     return __longlong_as_double(static_cast<long long>(old));
 }
 
-template <ufp64_mode Mode = ufp64_mode::exact>
+template <ufp64_mode Mode = ufp64_mode::pure>
 FP64_EMU_DEVICE double atomic_min(double* address, double val) noexcept {
     auto* addr_ull = reinterpret_cast<unsigned long long int*>(address);
     unsigned long long int old = *addr_ull;
@@ -79,7 +77,7 @@ FP64_EMU_DEVICE double atomic_min(double* address, U val) noexcept {
     return __longlong_as_double(static_cast<long long>(old));
 }
 
-template <ufp64_mode Mode = ufp64_mode::exact>
+template <ufp64_mode Mode = ufp64_mode::pure>
 FP64_EMU_DEVICE double atomic_max(double* address, double val) noexcept {
     auto* addr_ull = reinterpret_cast<unsigned long long int*>(address);
     unsigned long long int old = *addr_ull;

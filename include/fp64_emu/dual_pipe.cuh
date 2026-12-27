@@ -3,7 +3,7 @@
 
 // Host-side dual-pipe work-stealing scheduler built on CCCL Runtime.
 
-#include "detail/config.cuh"
+#include <fp64_emu/detail/config.cuh>
 
 #include <cuda/algorithm>
 #include <cuda/buffer>

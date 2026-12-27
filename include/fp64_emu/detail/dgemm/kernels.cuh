@@ -1,10 +1,9 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_KERNELS_CUH
 #define FP64_EMU_DETAIL_DGEMM_KERNELS_CUH
 
-#include "../../dual_pipe.cuh"
-#include "../../ufp64.cuh"
-#include "../../ufp64_pure.cuh"
-#include "../config.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/dual_pipe.cuh>
+#include <fp64_emu/ufp64.cuh>
 
 #include <cstdint>
 

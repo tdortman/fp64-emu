@@ -1,9 +1,14 @@
 #include "detail/edge_cases_common.cuh"
 
-#include "../benchmarks/baselines/mesa_float64.cuh"
-#include "../benchmarks/workload_kernels.cuh"
-#include "fp64_emu/detail/softfloat_f64.cuh"
-#include "fp64_emu/fp64_emu.cuh"
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/fp64_emu.cuh>
+#include "benchmarks/baselines/mesa_float64.cuh"
+#include "benchmarks/workload_kernels.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -1663,9 +1668,9 @@ __global__ void k_pure_and_sf_specials(
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
     double xa = a[i], xb = b[i], xc = c[i];
-    ufp64_pure pa = ufp64_pure(xa);
-    ufp64_pure pb = ufp64_pure(xb);
-    ufp64_pure pc = ufp64_pure(xc);
+    ufp64_native pa = ufp64_native(xa);
+    ufp64_native pb = ufp64_native(xb);
+    ufp64_native pc = ufp64_native(xc);
     out_pure[i] = {
         static_cast<double>(add(pa, pb)),
         static_cast<double>(sub(pa, pb)),

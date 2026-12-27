@@ -1,5 +1,6 @@
-#include "fp64_emu/dgemm.cuh"
-#include "fp64_emu/dgemm_tc.cuh"
+#include <fp64_emu/dgemm.cuh>
+#include <fp64_emu/dgemm_tc.cuh>
+#include "experimental/dgemm_tc_grade_a.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -568,7 +569,7 @@ TEST(DgemmTc, BitwiseDeterminismAndBitExactKOrderNonAligned) {
         ASSERT_EQ(std::bit_cast<uint64_t>(r1[i]), std::bit_cast<uint64_t>(r2[i]));
     }
 
-    // Verify strict 0-ULP K-order bit-identity across native, ufp64, ufp64_pure, dual_pipe.
+    // Verify strict 0-ULP K-order bit-identity across native, ufp64 (pure), dual_pipe.
     cuda::device_ref dev = cuda::devices[0];
     cuda::stream stream{dev};
     auto pool = cuda::device_default_memory_pool(dev);
@@ -596,7 +597,7 @@ TEST(DgemmTc, BitwiseDeterminismAndBitExactKOrderNonAligned) {
     );
     stream.sync();
 
-    for (mode m : {mode::ufp64_exact, mode::ufp64_pure_exact, mode::dual_pipe}) {
+    for (mode m : {mode::ufp64_exact, mode::dual_pipe}) {
         fp64_emu::dgemm::gemm_bit_exact(
             dp, stream, d_a.data(), d_b.data(), d_out.data(), M, N, K, m
         );

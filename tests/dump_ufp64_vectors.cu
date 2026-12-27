@@ -1,5 +1,4 @@
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/ufp64.cuh>
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -488,15 +487,15 @@ __global__ void k_dump_ops(const TripleIn* in, OpRecord* out, int n) {
     rec.fma_exp = flt_bits(r_fma.exp);
     rec.fma_dbl = dbl_bits(static_cast<double>(r_fma));
 
-    ufp64_pure pa{ua};
-    ufp64_pure pb{ub};
-    ufp64_pure pc{uc};
-    ufp64_pure r_pfma = fma(pa, pb, pc);
+    ufp64 pa{ua};
+    ufp64 pb{ub};
+    ufp64 pc{uc};
+    ufp64 r_pfma = fma(pa, pb, pc);
     rec.pure_fma_m = static_cast<uint64_t>(r_pfma.m);
     rec.pure_fma_exp = flt_bits(r_pfma.exp);
     rec.pure_fma_dbl = dbl_bits(static_cast<double>(r_pfma));
 
-    ufp64_pure r_eint = detail::unpacked::fma_exact_int(pa, pb, pc);
+    ufp64 r_eint = detail::unpacked::fma_exact_int(pa, pb, pc);
     rec.exact_int_m = static_cast<uint64_t>(r_eint.m);
     rec.exact_int_exp = flt_bits(r_eint.exp);
     rec.exact_int_dbl = dbl_bits(static_cast<double>(r_eint));

@@ -24,7 +24,7 @@
 #include <random>
 #include <vector>
 
-#include "fp64_emu/ufp64.cuh"
+#include <fp64_emu/ufp64.cuh>
 
 using namespace fp64_emu;
 

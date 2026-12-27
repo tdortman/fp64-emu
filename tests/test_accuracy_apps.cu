@@ -1,16 +1,16 @@
 #include "detail/accuracy_common.cuh"
 
-#include "../benchmarks/chaotic_ode_kernels.cuh"
-#include "../benchmarks/dgemm_kernels.cuh"
-#include "../benchmarks/minimd_kernels.cuh"
-#include "../benchmarks/stiff_ode_kernels.cuh"
-#include "fp64_emu/bfp64.cuh"
-#include "fp64_emu/df64.cuh"
-#include "fp64_emu/dual_pipe.cuh"
-#include "fp64_emu/tf72.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/dgemm.cuh>
+#include <fp64_emu/dual_pipe.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "benchmarks/baselines/df64.cuh"
+#include "benchmarks/baselines/tf72.cuh"
+#include "benchmarks/chaotic_ode_kernels.cuh"
+#include "benchmarks/minimd_kernels.cuh"
+#include "benchmarks/stiff_ode_kernels.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -624,7 +624,7 @@ TEST(PolicyOpsTest, UnpackedMatchesNativeAcrossEdgeCases) {
     };
 
     check_policy(k_test_policy_ops<Unpacked<ufp64>>, "Unpacked<ufp64>");
-    check_policy(k_test_policy_ops<Unpacked<ufp64_pure>>, "Unpacked<ufp64_pure>");
+    check_policy(k_test_policy_ops<Unpacked<ufp64_native>>, "Unpacked<ufp64_native>");
     check_policy(k_test_policy_ops<fp64_emu::policies::SoftFloat>, "SoftFloat");
 }
 
@@ -693,7 +693,7 @@ TEST(StiffOdeTest, E5AndRobertsonBitExactAndFloatFloatFails) {
     const auto rob_nat = run(k_stiff_ode<Native, RobertsonProblem, kStiffBs>, rob_blocks);
     const auto rob_ufp = run(k_stiff_ode<Unpacked<ufp64>, RobertsonProblem, kStiffBs>, rob_blocks);
     const auto rob_pure =
-        run(k_stiff_ode<Unpacked<ufp64_pure>, RobertsonProblem, kStiffBs>, rob_blocks);
+        run(k_stiff_ode<Unpacked<ufp64_native>, RobertsonProblem, kStiffBs>, rob_blocks);
     const auto rob_sf = run(k_stiff_ode<SoftFloat, RobertsonProblem, kStiffBs>, rob_blocks);
     const auto rob_cccl =
         run(k_stiff_ode<CcclEmu<fp64emu_high, false>, RobertsonProblem, kStiffBs>, rob_blocks);
@@ -758,7 +758,7 @@ TEST(StiffOdeTest, E5AndRobertsonBitExactAndFloatFloatFails) {
     const int e5_blocks = stiff_ode_grid_blocks<E5Problem, kStiffBs>(kCells);
     const auto e5_nat = run(k_stiff_ode<Native, E5Problem, kStiffBs>, e5_blocks);
     const auto e5_ufp = run(k_stiff_ode<Unpacked<ufp64>, E5Problem, kStiffBs>, e5_blocks);
-    const auto e5_pure = run(k_stiff_ode<Unpacked<ufp64_pure>, E5Problem, kStiffBs>, e5_blocks);
+    const auto e5_pure = run(k_stiff_ode<Unpacked<ufp64_native>, E5Problem, kStiffBs>, e5_blocks);
     const auto e5_sf = run(k_stiff_ode<SoftFloat, E5Problem, kStiffBs>, e5_blocks);
     const auto e5_fast = run(k_stiff_ode<Unpacked<ufp64_fast>, E5Problem, kStiffBs>, e5_blocks);
     const auto e5_df = run(k_stiff_ode<FloatFloat, E5Problem, kStiffBs>, e5_blocks);
@@ -888,7 +888,7 @@ TEST(ChaoticOdeTest, BurrauThreeBodyBitExactAndLowPrecisionFlips) {
 
     const auto ref = run(k_threebody_yoshida4<Native>);
     const auto ufp = run(k_threebody_yoshida4<Unpacked<ufp64>>);
-    const auto pure = run(k_threebody_yoshida4<Unpacked<ufp64_pure>>);
+    const auto pure = run(k_threebody_yoshida4<Unpacked<ufp64_native>>);
     const auto sf = run(k_threebody_yoshida4<SoftFloat>);
     const auto fast = run(k_threebody_yoshida4<Unpacked<ufp64_fast>>);
     const auto df = run(k_threebody_yoshida4<FloatFloat>);
@@ -1107,7 +1107,7 @@ TEST(MiniMdTest, LjAndEamReferenceAndBitExact) {
               << " " << name;
         };
         check_exact_md(run_minimd_steps<Unpacked<ufp64>>, "uFP64");
-        check_exact_md(run_minimd_steps<Unpacked<ufp64_pure>>, "uFP64_pure");
+        check_exact_md(run_minimd_steps<Unpacked<ufp64_native>>, "uFP64_pure");
         check_exact_md(run_minimd_steps<SoftFloat>, "SoftFloat");
         {
             dual_pipe::runner runner(dev);
@@ -1182,9 +1182,7 @@ TEST(BitExactDgemmTest, DualPipeMatchesNativeBitForBit) {
         gemm_bit_exact(
             dp, stream, d_a.data(), d_b.data(), d_ufp.data(), M, N, K, mode::ufp64_exact
         );
-        gemm_bit_exact(
-            dp, stream, d_a.data(), d_b.data(), d_emu.data(), M, N, K, mode::ufp64_pure_exact
-        );
+        gemm_bit_exact(dp, stream, d_a.data(), d_b.data(), d_emu.data(), M, N, K, mode::dual_pipe);
         gemm_bit_exact(dp, stream, d_a.data(), d_b.data(), d_dual.data(), M, N, K, mode::dual_pipe);
 
         std::vector<double> h_ref(sz_c);

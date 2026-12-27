@@ -10,8 +10,8 @@
     #endif
 #endif
 
-#include "../config.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 namespace fp64_emu::detail::unpacked {
 
@@ -99,11 +99,12 @@ namespace std {
 
 template <>
 class numeric_limits<fp64_emu::ufp64>
-    : public fp64_emu::detail::unpacked::numeric_limits_base<fp64_emu::ufp64_mode::exact> {};
+    : public fp64_emu::detail::unpacked::numeric_limits_base<fp64_emu::ufp64_mode::pure> {};
 
 template <>
-class numeric_limits<fp64_emu::ufp64_pure>
-    : public fp64_emu::detail::unpacked::numeric_limits_base<fp64_emu::ufp64_mode::pure> {};
+class numeric_limits<fp64_emu::ufp64_native>
+    : public fp64_emu::detail::unpacked::numeric_limits_base<
+          fp64_emu::ufp64_mode::native_fallback> {};
 
 template <>
 class numeric_limits<fp64_emu::ufp64_fast>
@@ -121,19 +122,20 @@ _LIBCUDACXX_BEGIN_NAMESPACE_STD
     #if defined(_CCCL_BEGIN_NAMESPACE_CUDA_STD) || defined(_LIBCUDACXX_BEGIN_NAMESPACE_STD)
 template <>
 class numeric_limits<fp64_emu::ufp64> : public fp64_emu::detail::unpacked::numeric_limits_base<
-                                            fp64_emu::ufp64_mode::exact,
+                                            fp64_emu::ufp64_mode::pure,
                                             float_denorm_style,
                                             denorm_present,
                                             float_round_style,
                                             round_to_nearest> {};
 
 template <>
-class numeric_limits<fp64_emu::ufp64_pure> : public fp64_emu::detail::unpacked::numeric_limits_base<
-                                                 fp64_emu::ufp64_mode::pure,
-                                                 float_denorm_style,
-                                                 denorm_present,
-                                                 float_round_style,
-                                                 round_to_nearest> {};
+class numeric_limits<fp64_emu::ufp64_native>
+    : public fp64_emu::detail::unpacked::numeric_limits_base<
+          fp64_emu::ufp64_mode::native_fallback,
+          float_denorm_style,
+          denorm_present,
+          float_round_style,
+          round_to_nearest> {};
 
 template <>
 class numeric_limits<fp64_emu::ufp64_fast> : public fp64_emu::detail::unpacked::numeric_limits_base<

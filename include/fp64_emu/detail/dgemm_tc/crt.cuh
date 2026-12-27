@@ -1,8 +1,8 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_CRT_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_CRT_CUH
 
-#include "../../ufp64_pure.cuh"
-#include "../config.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/ufp64.cuh>
 
 #include <cublas_v2.h>
 
@@ -15,7 +15,7 @@ namespace fp64_emu::dgemm_tc {
 inline constexpr int kNumModuli = 19;
 inline constexpr int kExponentWindowBits = 14;
 inline constexpr int kOutlierExponentThreshold =
-    kExponentWindowBits;  // diff <= 14 exact in TC; diff > 14 exact ufp64_pure
+    kExponentWindowBits;  // diff <= 14 exact in TC; diff > 14 exact ufp64
 inline constexpr int kQuantizedFracBits = 52 + kExponentWindowBits;  // 66 bits: |q| < 2^67
 inline constexpr int kBandWidth =
     6;  // 6-bit band leaves 8-bit per-entry headroom in kExponentWindowBits=14
@@ -427,13 +427,12 @@ FP64_EMU_DEVICE void to_balanced9(
     b8 = q_hi + static_cast<int32_t>(carry);
 }
 
-// Exact error-free TwoProd in ufp64_pure (zero FP64 SASS), safe for Inf/NaN.
-FP64_EMU_DEVICE void
-two_prod_pure(ufp64_pure a, ufp64_pure b, ufp64_pure& p, ufp64_pure& e) noexcept {
+// Exact error-free TwoProd in ufp64 (zero FP64 SASS), safe for Inf/NaN.
+FP64_EMU_DEVICE void two_prod_pure(ufp64 a, ufp64 b, ufp64& p, ufp64& e) noexcept {
     p = mul(a, b);
     if (!(p.exp < ::fp64_emu::detail::unpacked::kInf) ||
         !(p.exp > -::fp64_emu::detail::unpacked::kInf)) {
-        e = ufp64_pure::from_raw(
+        e = ufp64::from_raw(
             ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
         );
         return;
@@ -441,19 +440,18 @@ two_prod_pure(ufp64_pure a, ufp64_pure b, ufp64_pure& p, ufp64_pure& e) noexcept
     e = fma(a, b, -p);
 }
 
-// Knuth error-free TwoSum in ufp64_pure (zero FP64 SASS), safe for Inf/NaN.
-FP64_EMU_DEVICE void
-two_sum_pure(ufp64_pure a, ufp64_pure b, ufp64_pure& s, ufp64_pure& e) noexcept {
+// Knuth error-free TwoSum in ufp64 (zero FP64 SASS), safe for Inf/NaN.
+FP64_EMU_DEVICE void two_sum_pure(ufp64 a, ufp64 b, ufp64& s, ufp64& e) noexcept {
     s = add(a, b);
     if (!(s.exp < ::fp64_emu::detail::unpacked::kInf) ||
         !(a.exp < ::fp64_emu::detail::unpacked::kInf) ||
         !(b.exp < ::fp64_emu::detail::unpacked::kInf)) {
-        e = ufp64_pure::from_raw(
+        e = ufp64::from_raw(
             ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
         );
         return;
     }
-    const ufp64_pure bb = sub(s, a);
+    const ufp64 bb = sub(s, a);
     e = add(sub(a, sub(s, bb)), sub(b, bb));
 }
 
@@ -720,21 +718,20 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double pack_u148_to_double_rne(
     return round_top64_to_double_rne(neg, exp_c + exp_scale, top64, tail_sticky);
 }
 
-// Convert exact 148-bit CRT integer * 2^exp_scale to a valid 106-bit ufp64_pure double-double
+// Convert exact 148-bit CRT integer * 2^exp_scale to a valid 106-bit ufp64 double-double
 // (respecting IEEE-754 normal/subnormal/overflow range on out_hi/out_lo).
-FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
+FP64_EMU_DEVICE void u148_to_ufp64_dd(
     uint64_t c0,
     uint64_t c1,
     uint64_t c2,
     bool neg,
     int32_t exp_scale,
-    ufp64_pure& out_hi,
-    ufp64_pure& out_lo,
+    ufp64& out_hi,
+    ufp64& out_lo,
     int32_t& band_exp_out
 ) noexcept {
-    const ufp64_pure kZero = ufp64_pure::from_raw(
-        ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
-    );
+    const ufp64 kZero =
+        ufp64::from_raw(::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf);
     out_hi = kZero;
     out_lo = kZero;
     band_exp_out = kEmptyExponent;
@@ -750,10 +747,10 @@ FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
     const int32_t exp_total = exp_c + exp_scale;
     band_exp_out = exp_total;
 
-    // Subnormal or overflow: pack out_hi with exact IEEE-754 rounding so ufp64_pure invariants
+    // Subnormal or overflow: pack out_hi with exact IEEE-754 rounding so ufp64 invariants
     // hold.
     if (exp_total < -1022 || exp_total > 1022) {
-        out_hi = ufp64_pure{round_top64_to_double_rne(neg, exp_total, top64, tail_sticky)};
+        out_hi = ufp64{round_top64_to_double_rne(neg, exp_total, top64, tail_sticky)};
         band_exp_out = kForceExactSentinel;
         return;
     }
@@ -774,7 +771,7 @@ FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
         }
     }
     if (exp_hi > 1023) {
-        out_hi = ufp64_pure::from_raw(
+        out_hi = ufp64::from_raw(
             neg ? -::fp64_emu::detail::unpacked::kOne : ::fp64_emu::detail::unpacked::kOne,
             ::fp64_emu::detail::unpacked::kInf
         );
@@ -782,7 +779,7 @@ FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
         return;
     }
     const int64_t hi_m = neg ? -static_cast<int64_t>(hi53 << 8) : static_cast<int64_t>(hi53 << 8);
-    out_hi = ufp64_pure::from_raw(hi_m, static_cast<float>(exp_hi));
+    out_hi = ufp64::from_raw(hi_m, static_cast<float>(exp_hi));
     if (lo_s != 0LL) {
         const bool lo_neg = neg ^ (lo_s < 0);
         const uint64_t lo_abs =
@@ -791,7 +788,7 @@ FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
         const int32_t lo_exp = exp_total - 42 - lz_l;
         if (lo_exp >= -1022) {
             const uint64_t lo_m_u = lo_abs << (lz_l - 3);
-            out_lo = ufp64_pure::from_raw(
+            out_lo = ufp64::from_raw(
                 lo_neg ? -static_cast<int64_t>(lo_m_u) : static_cast<int64_t>(lo_m_u),
                 static_cast<float>(lo_exp)
             );
@@ -803,19 +800,14 @@ FP64_EMU_DEVICE void u148_to_ufp64_pure_dd(
 
 // Check if 106-bit DD (hi, lo) with max term exponent cell_max_exp is mathematically guaranteed
 // to round to the exact IEEE-754 double fl(A * B).
-FP64_EMU_NODISCARD FP64_EMU_DEVICE bool exact_dd_certificate_ok(
-    ufp64_pure hi,
-    ufp64_pure lo,
-    int32_t cell_max_exp,
-    int K,
-    double& out_val
-) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE bool
+exact_dd_certificate_ok(ufp64 hi, ufp64 lo, int32_t cell_max_exp, int K, double& out_val) noexcept {
     if (cell_max_exp == kForceExactSentinel) return false;
     if (!(hi.exp < ::fp64_emu::detail::unpacked::kInf) ||
         !(lo.exp < ::fp64_emu::detail::unpacked::kInf)) {
         return false;
     }
-    ufp64_pure s, r;
+    ufp64 s, r;
     two_sum_pure(hi, lo, s, r);
     if (!(s.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
 
@@ -844,11 +836,10 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool exact_dd_certificate_ok(
             (s.m == ::fp64_emu::detail::unpacked::kOne ||
              s.m == -::fp64_emu::detail::unpacked::kOne);
         const int32_t half_ulp_exp = (opp_sign && is_pow2) ? (s_exp - 54) : (s_exp - 53);
-        const ufp64_pure half_ulp = ufp64_pure::from_raw(
-            ::fp64_emu::detail::unpacked::kOne, static_cast<float>(half_ulp_exp)
-        );
-        const ufp64_pure abs_r = ufp64_pure::from_raw(r.m < 0LL ? -r.m : r.m, r.exp);
-        const ufp64_pure dist = sub(half_ulp, abs_r);
+        const ufp64 half_ulp =
+            ufp64::from_raw(::fp64_emu::detail::unpacked::kOne, static_cast<float>(half_ulp_exp));
+        const ufp64 abs_r = ufp64::from_raw(r.m < 0LL ? -r.m : r.m, r.exp);
+        const ufp64 dist = sub(half_ulp, abs_r);
         if (dist.m <= 0LL || dist.exp == -::fp64_emu::detail::unpacked::kInf ||
             static_cast<int32_t>(dist.exp) <= err_exp + 2) {
             return false;

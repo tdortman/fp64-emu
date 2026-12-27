@@ -1,11 +1,11 @@
 #pragma once
 
-#include "fp64_emu/bfp64.cuh"
-#include "fp64_emu/df64.cuh"
-#include "fp64_emu/ozaki2_fp64.cuh"
-#include "fp64_emu/tc_fp64.cuh"
-#include "fp64_emu/tf72.cuh"
-#include "fp64_emu/ufp64.cuh"
+#include <fp64_emu/ufp64.cuh>
+#include "baselines/df64.cuh"
+#include "baselines/tf72.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
 
 #include <cuda/fpemu>
 #include <cuda/fpmp>

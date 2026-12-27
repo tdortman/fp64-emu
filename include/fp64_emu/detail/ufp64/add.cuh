@@ -4,9 +4,9 @@
 #include <cmath>
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 namespace fp64_emu::detail::unpacked {
 

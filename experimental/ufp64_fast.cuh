@@ -3,20 +3,20 @@
 
 #include <cmath>
 
-#include "detail/config.cuh"
-#include "detail/ptx.cuh"
-#include "detail/ufp64/add.cuh"
-#include "detail/ufp64/cmp.cuh"
-#include "detail/ufp64/cvt.cuh"
-#include "detail/ufp64/divsqrt.cuh"
-#include "detail/ufp64/fma.cuh"
-#include "detail/ufp64/limits.cuh"
-#include "detail/ufp64/mul.cuh"
-#include "detail/ufp64/ops.cuh"
-#include "detail/ufp64/round.cuh"
-#include "detail/ufp64/storage.cuh"
-#include "detail/ufp64/types.cuh"
-#include "detail/ufp64/warp.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/add.cuh>
+#include <fp64_emu/detail/ufp64/cmp.cuh>
+#include <fp64_emu/detail/ufp64/cvt.cuh>
+#include <fp64_emu/detail/ufp64/divsqrt.cuh>
+#include <fp64_emu/detail/ufp64/fma.cuh>
+#include <fp64_emu/detail/ufp64/limits.cuh>
+#include <fp64_emu/detail/ufp64/mul.cuh>
+#include <fp64_emu/detail/ufp64/ops.cuh>
+#include <fp64_emu/detail/ufp64/round.cuh>
+#include <fp64_emu/detail/ufp64/storage.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
+#include <fp64_emu/detail/ufp64/warp.cuh>
 
 // uFP64-fast: uFP64 without per-operation rounding, for speed over bit-exactness.
 //

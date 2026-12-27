@@ -1,9 +1,9 @@
 #include "detail/accuracy_common.cuh"
 
-#include "fp64_emu/math.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/math.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -211,7 +211,7 @@ TEST(Ufp64MathTest, LogExpSinCosSincosAccuracyAndSpecials) {
     };
 
     run_type(ufp64{}, "ufp64", 1ULL);
-    run_type(ufp64_pure{}, "ufp64_pure", 1ULL);
+    run_type(ufp64_native{}, "ufp64_native", 1ULL);
     run_type(ufp64_fast{}, "ufp64_fast", 2ULL);
 }
 
@@ -1010,7 +1010,7 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
         );
     };
     launch_extra(ufp64{}, d_ufp.data());
-    launch_extra(ufp64_pure{}, d_pure.data());
+    launch_extra(ufp64_native{}, d_pure.data());
 
     std::vector<ExtraMathOut> h_ref(n_sz), h_ufp(n_sz), h_pure(n_sz);
     cuda::copy_bytes(
@@ -1058,7 +1058,7 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
         );
     };
     launch_cr(ufp64{}, d_cr_ufp.data());
-    launch_cr(ufp64_pure{}, d_cr_pure.data());
+    launch_cr(ufp64_native{}, d_cr_pure.data());
     std::vector<CrMathOut> h_cr_ufp(n_sz), h_cr_pure(n_sz);
     cuda::copy_bytes(
         stream,

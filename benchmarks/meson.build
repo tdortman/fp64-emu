@@ -9,7 +9,7 @@ executable(
 executable(
     'bench-ops',
     'bench_ops.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -17,7 +17,7 @@ executable(
 executable(
     'bench-workloads',
     'bench_workloads.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -25,7 +25,7 @@ executable(
 executable(
     'bench-npb-ep',
     'bench_npb_ep.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -33,7 +33,7 @@ executable(
 executable(
     'bench-orient2d',
     'bench_orient2d.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -43,7 +43,7 @@ minimd_data_arg = '-DMINIMD_DATA_DIR="' + (meson.current_source_dir() / 'data') 
 executable(
     'bench-stiff-ode',
     'bench_stiff_ode.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -51,7 +51,7 @@ executable(
 executable(
     'bench-chaotic-ode',
     'bench_chaotic_ode.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,
 )
@@ -59,7 +59,7 @@ executable(
 executable(
     'bench-minimd',
     'bench_minimd.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args + [minimd_data_arg],
     install: false,
 )
@@ -80,7 +80,7 @@ executable(
     'bench-cccl-lib',
     'bench_cccl_lib.cu',
     link_with: [cccl_fpemu_lib],
-    dependencies: [fp64_emu_dep, cccl_dep, nvbench_dep, nvbench_main],
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args + cccl_fpemu_abi_args + [
         '-DCCCL_FPEMU_LIB=1',
         minimd_data_arg,
@@ -120,7 +120,7 @@ if cublas_lib.found()
         'bench-dgemm',
         'bench_dgemm.cu',
         dependencies: [
-            fp64_emu_dep,
+            internal_research_dep,
             cccl_dep,
             cublas_dep,
             nvbench_dep,

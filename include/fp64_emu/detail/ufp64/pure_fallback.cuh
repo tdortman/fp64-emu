@@ -1,41 +1,38 @@
 #ifndef FP64_EMU_DETAIL_UFP64_PURE_FALLBACK_CUH
 #define FP64_EMU_DETAIL_UFP64_PURE_FALLBACK_CUH
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "../softfloat_f64.cuh"
-#include "add.cuh"
-#include "directed.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/detail/ufp64/add.cuh>
+#include <fp64_emu/detail/ufp64/directed.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 namespace fp64_emu {
 
 namespace detail::unpacked {
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_mul_fallback(ufp64_pure a, ufp64_pure b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_mul_fallback(ufp64 a, ufp64 b) noexcept {
     uint64_t ab = softfloat::from_double(static_cast<double>(a));
     uint64_t bb = softfloat::from_double(static_cast<double>(b));
-    return ufp64_pure{softfloat::to_double(softfloat::mul(ab, bb))};
+    return ufp64{softfloat::to_double(softfloat::mul(ab, bb))};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_add_sf(ufp64_pure a, ufp64_pure b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_add_sf(ufp64 a, ufp64 b) noexcept {
     uint64_t ab = softfloat::from_double(static_cast<double>(a));
     uint64_t bb = softfloat::from_double(static_cast<double>(b));
-    return ufp64_pure{softfloat::to_double(softfloat::add(ab, bb))};
+    return ufp64{softfloat::to_double(softfloat::add(ab, bb))};
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_fma_sf(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_fma_sf(ufp64 a, ufp64 b, ufp64 c) noexcept {
     uint64_t ab = softfloat::from_double(static_cast<double>(a));
     uint64_t bb = softfloat::from_double(static_cast<double>(b));
     uint64_t cb = softfloat::from_double(static_cast<double>(c));
-    return ufp64_pure{softfloat::to_double(softfloat::fma(ab, bb, cb))};
+    return ufp64{softfloat::to_double(softfloat::fma(ab, bb, cb))};
 }
 
 struct range_only_pure_add_fallback {
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64_pure add(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64 add(ufp64 a, ufp64 b) noexcept {
         return pure_add_sf(a, b);
     }
 };
@@ -43,8 +40,7 @@ struct range_only_pure_add_fallback {
 // Pure-integer exact IEEE-754 binary64 RNE FMA on unpacked normal-range operands.
 // Calls out-of-line SoftFloat 3e wrappers for zeros, subnormals, overflow, underflow, Inf, or NaN
 // so ptxas does not union SoftFloat live ranges with this path or caller loops.
-FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_pure
-fma_exact_int(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64 fma_exact_int(ufp64 a, ufp64 b, ufp64 c) noexcept {
     if (!(fabsf(a.exp) < 1022.0f && fabsf(b.exp) < 1022.0f && fabsf(c.exp) < 1022.0f)) {
         return pure_fma_sf(a, b, c);
     }
@@ -132,7 +128,7 @@ fma_exact_int(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
     }
 
     if ((r_hi | r_lo | sticky) == 0ULL) {
-        return ufp64_pure::from_raw(kOne, -kInf);
+        return ufp64::from_raw(kOne, -kInf);
     }
 
     int shift_total;
@@ -154,7 +150,7 @@ fma_exact_int(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
     if (e_res < -1022) {
         auto sub_sh = static_cast<uint32_t>(-1022 - e_res);
         if (sub_sh > 53u) {
-            return ufp64_pure::from_raw(s_res ? -kOne : kOne, -kInf);
+            return ufp64::from_raw(s_res ? -kOne : kOne, -kInf);
         }
         uint64_t sub_stk =
             sticky | static_cast<uint64_t>((r_lo != 0ULL) || ((r_hi << (64u - sub_sh)) != 0ULL));
@@ -166,13 +162,13 @@ fma_exact_int(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
             ++top;
         }
         if (top == 0ULL) {
-            return ufp64_pure::from_raw(s_res ? -kOne : kOne, -kInf);
+            return ufp64::from_raw(s_res ? -kOne : kOne, -kInf);
         }
         int leading_zeros = __clzll(static_cast<long long>(top));
         uint64_t m_u = top << (leading_zeros - 3);
         int32_t e_sub = -1074 + 63 - leading_zeros;
         auto m_out = static_cast<int64_t>(s_res ? (0ULL - m_u) : m_u);
-        return ufp64_pure::from_raw(m_out, static_cast<float>(e_sub));
+        return ufp64::from_raw(m_out, static_cast<float>(e_sub));
     }
     uint64_t top = r_hi >> 11;
     bool round_bit = (r_hi & 0x400ULL) != 0ULL;
@@ -185,48 +181,45 @@ fma_exact_int(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
         }
     }
     if (e_res >= 1024) {
-        return ufp64_pure::from_raw(s_res ? -kOne : kOne, kInf);
+        return ufp64::from_raw(s_res ? -kOne : kOne, kInf);
     }
     uint64_t m_u = top << 8;
     auto m_out = static_cast<int64_t>(s_res ? (0ULL - m_u) : m_u);
-    return ufp64_pure::from_raw(m_out, static_cast<float>(e_res));
+    return ufp64::from_raw(m_out, static_cast<float>(e_res));
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_add_fallback(ufp64_pure a, ufp64_pure b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_add_fallback(ufp64 a, ufp64 b) noexcept {
     if (!(fabsf(a.exp) < 1022.0f && fabsf(b.exp) < 1022.0f)) {
         return pure_add_sf(a, b);
     }
-    return add_cancelling<ufp64_pure, range_only_pure_add_fallback>(a, b);
+    return add_cancelling<ufp64, range_only_pure_add_fallback>(a, b);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_fma_fallback(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64
+pure_fma_fallback(ufp64 a, ufp64 b, ufp64 c) noexcept {
     return fma_exact_int(a, b, c);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_pure
-pure_div_fallback(ufp64_pure a, ufp64_pure b) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_div_fallback(ufp64 a, ufp64 b) noexcept {
     uint64_t ab = softfloat::from_double(static_cast<double>(a));
     uint64_t bb = softfloat::from_double(static_cast<double>(b));
-    return ufp64_pure{softfloat::to_double(softfloat::div(ab, bb))};
+    return ufp64{softfloat::to_double(softfloat::div(ab, bb))};
 }
 
 struct pure_fallback {
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64_pure mul(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64 mul(ufp64 a, ufp64 b) noexcept {
         return pure_mul_fallback(a, b);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64_pure add(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64 add(ufp64 a, ufp64 b) noexcept {
         return pure_add_fallback(a, b);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64_pure
-    fma(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64 fma(ufp64 a, ufp64 b, ufp64 c) noexcept {
         return pure_fma_fallback(a, b, c);
     }
 
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64_pure div(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE ufp64 div(ufp64 a, ufp64 b) noexcept {
         return pure_div_fallback(a, b);
     }
 };
@@ -234,36 +227,33 @@ struct pure_fallback {
 template <>
 struct directed_fallback<ufp64_mode::pure> {
     template <softfloat::round_mode RM>
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64_pure
-    mul_dir(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64 mul_dir(ufp64 a, ufp64 b) noexcept {
         uint64_t ab = softfloat::from_double(static_cast<double>(a));
         uint64_t bb = softfloat::from_double(static_cast<double>(b));
-        return ufp64_pure{softfloat::to_double(softfloat::mul<RM>(ab, bb))};
+        return ufp64{softfloat::to_double(softfloat::mul<RM>(ab, bb))};
     }
 
     template <softfloat::round_mode RM>
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64_pure
-    add_dir(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64 add_dir(ufp64 a, ufp64 b) noexcept {
         uint64_t ab = softfloat::from_double(static_cast<double>(a));
         uint64_t bb = softfloat::from_double(static_cast<double>(b));
-        return ufp64_pure{softfloat::to_double(softfloat::add<RM>(ab, bb))};
+        return ufp64{softfloat::to_double(softfloat::add<RM>(ab, bb))};
     }
 
     template <softfloat::round_mode RM>
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64_pure
-    fma_dir(ufp64_pure a, ufp64_pure b, ufp64_pure c) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64
+    fma_dir(ufp64 a, ufp64 b, ufp64 c) noexcept {
         uint64_t ab = softfloat::from_double(static_cast<double>(a));
         uint64_t bb = softfloat::from_double(static_cast<double>(b));
         uint64_t cb = softfloat::from_double(static_cast<double>(c));
-        return ufp64_pure{softfloat::to_double(softfloat::fma<RM>(ab, bb, cb))};
+        return ufp64{softfloat::to_double(softfloat::fma<RM>(ab, bb, cb))};
     }
 
     template <softfloat::round_mode RM>
-    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64_pure
-    div_dir(ufp64_pure a, ufp64_pure b) noexcept {
+    FP64_EMU_NODISCARD static FP64_EMU_DEVICE_NOINLINE ufp64 div_dir(ufp64 a, ufp64 b) noexcept {
         uint64_t ab = softfloat::from_double(static_cast<double>(a));
         uint64_t bb = softfloat::from_double(static_cast<double>(b));
-        return ufp64_pure{softfloat::to_double(softfloat::div<RM>(ab, bb))};
+        return ufp64{softfloat::to_double(softfloat::div<RM>(ab, bb))};
     }
 };
 

@@ -1,11 +1,11 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_LAUNCH_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_LAUNCH_CUH
 
-#include "crt.cuh"
-#include "kulisch.cuh"
-#include "quantize.cuh"
-#include "reconstruct.cuh"
-#include "workspace.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
+#include <fp64_emu/detail/dgemm_tc/kulisch.cuh>
+#include <fp64_emu/detail/dgemm_tc/quantize.cuh>
+#include <fp64_emu/detail/dgemm_tc/reconstruct.cuh>
+#include <fp64_emu/detail/dgemm_tc/workspace.cuh>
 
 #include <cub/device/device_reduce.cuh>
 #include <cub/device/device_scan.cuh>
@@ -511,7 +511,9 @@ inline void launch_banded_tc_gemm(
             {
                 scoped_device_guard dev_guard(work.device.get());
                 cudaStream_t prev_stream = nullptr;
-                detail::check_cublas(cublasGetStream(cublas_handle, &prev_stream), "cublasGetStream");
+                detail::check_cublas(
+                    cublasGetStream(cublas_handle, &prev_stream), "cublasGetStream"
+                );
                 if (prev_stream != stream.get()) {
                     detail::check_cublas(
                         cublasSetStream(cublas_handle, stream.get()), "cublasSetStream"
@@ -655,7 +657,7 @@ inline void launch_banded_tc_gemm(
         stream.sync();
         if (out_overflow == 0) continue;
 
-        // Exact CSR ufp64_pure fallback for overflow rows/cols (> kInlineOutlierCapacity outliers).
+        // Exact CSR ufp64 fallback for overflow rows/cols (> kInlineOutlierCapacity outliers).
         auto check_cuda = [](cudaError_t err, const char* what) {
             if (err != cudaSuccess) {
                 throw std::runtime_error(std::string(what) + " failed: " + cudaGetErrorString(err));

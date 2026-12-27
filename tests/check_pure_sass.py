@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["typer", "rich"]
 # ///
-"""Verify that pure-emulation kernels (ufp64_pure, dgemm_tc) emit zero FP64 SASS instructions."""
+"""Verify that default pure-emulation kernels (ufp64, dgemm_tc) emit zero FP64 SASS instructions."""
 
 import re
 import subprocess
@@ -23,7 +23,7 @@ FP64_OP = re.compile(
 
 # Functions whose names must have zero FP64 SASS instructions.
 PURE_FUNC = re.compile(
-    r"(ufp64_modeE1|"  # ufp64_pure (enum value 1)
+    r"(ufp64_modeE0|"  # ufp64 (default pure mode, enum value 0)
     r"dgemm_tc6detail|"  # all dgemm_tc kernels
     r"pure_mul_fallback|pure_add_fallback|pure_fma_fallback|pure_div_fallback|"
     r"pure_add_sf|pure_fma_sf|fma_exact_int)"
@@ -31,7 +31,8 @@ PURE_FUNC = re.compile(
 
 # Exclude test harness kernels that evaluate native double reference expressions inline.
 EXCLUDE_FUNC = re.compile(
-    r"(k_fuzz_ufp64_pure|k_test_ops_and_arith|k_test_ergonomics_ops|ref_)"
+    r"(k_fuzz_ufp64_ops|k_fuzz_ufp64_pure|k_test_ops_and_arith|k_test_ergonomics_ops|"
+    r"k_ufp64_adversarial_ops|k_ufp64_closure|ref_)"
 )
 
 

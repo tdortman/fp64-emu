@@ -1,5 +1,5 @@
+#include <fp64_emu/dual_pipe.cuh>
 #include "chaotic_ode_kernels.cuh"
-#include "fp64_emu/dual_pipe.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -77,7 +77,7 @@ Kernel select_kernel(const std::string& method) {
     using cuda::fp64emu_unpacked_mid;
     if (method == "Native_FP64") return k_threebody_yoshida4<Native>;
     if (method == "uFP64") return k_threebody_yoshida4<Unpacked<ufp64>>;
-    if (method == "uFP64_pure") return k_threebody_yoshida4<Unpacked<ufp64_pure>>;
+    if (method == "uFP64_native") return k_threebody_yoshida4<Unpacked<ufp64_native>>;
     if (method == "SoftFloat") return k_threebody_yoshida4<SoftFloat>;
     if (method == "uFP64_fast") return k_threebody_yoshida4<Unpacked<ufp64_fast>>;
     if (method == "DF64_48b") return k_threebody_yoshida4<FloatFloat>;
@@ -224,7 +224,7 @@ void bench_chaotic_ode(nvbench::state& state) {
         max_de = std::max(max_de, de);
     }
     const bool bit_exact = (exact == kTraj);
-    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_pure" ||
+    if ((method == "Native_FP64" || method == "uFP64" || method == "uFP64_native" ||
          method == "uFP64_DualPipe" || method == "SoftFloat") &&
         (flipped != 0 || !bit_exact || !(max_de < 1e-3))) {
         throw std::runtime_error(
@@ -262,7 +262,7 @@ NVBENCH_BENCH(bench_chaotic_ode)
         {
             "Native_FP64",
             "uFP64",
-            "uFP64_pure",
+            "uFP64_native",
             "uFP64_DualPipe",
             "SoftFloat",
             "uFP64_fast",

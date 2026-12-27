@@ -1,7 +1,14 @@
 #include "detail/edge_cases_common.cuh"
 
-#include "fp64_emu/dual_pipe.cuh"
-#include "fp64_emu/fp64_emu.cuh"
+#include <fp64_emu/dual_pipe.cuh>
+#include <fp64_emu/fp64_emu.cuh>
+#include "benchmarks/baselines/df64.cuh"
+#include "benchmarks/baselines/tf72.cuh"
+#include "experimental/bfp64.cuh"
+#include "experimental/ozaki2_fp64.cuh"
+#include "experimental/tc_fp64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -34,8 +41,8 @@ template <typename T>
 __host__ __device__ T make_ufp_val(double x) {
     if constexpr (std::is_same_v<T, ufp64>) {
         return ufp64(x);
-    } else if constexpr (std::is_same_v<T, ufp64_pure>) {
-        return ufp64_pure(x);
+    } else if constexpr (std::is_same_v<T, ufp64_native>) {
+        return ufp64_native(x);
     } else {
         return ufp64_fast(x);
     }
@@ -247,7 +254,7 @@ TEST(Ufp64OpsAndHostTest, PredicatesComparisonsConversionsOperators) {
     int host_fails_p = 0;
     int host_fails_f = 0;
     check_ops_and_conversions<ufp64>(host_fails_u);
-    check_ops_and_conversions<ufp64_pure>(host_fails_p);
+    check_ops_and_conversions<ufp64_native>(host_fails_p);
     check_ops_and_conversions<ufp64_fast>(host_fails_f);
     EXPECT_EQ(host_fails_u, 0);
     EXPECT_EQ(host_fails_p, 0);
@@ -281,7 +288,7 @@ TEST(Ufp64OpsAndHostTest, PredicatesComparisonsConversionsOperators) {
         return h;
     };
     EXPECT_EQ(run_dev(ufp64{}), 0);
-    EXPECT_EQ(run_dev(ufp64_pure{}), 0);
+    EXPECT_EQ(run_dev(ufp64_native{}), 0);
     EXPECT_EQ(run_dev(ufp64_fast{}), 0);
 }
 
@@ -771,7 +778,7 @@ void run_warp_and_soa_suite() {
 
 TEST(ErgonomicsTest, HostAndDeviceMixedOpsMathAndDefaultAcc) {
     run_host_and_device_ergonomics<ufp64>();
-    run_host_and_device_ergonomics<ufp64_pure>();
+    run_host_and_device_ergonomics<ufp64_native>();
     run_host_and_device_ergonomics<ufp64_fast>();
 
     // Host df64 / tf72 arithmetic including sub() and log_fast().
@@ -851,13 +858,13 @@ TEST(ErgonomicsTest, LdexpFloorCeilTruncBitExact) {
     }
 
     run_round_ops_suite<ufp64>(h_xs, h_ns);
-    run_round_ops_suite<ufp64_pure>(h_xs, h_ns);
+    run_round_ops_suite<ufp64_native>(h_xs, h_ns);
     run_round_ops_suite<ufp64_fast>(h_xs, h_ns);
 }
 
 TEST(ErgonomicsTest, WarpShufflesSoaArrayCheckBoolAndZeroCounterRunner) {
     run_warp_and_soa_suite<ufp64>();
-    run_warp_and_soa_suite<ufp64_pure>();
+    run_warp_and_soa_suite<ufp64_native>();
 
     cuda::device_ref dev = cuda::devices[0];
     cuda::stream stream{dev};
@@ -1349,7 +1356,7 @@ TEST(Ufp64DirectedRounding, BitExactVsHardwareAllModes) {
     cuda::launch(
         stream,
         cfg,
-        k_test_directed_emu<ufp64_pure>,
+        k_test_directed_emu<ufp64_native>,
         da.data(),
         db.data(),
         dc.data(),
@@ -1506,7 +1513,7 @@ TEST(Ufp64CmathUtilities, BitExactVsStdAllOps) {
     cuda::launch(stream, cfg, k_test_cmath_utils_native, da.data(), db.data(), d_ref.data(), n);
     cuda::launch(stream, cfg, k_test_cmath_utils_emu<ufp64>, da.data(), db.data(), d_ufp.data(), n);
     cuda::launch(
-        stream, cfg, k_test_cmath_utils_emu<ufp64_pure>, da.data(), db.data(), d_pure.data(), n
+        stream, cfg, k_test_cmath_utils_emu<ufp64_native>, da.data(), db.data(), d_pure.data(), n
     );
 
     std::vector<CmathUtilOut> h_ref(n_sz), h_ufp(n_sz), h_pure(n_sz);
@@ -1671,7 +1678,7 @@ __global__ void k_test_complex_and_limits(
 
 TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
     static_assert(cuda::std::numeric_limits<ufp64>::is_specialized);
-    static_assert(cuda::std::numeric_limits<ufp64_pure>::is_iec559);
+    static_assert(cuda::std::numeric_limits<ufp64_native>::is_iec559);
     static_assert(!cuda::std::numeric_limits<ufp64_fast>::is_iec559);
     static_assert(cuda::std::numeric_limits<ufp64>::digits == 53);
 
@@ -1709,7 +1716,7 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
             cuda::launch(
                 stream,
                 cuda::distribute<256>(n_atom),
-                k_test_atomics<ufp64_mode::exact>,
+                k_test_atomics<ufp64_mode::pure>,
                 d_vals.data(),
                 d_res.data(),
                 d_res.data() + 1,
@@ -1720,7 +1727,7 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
             cuda::launch(
                 stream,
                 cuda::distribute<256>(n_atom),
-                k_test_atomics<ufp64_mode::pure>,
+                k_test_atomics<ufp64_mode::native_fallback>,
                 d_vals.data(),
                 d_res.data(),
                 d_res.data() + 1,
@@ -1773,7 +1780,7 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
     cuda::launch(
         stream,
         cuda::distribute<256>(n_c),
-        k_test_complex_and_limits<ufp64_pure>,
+        k_test_complex_and_limits<ufp64>,
         dar.data(),
         dai.data(),
         dbr.data(),

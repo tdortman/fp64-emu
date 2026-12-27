@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DETAIL_DGEMM_TC_QUANTIZE_CUH
 #define FP64_EMU_DETAIL_DGEMM_TC_QUANTIZE_CUH
 
-#include "crt.cuh"
+#include <fp64_emu/detail/dgemm_tc/crt.cuh>
 
 namespace fp64_emu::dgemm_tc::detail {
 
@@ -506,12 +506,12 @@ __global__ void sort_inline_outliers_b_kernel(
     }
 }
 
-// Pure ufp64_pure scaling for K <= 0 with beta != 0 (zero FP64 SASS).
+// Pure ufp64 scaling for K <= 0 with beta != 0 (zero FP64 SASS).
 __global__ void scale_matrix_beta_kernel(double* __restrict__ C, int64_t count, double beta) {
     const int64_t idx =
         static_cast<int64_t>(blockIdx.x) * static_cast<int64_t>(blockDim.x) + threadIdx.x;
     if (idx >= count) return;
-    C[idx] = static_cast<double>(mul(ufp64_pure{beta}, ufp64_pure{C[idx]}));
+    C[idx] = static_cast<double>(mul(ufp64{beta}, ufp64{C[idx]}));
 }
 
     // Track maximum term exponent for rigorous DD error certificate in ExactMode.

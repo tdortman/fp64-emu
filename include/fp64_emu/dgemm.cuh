@@ -5,9 +5,9 @@
 //
 // Both native and emulated pipelines accumulate in strict ascending k = 0 .. K-1 order using
 // rounded FMA (never executing dummy FMA past K), guaranteeing 0-ULP bit-identity across solo
-// native, solo ufp64, solo ufp64_pure (zero FP64 SASS), and work-stealing dual-pipe runs.
+// native, solo ufp64 (zero FP64 SASS), and work-stealing dual-pipe runs.
 
-#include "detail/dgemm/kernels.cuh"
+#include <fp64_emu/detail/dgemm/kernels.cuh>
 
 #include <cuda/buffer>
 #include <cuda/launch>
@@ -25,7 +25,6 @@ namespace fp64_emu::dgemm {
 enum class mode {
     dual_pipe,
     ufp64_exact,
-    ufp64_pure_exact,
     native,
 };
 
@@ -106,48 +105,6 @@ inline void gemm_bit_exact(
             stream,
             cfg,
             detail::dgemm_emulated_worksteal_kernel<ufp64>,
-            unpacked_a,
-            unpacked_b,
-            d_c,
-            M,
-            N,
-            K,
-            runner.counter_ptr(0)
-        );
-        return;
-    }
-
-    if (exec_mode == mode::ufp64_pure_exact) {
-        auto unpacked_buf = cuda::make_buffer<int4>(stream, pool, total_unp, cuda::no_init);
-        int4* unpacked_a = unpacked_buf.data();
-        int4* unpacked_b = unpacked_a + count_a;
-        cuda::launch(
-            stream,
-            cuda::distribute<256>(count_a),
-            detail::unpack_presplit_kernel<ufp64_pure, true>,
-            d_a,
-            unpacked_a,
-            count_a
-        );
-        cuda::launch(
-            stream,
-            cuda::distribute<256>(count_b),
-            detail::unpack_presplit_kernel<ufp64_pure, false>,
-            d_b,
-            unpacked_b,
-            count_b
-        );
-        const int emulated_max_blocks_per_sm = runner.max_blocks_per_sm(
-            detail::dgemm_emulated_worksteal_kernel<ufp64_pure>, kEmulatedThreads
-        );
-        runner.ensure_counters(stream, 1);
-        runner.reset_counters(stream, 1);
-        const int blocks = std::min(num_tiles, num_sms * emulated_max_blocks_per_sm);
-        auto cfg = cuda::make_config(cuda::grid_dims(blocks), cuda::block_dims<kEmulatedThreads>());
-        cuda::launch(
-            stream,
-            cfg,
-            detail::dgemm_emulated_worksteal_kernel<ufp64_pure>,
             unpacked_a,
             unpacked_b,
             d_c,

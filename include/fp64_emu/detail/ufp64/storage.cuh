@@ -4,9 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Bank-conflict-free SoA array suitable for shared memory. Specializes basic_ufp64<Mode> into
 // three contiguous 32-bit arrays (12 bytes/element instead of 16, skipping struct padding).

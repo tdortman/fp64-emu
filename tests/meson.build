@@ -11,7 +11,7 @@ test_accuracy = executable(
         'test_accuracy_apps.cu',
         'test_accuracy_math.cu',
     ],
-    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    dependencies: [internal_research_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args + [minimd_data_arg],
     install: false,
 )
@@ -22,7 +22,7 @@ test_edge_cases = executable(
         'test_edge_cases_arith.cu',
         'test_edge_cases_ops.cu',
     ],
-    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    dependencies: [internal_research_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -30,7 +30,7 @@ test_edge_cases = executable(
 test_ufp64_fma_fast_path = executable(
     'test-ufp64-fma-fast-path',
     'test_ufp64_fma_fast_path.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    dependencies: [internal_research_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -38,7 +38,7 @@ test_ufp64_fma_fast_path = executable(
 test_cccl_vectors = executable(
     'test-cccl-vectors',
     'test_cccl_vectors.cu',
-    dependencies: [fp64_emu_dep, cccl_dep, gtest_main_dep],
+    dependencies: [internal_research_dep, cccl_dep, gtest_main_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -54,7 +54,7 @@ dump_ufp64_vectors = executable(
 fuzz_ufp64 = executable(
     'fuzz-ufp64',
     'fuzz_ufp64.cu',
-    dependencies: [fp64_emu_dep, cccl_dep],
+    dependencies: [internal_research_dep, cccl_dep],
     cuda_args: cuda_args,
     install: false,
 )
@@ -85,7 +85,12 @@ if cublas_lib.found()
     test_dgemm_tc = executable(
         'test-dgemm-tc',
         'test_dgemm_tc.cu',
-        dependencies: [fp64_emu_dep, cccl_dep, cublas_dep, gtest_main_dep],
+        dependencies: [
+            internal_research_dep,
+            cccl_dep,
+            cublas_dep,
+            gtest_main_dep,
+        ],
         cuda_args: cuda_args,
         install: false,
     )
@@ -95,7 +100,12 @@ if cublas_lib.found()
     test_multi_gpu = executable(
         'test-multi-gpu',
         'test_multi_gpu.cu',
-        dependencies: [fp64_emu_dep, cccl_dep, cublas_dep, gtest_main_dep],
+        dependencies: [
+            internal_research_dep,
+            cccl_dep,
+            cublas_dep,
+            gtest_main_dep,
+        ],
         cuda_args: cuda_args,
         install: false,
     )

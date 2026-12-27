@@ -3,9 +3,9 @@
 
 #include <cstdint>
 
-#include "../config.cuh"
-#include "../ptx.cuh"
-#include "types.cuh"
+#include <fp64_emu/detail/config.cuh>
+#include <fp64_emu/detail/ptx.cuh>
+#include <fp64_emu/detail/ufp64/types.cuh>
 
 // Direct-(m, exp) predicates, comparisons, sign helpers, and host+device relational operators for
 // basic_ufp64<Mode>. Every helper avoids packing back to double and emits zero FP64 instructions.

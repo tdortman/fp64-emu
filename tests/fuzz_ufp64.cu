@@ -13,11 +13,11 @@
 //   fuzz-ufp64 [--seconds N] [--rounds N] [--seed S] [--target ufp64|ufp64_fast|cccl|all]
 //              [--blocks B] [--threads T]
 
-#include "../benchmarks/baselines/mesa_float64.cuh"
-#include "fp64_emu/detail/softfloat_f64.cuh"
-#include "fp64_emu/ufp64.cuh"
-#include "fp64_emu/ufp64_fast.cuh"
-#include "fp64_emu/ufp64_pure.cuh"
+#include <fp64_emu/detail/softfloat_f64.cuh>
+#include <fp64_emu/ufp64.cuh>
+#include "benchmarks/baselines/mesa_float64.cuh"
+#include "experimental/ufp64_fast.cuh"
+#include "experimental/ufp64_native.cuh"
 
 #include <cuda/algorithm>
 #include <cuda/buffer>
@@ -131,7 +131,7 @@ const char* target_id_name(uint32_t id) {
         case 2u:
             return "cccl";
         case 3u:
-            return "ufp64_pure";
+            return "ufp64_native";
         case 4u:
             return "softfloat";
         case 5u:
@@ -298,7 +298,8 @@ __device__ ufp64 eval_ufp64_op(int op, ufp64 a, ufp64 b, ufp64 c) {
     }
 }
 
-__device__ ufp64_pure eval_ufp64_pure_op(int op, ufp64_pure a, ufp64_pure b, ufp64_pure c) {
+__device__ ufp64_native
+eval_ufp64_native_op(int op, ufp64_native a, ufp64_native b, ufp64_native c) {
     switch (op) {
         case kOpAdd:
             return add(a, b);
@@ -970,8 +971,8 @@ __global__ void k_fuzz_ufp64_fast(
     atomicOr(cov_out, local_cov);
 }
 
-// Kernel 5: Fuzz ufp64_pure (zero hardware FP64) across all 10 ops + invariants.
-__global__ void k_fuzz_ufp64_pure_ops(
+// Kernel 5: Fuzz ufp64_native (native-fallback ablation) across all 10 ops + invariants.
+__global__ void k_fuzz_ufp64_native_ops(
     uint64_t seed,
     uint64_t round_idx,
     int iters_per_thread,
@@ -991,7 +992,8 @@ __global__ void k_fuzz_ufp64_pure_ops(
         double a = 0.0, b = 0.0, c = 0.0;
         synth_triple_for_strategy(strategy, op, rng, lane, a, b, c, local_cov);
 
-        ufp64_pure res = eval_ufp64_pure_op(op, ufp64_pure(a), ufp64_pure(b), ufp64_pure(c));
+        ufp64_native res =
+            eval_ufp64_native_op(op, ufp64_native(a), ufp64_native(b), ufp64_native(c));
         ufp64 raw = ufp64::from_raw(res.m, res.exp);
         uint32_t inv = check_ufp64_invariant(raw);
         double got = static_cast<double>(res);
@@ -1009,8 +1011,8 @@ __global__ void k_fuzz_ufp64_pure_ops(
     atomicOr(cov_out, local_cov);
 }
 
-// Kernel 6: Fuzz 64-step unpacked ufp64_pure register-program chains.
-__global__ void k_fuzz_ufp64_pure_chains(
+// Kernel 6: Fuzz 64-step unpacked ufp64_native register-program chains.
+__global__ void k_fuzz_ufp64_native_chains(
     uint64_t seed,
     uint64_t round_idx,
     int chains_per_thread,
@@ -1027,12 +1029,12 @@ __global__ void k_fuzz_ufp64_pure_chains(
 
     for (int ch = 0; ch < chains_per_thread; ++ch) {
         double nat[8];
-        ufp64_pure emu[8];
+        ufp64_native emu[8];
         for (int j = 0; j < 8; ++j) {
             double x = 0.0, dummy1 = 0.0, dummy2 = 0.0;
             synth_triple_for_strategy(strategy, kOpAdd, rng, lane, x, dummy1, dummy2, local_cov);
             nat[j] = x;
-            emu[j] = ufp64_pure(x);
+            emu[j] = ufp64_native(x);
         }
         uint64_t sched_rng = seed ^ (round_idx * 0x100000001B3ULL) ^
                              (static_cast<uint64_t>(warp_id) * 0x9E3779B97F4A7C15ULL) ^
@@ -1050,11 +1052,11 @@ __global__ void k_fuzz_ufp64_pure_chains(
                     static_cast<uint64_t>(static_cast<int64_t>(f64_to_bits(-nat[ix])) + nudge)
                 );
                 nat[iy] = neg;
-                emu[iy] = ufp64_pure(neg);
+                emu[iy] = ufp64_native(neg);
                 local_cov |= kCovDeepCancel;
             }
             double a = nat[ix], b = nat[iy], c = nat[iz];
-            ufp64_pure res = eval_ufp64_pure_op(op, emu[ix], emu[iy], emu[iz]);
+            ufp64_native res = eval_ufp64_native_op(op, emu[ix], emu[iy], emu[iz]);
             ufp64 raw = ufp64::from_raw(res.m, res.exp);
             double ref = eval_native_op(op, a, b, c);
             double got = static_cast<double>(res);
@@ -1292,8 +1294,9 @@ int main(int argc, char** argv) {
     uint64_t max_rounds = 0;  // 0 => bounded by seconds
     bool has_seed = false;
     uint64_t seed = 0;
-    std::string target = "all";  // ufp64 | ufp64_fast | ufp64_pure | softfloat | mesa | cccl | all
-    int blocks = 280;            // 4 blocks/SM on 70-SM RTX 5070 Ti
+    std::string target =
+        "all";         // ufp64 | ufp64_fast | ufp64_native | softfloat | mesa | cccl | all
+    int blocks = 280;  // 4 blocks/SM on 70-SM RTX 5070 Ti
     int threads = 256;
     int op_iters = 256;
     int chain_iters = 8;
@@ -1323,7 +1326,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--help" || arg == "-h") {
             std::printf(
                 "Usage: fuzz-ufp64 [--seconds N] [--rounds N] [--seed S] "
-                "[--target ufp64|ufp64_fast|ufp64_pure|softfloat|mesa|cccl|all] [--blocks B] "
+                "[--target ufp64|ufp64_fast|ufp64_native|softfloat|mesa|cccl|all] [--blocks B] "
                 "[--threads T]\n"
             );
             return 0;
@@ -1340,14 +1343,15 @@ int main(int argc, char** argv) {
 
     const bool run_ufp64 = (target == "ufp64" || target == "all");
     const bool run_fast = (target == "ufp64_fast" || target == "all");
-    const bool run_pure = (target == "ufp64_pure" || target == "all");
+    const bool run_native = (target == "ufp64_native" || target == "all");
     const bool run_sf = (target == "softfloat" || target == "all");
     const bool run_mesa = (target == "mesa" || target == "all");
     const bool run_cccl = (target == "cccl");
-    if (!run_ufp64 && !run_fast && !run_pure && !run_sf && !run_mesa && !run_cccl) {
+    if (!run_ufp64 && !run_fast && !run_native && !run_sf && !run_mesa && !run_cccl) {
         std::fprintf(
             stderr,
-            "Unknown target '%s' (expected ufp64|ufp64_fast|ufp64_pure|softfloat|mesa|cccl|all)\n",
+            "Unknown target '%s' (expected "
+            "ufp64|ufp64_fast|ufp64_native|softfloat|mesa|cccl|all)\n",
             target.c_str()
         );
         return 2;
@@ -1425,11 +1429,11 @@ int main(int argc, char** argv) {
             );
             ops_fast += n_threads * static_cast<uint64_t>(op_iters);
         }
-        if (run_pure) {
+        if (run_native) {
             cuda::launch(
                 stream,
                 cfg,
-                k_fuzz_ufp64_pure_ops,
+                k_fuzz_ufp64_native_ops,
                 seed,
                 round,
                 op_iters,
@@ -1440,7 +1444,7 @@ int main(int argc, char** argv) {
             cuda::launch(
                 stream,
                 cfg,
-                k_fuzz_ufp64_pure_chains,
+                k_fuzz_ufp64_native_chains,
                 seed,
                 round,
                 chain_iters,
@@ -1502,7 +1506,7 @@ int main(int argc, char** argv) {
         );
     };
     if (run_ufp64) print_target("ufp64", ops_ufp64, chains_ufp64);
-    if (run_pure) print_target("ufp64_pure", ops_pure, chains_pure);
+    if (run_native) print_target("ufp64_native", ops_pure, chains_pure);
     if (run_fast) print_target("ufp64_fast", ops_fast, 0ULL);
     if (run_sf) print_target("softfloat", ops_sf, 0ULL);
     if (run_mesa) print_target("mesa", ops_mesa, 0ULL);
