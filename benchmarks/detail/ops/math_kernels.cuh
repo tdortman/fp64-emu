@@ -50,7 +50,8 @@ math_bench_wide_init(uint32_t gid, double& d0, double& d1, double& d2, double& d
         d2 = __dmul_rn(bases[(lane + 2) & 3], __dadd_rn(1.0, t));
         d3 = __dmul_rn(bases[(lane + 3) & 3], __dadd_rn(1.0, t));
     } else if constexpr (Op == MathOp::Log1p) {
-        const double bases[4] = {-0.9999, -1e-6, 0.55, 1e100};
+        // Keep lane 0 strictly above -1 across all 32 iterative 1.00002x scalings.
+        const double bases[4] = {-0.999, -1e-6, 0.55, 1e100};
         d0 = __dmul_rn(bases[lane], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
         d1 = __dmul_rn(bases[(lane + 1) & 3], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
         d2 = __dmul_rn(bases[(lane + 2) & 3], __dadd_rn(1.0, __dmul_rn(t, 1e-4)));
