@@ -32,6 +32,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t rcp_seed_q30(int64_t m) noexcept {
     uint32_t fbits = ((mag_hi + 16u) >> 5) + 0x3F000000u;
     float r0f;
     asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r0f) : "f"(__uint_as_float(fbits)));
+    r0f = ::fminf(::fmaxf(r0f, 0.5f), 1.0f);
     uint32_t r0_q30 = (__float_as_uint(__fadd_rn(r0f, 1.0f)) - 0x3F800000u) << 7;
     int32_t s = m_hi >> 31;
     return (static_cast<int32_t>(r0_q30) ^ s) - s;
@@ -107,7 +108,9 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U rsqrt_estimate(U a) noexcept {
     float half;
     float y0f;
     asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0f) : "f"(sqrt_split(a, odd, half)));
-    // y0 in [0.5, 1] rounded to Q23.
+    // Clamp to [0.5, 1.0] so any PTX-legal rsqrt.approx.f32 seed (rel err <= 2^-22.9)
+    // stays inside the linear Q23 decode interval across all SM architectures.
+    y0f = ::fminf(::fmaxf(y0f, 0.5f), 1.0f);
     uint32_t y0_q23 = __float_as_uint(__fadd_rn(y0f, 1.0f)) - 0x3F800000u;
 
     uint64_t y2_q46;
@@ -164,10 +167,12 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U sqrt_estimate(U a, uint32_t& odd) noexcept 
     float xf = sqrt_split(a, odd, half);
     float y0f;
     asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0f) : "f"(xf));
-    // y0 in [0.5, 1] rounded to Q23, s0 in [1, 2] exact in Q23.
+    // Clamp y0f to [0.5, 1.0] and s0f to [1.0, 2.0] so any PTX-legal rsqrt.approx.f32 seed
+    // (rel err <= 2^-22.9) stays inside the linear Q23/Q30 decode intervals across all SMs.
+    y0f = ::fminf(::fmaxf(y0f, 0.5f), 1.0f);
     float y0p1 = __fadd_rn(y0f, 1.0f);
     y0f = __fsub_rn(y0p1, 1.0f);
-    float s0f = __fmul_rn(xf, y0f);
+    float s0f = ::fminf(::fmaxf(__fmul_rn(xf, y0f), 1.0f), 2.0f);
     uint32_t y0_q30 = (__float_as_uint(y0p1) - 0x3F800000u) << 7;
     uint32_t s0_q30 = (__float_as_uint(s0f) - 0x3F000000u) << 7;
 

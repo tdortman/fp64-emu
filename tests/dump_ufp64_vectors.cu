@@ -167,9 +167,10 @@ __device__ void sqrt_seeds(ufp64 a, uint32_t& y0_q23, uint32_t& s0_q23, int64_t&
     float xf = detail::unpacked::sqrt_split(a, odd, half);
     float y0f;
     asm("rsqrt.approx.ftz.f32 %0, %1;" : "=f"(y0f) : "f"(xf));
+    y0f = ::fminf(::fmaxf(y0f, 0.5f), 1.0f);
     float y0p1 = __fadd_rn(y0f, 1.0f);
     y0f = __fsub_rn(y0p1, 1.0f);
-    float s0f = __fmul_rn(xf, y0f);
+    float s0f = ::fminf(::fmaxf(__fmul_rn(xf, y0f), 1.0f), 2.0f);
     y0_q23 = __float_as_uint(y0p1) - 0x3F800000u;
     s0_q23 = __float_as_uint(s0f) - 0x3F000000u;
     uint32_t s0_q30 = s0_q23 << 7;
@@ -190,6 +191,7 @@ __device__ void rsqrt_seeds(ufp64 a, uint32_t& y0_q23, int64_t& d2_out) {
     asm("rsqrt.approx.ftz.f32 %0, %1;"
         : "=f"(y0f)
         : "f"(detail::unpacked::sqrt_split(a, odd, half)));
+    y0f = ::fminf(::fmaxf(y0f, 0.5f), 1.0f);
     y0_q23 = __float_as_uint(__fadd_rn(y0f, 1.0f)) - 0x3F800000u;
     uint64_t y2_q46;
     asm("mul.wide.u32 %0, %1, %2;" : "=l"(y2_q46) : "r"(y0_q23), "r"(y0_q23));
