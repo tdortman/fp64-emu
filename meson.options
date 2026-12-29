@@ -27,6 +27,13 @@ option(
 )
 
 option(
+    'cufuzz',
+    type: 'feature',
+    value: 'disabled',
+    description: 'Fetch and build NVlabs/cuFuzz subproject for GPU coverage-guided fuzzing',
+)
+
+option(
     'cpu_march',
     type: 'string',
     value: 'x86-64-v3',

@@ -124,6 +124,14 @@ pkgconfig.generate(
 
 build_benchmarks = get_option('benchmarks').enabled()
 build_tests = get_option('tests').enabled()
+build_cufuzz = get_option('cufuzz').enabled()
+
+cufuzz_dir = ''
+if build_cufuzz
+    cufuzz_sub = subproject('cufuzz', required: true)
+    cufuzz_dep = cufuzz_sub.get_variable('cufuzz_dep')
+    cufuzz_dir = cufuzz_dep.get_variable('cufuzz_dir')
+endif
 
 nvbench_dep = disabler()
 nvbench_main = disabler()

@@ -1,0 +1,6 @@
+option(
+    'cufuzz_gpu_arch',
+    type: 'string',
+    value: 'sm_120',
+    description: 'Target GPU architecture passed as GPU_ARCH to NVlabs/cuFuzz build.sh',
+)

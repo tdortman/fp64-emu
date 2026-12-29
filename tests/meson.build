@@ -183,6 +183,25 @@ if have_mpfr
         install: false,
     )
     test('cufuzz-gpu-smoke', fuzz_cufuzz_gpu, args: ['--self-test'], timeout: 60)
+    if build_cufuzz
+        run_target(
+            'cufuzz',
+            command: [
+                files('../scripts/run_cufuzz.sh'),
+            ],
+            env: {'CUFUZZ_DIR': cufuzz_dir},
+            depends: [fuzz_cufuzz_gpu, cufuzz_sub.get_variable('cufuzz_build')],
+        )
+        run_target(
+            'cufuzz-sand',
+            command: [
+                files('../scripts/run_cufuzz.sh'),
+                '--sand',
+            ],
+            env: {'CUFUZZ_DIR': cufuzz_dir},
+            depends: [fuzz_cufuzz_gpu, cufuzz_sub.get_variable('cufuzz_build')],
+        )
+    endif
     test(
         'verify-math-rne',
         uv,

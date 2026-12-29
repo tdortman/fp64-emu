@@ -51,6 +51,10 @@ SEEDS_DIR="$OUT_DIR/seeds"
 mkdir -p "$OUT_DIR"
 "$VANILLA_BIN" --write-seeds "$SEEDS_DIR"
 
+if [[ -z "${CUFUZZ_DIR:-}" ]] && [[ -d "subprojects/cufuzz" ]]; then
+  CUFUZZ_DIR="$(realpath subprojects/cufuzz)"
+fi
+
 if [[ "$MODE" == "auto" ]]; then
   if [[ -n "${CUFUZZ_DIR:-}" ]]; then
     MODE="persistent"
