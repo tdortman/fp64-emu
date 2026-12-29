@@ -78,8 +78,11 @@ def parse_markdown_tables(path: Path) -> dict[str, list[dict[str, str]]]:
     return sections
 
 
+_FLOAT_RE = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+
+
 def parse_rate_gops(val: str) -> float:
-    match = re.match(r"([0-9.eE+-]+)\s*([TGMk]?)", val.strip())
+    match = re.match(rf"({_FLOAT_RE})\s*([TGMk]?)", val.strip())
     if not match:
         return float("nan")
     num = float(match.group(1))
@@ -89,7 +92,7 @@ def parse_rate_gops(val: str) -> float:
 
 
 def parse_time_ms(val: str) -> float:
-    match = re.match(r"([0-9.eE+-]+)\s*(ms|us|ns|s)\b", val.strip())
+    match = re.match(rf"({_FLOAT_RE})\s*(ms|us|ns|s)\b", val.strip())
     if not match:
         return float("nan")
     num = float(match.group(1))
@@ -99,7 +102,7 @@ def parse_time_ms(val: str) -> float:
 
 
 def parse_plain_float(val: str) -> float:
-    match = re.match(r"([0-9.eE+-]+)", val.strip())
+    match = re.match(rf"({_FLOAT_RE})", val.strip())
     return float(match.group(1)) if match else float("nan")
 
 
