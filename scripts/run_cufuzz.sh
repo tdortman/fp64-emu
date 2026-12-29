@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build and run GPU coverage-guided fuzzing via NVlabs/cuFuzz (NVBit + AFL++ persistent / SAND)
-# or sanitize the GPU fuzz harness directly with NVIDIA Compute Sanitizer.
+# or verify device coverage / sanitize the GPU fuzz harness directly.
 #
 # Usage:
-#   ./scripts/run_cufuzz.sh --sanitize
-#   CUFUZZ_DIR=/path/to/cuFuzz ./scripts/run_cufuzz.sh [--sand] [--out DIR] [--seconds N]
+#   ./scripts/run_cufuzz.sh [--verify|--sand|--sanitize] [--out DIR] [--seconds N]
+#   CUFUZZ_DIR=/path/to/cuFuzz ./scripts/run_cufuzz.sh [--out DIR] [--seconds N]
 set -euo pipefail
 
 MODE="auto"
@@ -20,6 +20,10 @@ while [[ $# -gt 0 ]]; do
     ;;
   --sand)
     MODE="sand"
+    shift
+    ;;
+  --verify)
+    MODE="verify"
     shift
     ;;
   --out)
@@ -78,18 +82,24 @@ if [[ "$MODE" == "sanitize" ]]; then
 fi
 
 if [[ -z "${CUFUZZ_DIR:-}" ]] || [[ ! -d "$CUFUZZ_DIR" ]]; then
-  echo "ERROR: set CUFUZZ_DIR to a built NVlabs/cuFuzz checkout (https://github.com/NVlabs/cuFuzz)." >&2
+  echo "ERROR: enable the Meson subproject (meson configure build -Dcufuzz=enabled && meson compile -C build) or set CUFUZZ_DIR." >&2
+  exit 1
+fi
+
+if ! command -v nvdisasm >/dev/null 2>&1; then
+  echo "ERROR: nvdisasm not on PATH (NVBit requires nvdisasm to instrument kernels)." >&2
   exit 1
 fi
 
 AFL_FUZZ="$CUFUZZ_DIR/Tools/AFLplusplus/afl-fuzz"
+AFL_SHOWMAP="$CUFUZZ_DIR/Tools/AFLplusplus/afl-showmap"
 AFL_CC="$CUFUZZ_DIR/Tools/AFLplusplus/afl-clang-fast++"
 COV_SO="$CUFUZZ_DIR/src/cufuzz_cov_nvbit/cufuzz_cov.so"
 SAND_WRAPPER="$CUFUZZ_DIR/src/cufuzz_sand/wrapper_memcheck.out"
 
 for req in "$AFL_FUZZ" "$COV_SO"; do
   if [[ ! -e "$req" ]]; then
-    echo "ERROR: missing $req — build NVlabs/cuFuzz first (GPU_ARCH=$GPU_ARCH ./build.sh)." >&2
+    echo "ERROR: missing $req — run: meson configure build -Dcufuzz=enabled && meson compile -C build" >&2
     exit 1
   fi
 done
@@ -122,23 +132,64 @@ if [[ ! -x "$AFL_CC" ]]; then
   exit 1
 fi
 
+CUDA_ROOT="${CUDA_PATH:-${CUDA_HOME:-/usr/local/cuda}}"
+KERNELS_LIB="build/tests/libfuzz_cufuzz_kernels.a"
+if [[ ! -f "$KERNELS_LIB" ]]; then
+  echo "Building $KERNELS_LIB via meson..."
+  meson compile -C build tests/libfuzz_cufuzz_kernels.a
+fi
+LIB_FLAGS=()
+for d in "$CUDA_ROOT/lib" "$CUDA_ROOT/lib64"; do
+  [[ -d "$d" ]] && LIB_FLAGS+=("-L$d" "-Wl,-rpath,$d")
+done
+
+build_afl_driver() {
+  local out_bin="$1"
+  shift
+  "$AFL_CC" -std=c++20 -O2 -g \
+    "$@" \
+    -Itests \
+    tests/fuzz_cufuzz_gpu.cpp \
+    "$KERNELS_LIB" \
+    "${LIB_FLAGS[@]}" \
+    -lcublas -lcudart -lmpfr -lgmp -lpthread \
+    -o "$out_bin"
+}
+
+if [[ "$MODE" == "verify" ]]; then
+  SHOWMAP_BIN="$OUT_DIR/fuzz-cufuzz-gpu-forksrv"
+  echo "=== Building cuFuzz forkserver GPU target -> $SHOWMAP_BIN ==="
+  build_afl_driver "$SHOWMAP_BIN"
+  SEED="$SEEDS_DIR/seed_03_math_pow_a1.bin"
+  echo "=== Verifying NVBit GPU coverage oracle on $SEED ==="
+  AFL_SKIP_CPUFREQ=1 AFL_NO_AFFINITY=1 CUFUZZ_MAP_SIZE=65536 \
+    "$AFL_SHOWMAP" -t 60000 -o "$OUT_DIR/map.host" -- "$SHOWMAP_BIN" "$SEED"
+  AFL_SKIP_CPUFREQ=1 AFL_NO_AFFINITY=1 CUFUZZ_MAP_SIZE=65536 TOOL_VERBOSE=1 \
+    AFL_PRELOAD="$COV_SO" \
+    "$AFL_SHOWMAP" -t 60000 -o "$OUT_DIR/map.nvbit" -- "$SHOWMAP_BIN" "$SEED" \
+    >"$OUT_DIR/nvbit.log" 2>&1
+  HOST_TUPLES="$(wc -l <"$OUT_DIR/map.host")"
+  NVBIT_TUPLES="$(wc -l <"$OUT_DIR/map.nvbit")"
+  echo "CUFUZZ_VERIFY host_tuples=$HOST_TUPLES nvbit_tuples=$NVBIT_TUPLES"
+  if [[ "$NVBIT_TUPLES" -le "$HOST_TUPLES" ]]; then
+    echo "ERROR: NVBit did not add device coverage tuples (see $OUT_DIR/nvbit.log)" >&2
+    tail -n 40 "$OUT_DIR/nvbit.log" >&2
+    exit 1
+  fi
+  echo "PASS: NVBit GPU coverage verified (+$((NVBIT_TUPLES - HOST_TUPLES)) device tuples)"
+  exit 0
+fi
+
 PERSISTENT_BIN="$OUT_DIR/fuzz-cufuzz-gpu-persistent"
-echo "=== Building persistent cuFuzz GPU target ($GPU_ARCH) -> $PERSISTENT_BIN ==="
-nvcc -std=c++20 -O2 -lineinfo "-arch=$GPU_ARCH" \
-  --expt-relaxed-constexpr --expt-extended-lambda \
-  --compiler-bindir "$AFL_CC" \
-  -DFP64_EMU_HAVE_CUBLAS=1 \
-  -Iinclude -Itests \
-  -Isubprojects/cccl/libcudacxx/include -Isubprojects/cccl/cub -Isubprojects/cccl/thrust \
-  tests/fuzz_cufuzz_gpu.cu \
-  -lcublas -lmpfr -lgmp \
-  -o "$PERSISTENT_BIN"
+echo "=== Building persistent cuFuzz GPU target -> $PERSISTENT_BIN ==="
+build_afl_driver "$PERSISTENT_BIN" -DFUZZ_CUFUZZ_PERSISTENT=1
 
 echo "=== Launching cuFuzz persistent GPU fuzzer -> $OUT_DIR/findings ==="
 exec env \
   COV_PERSISTENT=1 \
   CUFUZZ_MAP_SIZE=65536 \
   AFL_SKIP_CPUFREQ=1 \
+  AFL_NO_AFFINITY=1 \
   AFL_PRELOAD="$COV_SO" \
   "$AFL_FUZZ" -i "$SEEDS_DIR" -o "$OUT_DIR/findings" -t 1000000 "${AFL_EXTRA[@]}" \
-  -- "$PERSISTENT_BIN" @@
+  -- "$PERSISTENT_BIN"

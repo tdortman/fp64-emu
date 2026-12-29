@@ -1,7 +1,9 @@
 gtest_main_dep = dependency('gtest_main', required: true)
 mpfr_dep = cpp_compiler.find_library('mpfr', required: false)
 gmp_dep = cpp_compiler.find_library('gmp', required: false)
-have_mpfr = mpfr_dep.found() and gmp_dep.found() and cpp_compiler.has_header('mpfr.h')
+have_mpfr = mpfr_dep.found() and gmp_dep.found() and cpp_compiler.has_header(
+    'mpfr.h',
+)
 
 minimd_data_arg = '-DMINIMD_DATA_DIR="' + (
     meson.project_source_root() / 'benchmarks/data'
@@ -105,7 +107,12 @@ test(
 )
 
 uv = find_program('uv', required: true)
-sass_targets = [test_accuracy, test_edge_cases, verify_math_rne, pure_sass_probe]
+sass_targets = [
+    test_accuracy,
+    test_edge_cases,
+    verify_math_rne,
+    pure_sass_probe,
+]
 
 if cublas_lib.found()
     test_dgemm_tc = executable(
@@ -137,7 +144,12 @@ if cublas_lib.found()
     test(
         'verify-dgemm-oracle',
         uv,
-        args: ['run', '--script', files('verify_dgemm_oracle.py'), dgemm_oracle_harness],
+        args: [
+            'run',
+            '--script',
+            files('verify_dgemm_oracle.py'),
+            dgemm_oracle_harness,
+        ],
         timeout: 120,
     )
 
@@ -169,17 +181,24 @@ if have_mpfr
         dependencies: [mpfr_dep, gmp_dep],
         install: false,
     )
-    cufuzz_deps = [fp64_emu_dep, cccl_dep, mpfr_dep, gmp_dep]
+    cufuzz_kernel_deps = [fp64_emu_dep, cccl_dep]
     cufuzz_cuda_args = cuda_args + ['-lineinfo']
     if cublas_lib.found()
-        cufuzz_deps += [cublas_dep]
+        cufuzz_kernel_deps += [cublas_dep]
         cufuzz_cuda_args += ['-DFP64_EMU_HAVE_CUBLAS=1']
     endif
+    fuzz_cufuzz_kernels = static_library(
+        'fuzz_cufuzz_kernels',
+        'fuzz_cufuzz_gpu_kernels.cu',
+        dependencies: cufuzz_kernel_deps,
+        cuda_args: cufuzz_cuda_args,
+        install: false,
+    )
     fuzz_cufuzz_gpu = executable(
         'fuzz-cufuzz-gpu',
-        'fuzz_cufuzz_gpu.cu',
-        dependencies: cufuzz_deps,
-        cuda_args: cufuzz_cuda_args,
+        'fuzz_cufuzz_gpu.cpp',
+        link_with: [fuzz_cufuzz_kernels],
+        dependencies: cufuzz_kernel_deps + [mpfr_dep, gmp_dep],
         install: false,
     )
     test('cufuzz-gpu-smoke', fuzz_cufuzz_gpu, args: ['--self-test'], timeout: 60)
