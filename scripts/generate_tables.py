@@ -5,18 +5,49 @@
 # ///
 """Generate README performance tables directly from saved benchmark Markdown logs.
 
-Parses NVBench markdown outputs (bench_dgemm.md, bench_ops.md, bench_minimd.md,
-bench_npb_ep.md, bench_chaotic_ode.md, bench_stiff_ode.md, bench_orient2d.md,
-bench_workloads.md) and bench_ipm.md, rendering Markdown or Rich terminal tables.
+Parses NVBench markdown outputs (bench_dgemm, bench_ops, bench_minimd, bench_npb_ep,
+bench_chaotic_ode, bench_stiff_ode, bench_orient2d, bench_workloads, bench_cccl_lib)
+and bench_ipm, supporting both single-run files (<stem>.md) and repeated runs
+(runs/<stem>.run*.md) with median and half-range spread aggregation.
 """
 
+import math
 import re
+import statistics
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
 from rich.table import Table
+
+KEY_COLUMNS = {
+    "N",
+    "Dist",
+    "Case",
+    "Method",
+    "Op",
+    "Domain",
+    "Workload",
+    "Class",
+    "Problem",
+    "Cells",
+    "Input",
+    "TwoSum",
+    "FilterMode",
+    "FailRate",
+    "Backend",
+}
+
+TIME_COLUMNS = {"GPU Time", "DGEMM ms", "Total ms"}
+INVARIANT_BOOL_COLUMNS = {
+    "ExactMatch",
+    "KOrderExact",
+    "Bit-Exact",
+    "Exact",
+    "Verdict",
+    "Status",
+}
 
 
 def parse_markdown_tables(path: Path) -> dict[str, list[dict[str, str]]]:
@@ -58,13 +89,113 @@ def parse_rate_gops(val: str) -> float:
 
 
 def parse_time_ms(val: str) -> float:
-    match = re.match(r"([0-9.eE+-]+)\s*(ms|us|ns|s)", val.strip())
+    match = re.match(r"([0-9.eE+-]+)\s*(ms|us|ns|s)\b", val.strip())
     if not match:
         return float("nan")
     num = float(match.group(1))
     unit = match.group(2)
     mult = {"s": 1000.0, "ms": 1.0, "us": 1e-3, "ns": 1e-6}[unit]
     return num * mult
+
+
+def parse_plain_float(val: str) -> float:
+    match = re.match(r"([0-9.eE+-]+)", val.strip())
+    return float(match.group(1)) if match else float("nan")
+
+
+def format_time_with_spread(values_ms: list[float], unit_hint: str) -> str:
+    med = statistics.median(values_ms)
+    half = 0.5 * (max(values_ms) - min(values_ms))
+    if unit_hint == "us" or (unit_hint == "" and med < 1.0):
+        return f"{med * 1e3:.2f} us (±{half * 1e3:.2f})"
+    return f"{med:.3f} ms (±{half:.3f})"
+
+
+def find_log_paths(results_dir: Path, stem: str) -> list[Path]:
+    run_paths = sorted((results_dir / "runs").glob(f"{stem}.run*.md"))
+    if run_paths:
+        return run_paths
+    flat_runs = sorted(results_dir.glob(f"{stem}.run*.md"))
+    if flat_runs:
+        return flat_runs
+    single = results_dir / f"{stem}.md"
+    return [single] if single.exists() else []
+
+
+def load_sections(
+    results_dir: Path, stem: str
+) -> tuple[dict[str, list[dict[str, str]]], int]:
+    """Load and aggregate sections across all repeat logs for stem."""
+    paths = find_log_paths(results_dir, stem)
+    if not paths:
+        return {}, 0
+    if len(paths) == 1:
+        return parse_markdown_tables(paths[0]), 1
+
+    per_run = [parse_markdown_tables(p) for p in paths]
+    out: dict[str, list[dict[str, str]]] = {}
+    for sec_name in per_run[0]:
+        first_rows = per_run[0][sec_name]
+        if not first_rows:
+            out[sec_name] = []
+            continue
+        all_cols = list(first_rows[0].keys())
+        key_cols = [c for c in all_cols if c in KEY_COLUMNS]
+        grouped: dict[tuple[str, ...], list[dict[str, str]]] = {}
+        key_order: list[tuple[str, ...]] = []
+        for run_secs in per_run:
+            for row in run_secs.get(sec_name, []):
+                key = tuple(row.get(c, "") for c in key_cols)
+                if key not in grouped:
+                    grouped[key] = []
+                    key_order.append(key)
+                grouped[key].append(row)
+
+        agg_rows: list[dict[str, str]] = []
+        for key in key_order:
+            group = grouped[key]
+            agg = dict(group[0])
+            for col in all_cols:
+                vals = [r.get(col, "") for r in group]
+                if col in INVARIANT_BOOL_COLUMNS and len(set(vals)) > 1:
+                    raise typer.BadParameter(
+                        f"{stem}/{sec_name} key={key} inconsistent {col} across runs: {vals}"
+                    )
+                if col in TIME_COLUMNS:
+                    ms_vals = [parse_time_ms(v) for v in vals]
+                    if all(math.isfinite(v) for v in ms_vals):
+                        unit_hint = "us" if "us" in vals[0] else "ms"
+                        agg[col] = format_time_with_spread(ms_vals, unit_hint)
+                    else:
+                        plain_vals = [parse_plain_float(v) for v in vals]
+                        if all(math.isfinite(v) for v in plain_vals):
+                            med = statistics.median(plain_vals)
+                            half = 0.5 * (max(plain_vals) - min(plain_vals))
+                            agg[col] = f"{med:.2f} (±{half:.2f})"
+                elif col == "Elem/s":
+                    gops = [parse_rate_gops(v) for v in vals]
+                    if all(math.isfinite(v) for v in gops):
+                        med = statistics.median(gops)
+                        half = 0.5 * (max(gops) - min(gops))
+                        agg[col] = f"{med:.1f} G (±{half:.1f})"
+                elif col == "Speedup":
+                    nums = [parse_plain_float(v) for v in vals]
+                    if all(math.isfinite(v) for v in nums):
+                        med = statistics.median(nums)
+                        half = 0.5 * (max(nums) - min(nums))
+                        agg[col] = f"{med:.2f}x (±{half:.2f})"
+            agg_rows.append(agg)
+        out[sec_name] = agg_rows
+    return out, len(paths)
+
+
+def format_gops_cell(raw: str, n_runs: int) -> str:
+    if n_runs > 1 and "(±" in raw:
+        m = re.match(r"([0-9.]+)\s*G\s*\(±([0-9.]+)\)", raw.strip())
+        if m:
+            return f"{float(m.group(1)):.0f} (±{float(m.group(2)):.0f})"
+    val = parse_rate_gops(raw)
+    return f"{val:.0f}" if math.isfinite(val) else "-"
 
 
 def emit_table(
@@ -101,6 +232,10 @@ def fmt_code(text: str, markdown: bool) -> str:
     return f"`{text}`" if markdown else text
 
 
+def run_suffix(n_runs: int) -> str:
+    return f", median ± half-range over {n_runs} runs" if n_runs > 1 else ""
+
+
 def main(
     results_dir: Annotated[
         Path,
@@ -120,10 +255,23 @@ def main(
 ) -> None:
     console = Console()
 
-    # 1) DGEMM (N=4096 and Demmel 2b/2c at N=1024)
-    dgemm_path = results_dir / "bench_dgemm.md"
-    if dgemm_path.exists():
-        all_rows = parse_markdown_tables(dgemm_path).get("bench_dgemm", [])
+    # 1) DGEMM (N=4096, Demmel 2b/2c at N=1024, and B3 sweep)
+    dgemm_secs, dgemm_runs = load_sections(results_dir, "bench_dgemm")
+    if dgemm_secs:
+        all_rows = dgemm_secs.get("bench_dgemm", [])
+        has_fb = any("FallbackCells" in row for row in all_rows)
+        cols_4096 = [
+            ("Method", "left"),
+            ("Dist", "left"),
+            ("GPU Time", "right"),
+            ("ExactMatch", "left"),
+            ("ExactULP", "right"),
+            ("ExactFrobErr", "right"),
+            ("GradeARatio", "right"),
+            ("KOrderExact", "left"),
+        ]
+        if has_fb:
+            cols_4096.append(("FallbackCells", "right"))
         rows_4096 = [
             [
                 fmt_code(row.get("Method", ""), markdown),
@@ -135,25 +283,27 @@ def main(
                 row.get("GradeARatio", ""),
                 row.get("KOrderExact", ""),
             ]
+            + ([row.get("FallbackCells", "-")] if has_fb else [])
             for row in all_rows
             if row.get("N") == "4096"
         ]
         emit_table(
             console,
-            "DGEMM (N = 4096, from bench_dgemm.md)",
-            [
-                ("Method", "left"),
-                ("Dist", "left"),
-                ("GPU Time", "right"),
-                ("ExactMatch", "left"),
-                ("ExactULP", "right"),
-                ("ExactFrobErr", "right"),
-                ("GradeARatio", "right"),
-                ("KOrderExact", "left"),
-            ],
+            f"DGEMM (N = 4096, from bench_dgemm{run_suffix(dgemm_runs)})",
+            cols_4096,
             rows_4096,
             markdown,
         )
+        cols_demmel = [
+            ("Method", "left"),
+            ("Dist", "left"),
+            ("GPU Time", "right"),
+            ("ExactMatch", "left"),
+            ("ExactULP", "right"),
+            ("GradeARatio", "right"),
+        ]
+        if has_fb:
+            cols_demmel.append(("FallbackCells", "right"))
         rows_demmel = [
             [
                 fmt_code(row.get("Method", ""), markdown),
@@ -163,28 +313,44 @@ def main(
                 row.get("ExactULP", ""),
                 row.get("GradeARatio", ""),
             ]
+            + ([row.get("FallbackCells", "-")] if has_fb else [])
             for row in all_rows
             if row.get("N") == "1024" and row.get("Dist") in ("Demmel_2b", "Demmel_2c")
         ]
         emit_table(
             console,
-            "DGEMM Demmel 2b/2c (N = 1024, from bench_dgemm.md)",
-            [
-                ("Method", "left"),
-                ("Dist", "left"),
-                ("GPU Time", "right"),
-                ("ExactMatch", "left"),
-                ("ExactULP", "right"),
-                ("GradeARatio", "right"),
-            ],
+            f"DGEMM Demmel 2b/2c (N = 1024, from bench_dgemm{run_suffix(dgemm_runs)})",
+            cols_demmel,
             rows_demmel,
             markdown,
         )
+        sweep_rows = dgemm_secs.get("bench_dgemm_sweep", [])
+        if sweep_rows:
+            emit_table(
+                console,
+                f"DGEMM outlier/band/K sweep (from bench_dgemm{run_suffix(dgemm_runs)})",
+                [
+                    ("Case", "left"),
+                    ("Method", "left"),
+                    ("GPU Time", "right"),
+                    ("FallbackCells", "right"),
+                ],
+                [
+                    [
+                        row.get("Case", ""),
+                        fmt_code(row.get("Method", ""), markdown),
+                        row.get("GPU Time", ""),
+                        row.get("FallbackCells", "-"),
+                    ]
+                    for row in sweep_rows
+                ],
+                markdown,
+            )
 
     # 2) IPM stress test
-    ipm_path = results_dir / "bench_ipm.md"
-    if ipm_path.exists():
-        ipm_rows = parse_markdown_tables(ipm_path).get("default", [])
+    ipm_secs, ipm_runs = load_sections(results_dir, "bench_ipm")
+    if ipm_secs:
+        ipm_rows = ipm_secs.get("default", [])
         rows = [
             [
                 fmt_code(row.get("Backend", ""), markdown),
@@ -199,7 +365,7 @@ def main(
         ]
         emit_table(
             console,
-            "Synthetic 3-band IPM LP (from bench_ipm.md)",
+            f"Synthetic 3-band IPM LP (from bench_ipm{run_suffix(ipm_runs)})",
             [
                 ("Backend", "left"),
                 ("Status", "left"),
@@ -213,26 +379,25 @@ def main(
             markdown,
         )
 
-    # 3) Scalar ops and math Narrow/Wide summary
-    ops_path = results_dir / "bench_ops.md"
-    if ops_path.exists():
-        secs = parse_markdown_tables(ops_path)
+    # 3) Scalar ops and math Narrow/Wide summary + per-op breakdown
+    ops_secs, ops_runs = load_sections(results_dir, "bench_ops")
+    if ops_secs:
         ops_map: dict[str, dict[str, str]] = {}
         for sec_name, op_label in [
             ("bench_add", "add"),
             ("bench_mul", "mul"),
             ("bench_fma", "fma"),
         ]:
-            for row in secs.get(sec_name, []):
+            for row in ops_secs.get(sec_name, []):
                 method_name = row.get("Method", "")
-                ops_map.setdefault(method_name, {})[op_label] = (
-                    f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+                ops_map.setdefault(method_name, {})[op_label] = format_gops_cell(
+                    row.get("Elem/s", ""), ops_runs
                 )
-        for row in secs.get("bench_div_sqrt", []):
+        for row in ops_secs.get("bench_div_sqrt", []):
             method_name = row.get("Method", "")
             op_label = row.get("Op", "")
-            ops_map.setdefault(method_name, {})[op_label] = (
-                f"{parse_rate_gops(row.get('Elem/s', '')):.0f}"
+            ops_map.setdefault(method_name, {})[op_label] = format_gops_cell(
+                row.get("Elem/s", ""), ops_runs
             )
         rows = [
             [fmt_code(method_name, markdown)]
@@ -244,7 +409,7 @@ def main(
         ]
         emit_table(
             console,
-            "Scalar ops (Gop/s, from bench_ops.md)",
+            f"Scalar ops (Gop/s, from bench_ops{run_suffix(ops_runs)})",
             [
                 ("Method", "left"),
                 (fmt_code("add", markdown), "right"),
@@ -258,9 +423,11 @@ def main(
             markdown,
         )
 
-        math_rows = secs.get("bench_math", [])
+        math_rows = ops_secs.get("bench_math", [])
         if math_rows:
             times: dict[tuple[str, str, str], float] = {}
+            time_strs: dict[tuple[str, str, str], str] = {}
+            slowpaths: dict[tuple[str, str, str], str] = {}
             domains: set[str] = set()
             ops: list[str] = []
             for row in math_rows:
@@ -270,6 +437,9 @@ def main(
                 times[(op_name, domain, method_name)] = parse_time_ms(
                     row.get("GPU Time", "")
                 )
+                time_strs[(op_name, domain, method_name)] = row.get("GPU Time", "")
+                if "SlowPath" in row:
+                    slowpaths[(op_name, domain, method_name)] = row.get("SlowPath", "-")
                 domains.add(domain)
                 if op_name and op_name not in ops:
                     ops.append(op_name)
@@ -293,7 +463,7 @@ def main(
                     for op_name in ops:
                         nat = times.get((op_name, domain, "Native_FP64"), float("nan"))
                         cur = times.get((op_name, domain, method_name), float("nan"))
-                        if nat == nat and cur == cur and cur > 0.0:
+                        if math.isfinite(nat) and math.isfinite(cur) and cur > 0.0:
                             ratios.append((nat / cur, op_name))
                     if ratios:
                         min_r, min_op = min(ratios)
@@ -309,7 +479,7 @@ def main(
                         )
             emit_table(
                 console,
-                "Transcendentals vs Native_FP64 (from bench_ops.md)",
+                f"Transcendentals vs Native_FP64 (from bench_ops{run_suffix(ops_runs)})",
                 [
                     ("Domain", "left"),
                     ("Method", "left"),
@@ -321,31 +491,74 @@ def main(
                 markdown,
             )
 
+            has_slowpath = bool(slowpaths)
+            per_op_rows: list[list[str]] = []
+            for domain in sorted(domains):
+                for op_name in ops:
+                    nat = times.get((op_name, domain, "Native_FP64"), float("nan"))
+                    cur = times.get((op_name, domain, "uFP64_Exact"), float("nan"))
+                    sp = (
+                        f"{nat / cur:.2f}x"
+                        if (math.isfinite(nat) and math.isfinite(cur) and cur > 0.0)
+                        else "-"
+                    )
+                    row_out = [
+                        domain,
+                        fmt_code(op_name, markdown),
+                        time_strs.get((op_name, domain, "Native_FP64"), "-"),
+                        time_strs.get((op_name, domain, "uFP64_Exact"), "-"),
+                        sp,
+                    ]
+                    if has_slowpath:
+                        row_out.append(
+                            slowpaths.get((op_name, domain, "uFP64_Exact"), "-")
+                        )
+                    per_op_rows.append(row_out)
+            per_op_cols = [
+                ("Domain", "left"),
+                ("Op", "left"),
+                ("Native_FP64", "right"),
+                ("uFP64_Exact", "right"),
+                ("Speedup", "right"),
+            ]
+            if has_slowpath:
+                per_op_cols.append(("SlowPath", "right"))
+            emit_table(
+                console,
+                f"Transcendentals per-op (uFP64_Exact vs Native_FP64{run_suffix(ops_runs)})",
+                per_op_cols,
+                per_op_rows,
+                markdown,
+            )
+
     # 4) GPU applications summary
-    app_files: list[tuple[str, Path, str]] = [
-        ("miniMD", results_dir / "bench_minimd.md", "bench_minimd"),
-        ("NPB EP", results_dir / "bench_npb_ep.md", "bench_npb_ep"),
-        ("Burrau ODE", results_dir / "bench_chaotic_ode.md", "bench_chaotic_ode"),
-        ("Stiff ODE", results_dir / "bench_stiff_ode.md", "bench_stiff_ode"),
+    app_files: list[tuple[str, str, str]] = [
+        ("miniMD", "bench_minimd", "bench_minimd"),
+        ("NPB EP", "bench_npb_ep", "bench_npb_ep"),
+        ("Burrau ODE", "bench_chaotic_ode", "bench_chaotic_ode"),
+        ("Stiff ODE", "bench_stiff_ode", "bench_stiff_ode"),
     ]
-    for label, path, sec_name in app_files:
-        if not path.exists():
-            continue
-        sec_rows = parse_markdown_tables(path).get(sec_name, [])
+    for label, stem, sec_name in app_files:
+        secs, n_runs = load_sections(results_dir, stem)
+        sec_rows = secs.get(sec_name, [])
         if not sec_rows:
             continue
         cols = list(sec_rows[0].keys())
         keep = [
             col
             for col in (
+                "Workload",
                 "Problem",
+                "Class",
                 "Case",
                 "Cells",
                 "Method",
                 "GPU Time",
                 "Max Tol Err",
                 "Native Share",
-                "PosRMSD",
+                "Pos RMSD",
+                "Sum Err",
+                "Bit-Exact",
                 "Exact",
                 "Verdict",
             )
@@ -354,13 +567,20 @@ def main(
         rows = [[row.get(col, "") for col in keep] for row in sec_rows]
         emit_table(
             console,
-            f"{label} (from {path.name})",
+            f"{label} (from {stem}{run_suffix(n_runs)})",
             [
                 (
                     col,
                     "right"
                     if col
-                    in ("GPU Time", "Cells", "Max Tol Err", "Native Share", "PosRMSD")
+                    in (
+                        "GPU Time",
+                        "Cells",
+                        "Max Tol Err",
+                        "Native Share",
+                        "Pos RMSD",
+                        "Sum Err",
+                    )
                     else "left",
                 )
                 for col in keep
@@ -370,9 +590,8 @@ def main(
         )
 
     # 5) orient2d NearCollinear & WideNearCollinear
-    o2d_path = results_dir / "bench_orient2d.md"
-    if o2d_path.exists():
-        secs = parse_markdown_tables(o2d_path)
+    o2d_secs, o2d_runs = load_sections(results_dir, "bench_orient2d")
+    if o2d_secs:
         rows = [
             [
                 row.get("Input", ""),
@@ -382,12 +601,12 @@ def main(
                 row.get("Wrong Signs", ""),
                 row.get("Verdict", ""),
             ]
-            for row in secs.get("bench_orient2d", [])
+            for row in o2d_secs.get("bench_orient2d", [])
             if row.get("Input") in ("NearCollinear", "WideNearCollinear")
         ]
         emit_table(
             console,
-            "orient2d (from bench_orient2d.md)",
+            f"orient2d (from bench_orient2d{run_suffix(o2d_runs)})",
             [
                 ("Input", "left"),
                 ("TwoSum", "left"),
@@ -401,10 +620,9 @@ def main(
         )
 
     # 6) Workloads
-    wl_path = results_dir / "bench_workloads.md"
-    if wl_path.exists():
-        secs = parse_markdown_tables(wl_path)
-        for sec_name, sec_rows in secs.items():
+    wl_secs, wl_runs = load_sections(results_dir, "bench_workloads")
+    if wl_secs:
+        for sec_name, sec_rows in wl_secs.items():
             if not sec_rows:
                 continue
             cols = list(sec_rows[0].keys())
@@ -427,13 +645,56 @@ def main(
             rows = [[row.get(col, "") for col in keep] for row in sec_rows]
             emit_table(
                 console,
-                f"Workloads {sec_name} (from bench_workloads.md)",
+                f"Workloads {sec_name} (from bench_workloads{run_suffix(wl_runs)})",
                 [
                     (
                         col,
                         "right"
                         if col
                         in ("GPU Time", "Max Rel Err", "Max Hybrid Err", "Max ULP")
+                        else "left",
+                    )
+                    for col in keep
+                ],
+                rows,
+                markdown,
+            )
+
+    # 7) CCCL library mode
+    cccl_secs, cccl_runs = load_sections(results_dir, "bench_cccl_lib")
+    if cccl_secs:
+        for sec_name, sec_rows in cccl_secs.items():
+            if not sec_rows:
+                continue
+            cols = list(sec_rows[0].keys())
+            keep = [
+                col
+                for col in (
+                    "Op",
+                    "Workload",
+                    "Class",
+                    "Problem",
+                    "Cells",
+                    "Input",
+                    "TwoSum",
+                    "GPU Time",
+                    "Elem/s",
+                    "Wrong Signs",
+                    "Verdict",
+                )
+                if col in cols
+            ]
+            if not keep:
+                continue
+            rows = [[row.get(col, "") for col in keep] for row in sec_rows]
+            emit_table(
+                console,
+                f"CCCL lib {sec_name} (from bench_cccl_lib{run_suffix(cccl_runs)})",
+                [
+                    (
+                        col,
+                        "right"
+                        if col in ("GPU Time", "Elem/s", "Cells", "Wrong Signs")
                         else "left",
                     )
                     for col in keep
