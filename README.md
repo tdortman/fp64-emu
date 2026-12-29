@@ -98,7 +98,7 @@ meson compile -C build
 meson test -C build
 nix develop -c ./proofs/verify.sh
 ./scripts/run_benchmarks_with_telemetry.sh benchmarks/results/rtx_5090
-meson configure build -Dcufuzz=enabled && meson compile -C build && ./scripts/run_cufuzz.sh # NVlabs/cuFuzz subproject
+meson configure build -Dcufuzz=enabled && meson compile -C build && ./scripts/run_cufuzz.py # NVlabs/cuFuzz subproject
 ```
 
 ## Related work

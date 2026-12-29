@@ -206,7 +206,10 @@ if have_mpfr
         run_target(
             'cufuzz',
             command: [
-                files('../scripts/run_cufuzz.sh'),
+                uv,
+                'run',
+                '--script',
+                files('../scripts/run_cufuzz.py'),
             ],
             env: {'CUFUZZ_DIR': cufuzz_dir},
             depends: [fuzz_cufuzz_gpu, cufuzz_sub.get_variable('cufuzz_build')],
@@ -214,8 +217,12 @@ if have_mpfr
         run_target(
             'cufuzz-sand',
             command: [
-                files('../scripts/run_cufuzz.sh'),
-                '--sand',
+                uv,
+                'run',
+                '--script',
+                files('../scripts/run_cufuzz.py'),
+                '--mode',
+                'sand',
             ],
             env: {'CUFUZZ_DIR': cufuzz_dir},
             depends: [fuzz_cufuzz_gpu, cufuzz_sub.get_variable('cufuzz_build')],
