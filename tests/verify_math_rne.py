@@ -15,6 +15,7 @@ import random
 import struct
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import mpmath as mp
@@ -203,7 +204,7 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
             with mp.workprec(256):
                 return mp_to_f64_bits_rne((-mp.pi if nx else mp.pi) / 2)
     elif name == "atan2":
-        if x == 0.0 and y == 0.0:
+        if x == 0.0:
             if ny:
                 with mp.workprec(256):
                     return mp_to_f64_bits_rne(-mp.pi if nx else mp.pi)
@@ -326,6 +327,12 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
         elif name == "log1p":
             v = mp.log1p(mx)
         elif name == "pow":
+            if y == math.trunc(y) and abs(y) <= 2000:
+                iv = int(y)
+                try:
+                    return f64_to_u64(float(Fraction(x) ** iv))
+                except OverflowError:
+                    return NINF_BITS if (nx and (iv & 1)) else PINF_BITS
             if mx < 0:
                 iv = int(y)
                 v = mp.power(-mx, iv)
