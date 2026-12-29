@@ -1154,15 +1154,14 @@ TEST(CcclVectors, EndToEndCancellingDotsAndAlgebraicInvariants) {
             long double term = static_cast<long double>(hX16[r * 16 + k]) *
                                static_cast<long double>(hW16[r * 16 + k]);
             exact += term;
-            cond += std::fabsl(term);
+            cond += std::fabs(term);
         }
         auto ref = static_cast<double>(exact);
         double bw_bfp =
-            static_cast<double>(std::fabsl(static_cast<long double>(hBfp[r]) - exact) / cond) /
+            static_cast<double>(std::fabs(static_cast<long double>(hBfp[r]) - exact) / cond) /
             eps64;
         double bw_tc =
-            static_cast<double>(std::fabsl(static_cast<long double>(hTc[r]) - exact) / cond) /
-            eps64;
+            static_cast<double>(std::fabs(static_cast<long double>(hTc[r]) - exact) / cond) / eps64;
         EXPECT_LE(bw_bfp, 8.0) << "BFP64 cancelling dot16 row=" << r << " got=" << hBfp[r]
                                << " ref=" << ref;
         EXPECT_LE(bw_tc, 8.0) << "TC-FP64 cancelling dot16 row=" << r << " got=" << hTc[r]
@@ -1269,10 +1268,10 @@ TEST(CcclVectors, EndToEndCancellingDotsAndAlgebraicInvariants) {
                 long double term = static_cast<long double>(hX64[row * 64 + k]) *
                                    static_cast<long double>(hW64[warp * 64 + k]);
                 exact += term;
-                cond += std::fabsl(term);
+                cond += std::fabs(term);
             }
             double bw =
-                static_cast<double>(std::fabsl(static_cast<long double>(hOz[row]) - exact) / cond) /
+                static_cast<double>(std::fabs(static_cast<long double>(hOz[row]) - exact) / cond) /
                 eps64;
             EXPECT_LE(bw, 2.0) << "Ozaki2 cancelling dot64 warp=" << warp << " row=" << r
                                << " got=" << hOz[row] << " ref=" << static_cast<double>(exact);

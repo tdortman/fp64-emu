@@ -1530,9 +1530,9 @@ TEST(WorkloadAdversarialTest, NBodyCloseEncountersAndColocatedBodies) {
             ax += dx * s;
             ay += dy * s;
             az += dz * s;
-            sax += std::fabsl(dx * s);
-            say += std::fabsl(dy * s);
-            saz += std::fabsl(dz * s);
+            sax += std::fabs(dx * s);
+            say += std::fabs(dy * s);
+            saz += std::fabs(dz * s);
         }
         h_ld[i * 3 + 0] = static_cast<double>(ax);
         h_ld[i * 3 + 1] = static_cast<double>(ay);

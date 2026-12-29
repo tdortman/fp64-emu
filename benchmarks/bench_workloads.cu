@@ -535,9 +535,9 @@ static void bench_nbody(nvbench::state& state) {
                 ax += dx * sc;
                 ay += dy * sc;
                 az += dz * sc;
-                sax += std::fabsl(dx * sc);
-                say += std::fabsl(dy * sc);
-                saz += std::fabsl(dz * sc);
+                sax += std::fabs(dx * sc);
+                say += std::fabs(dy * sc);
+                saz += std::fabs(dz * sc);
             }
             ref.ld_sample[s * 3 + 0] = static_cast<double>(ax);
             ref.ld_sample[s * 3 + 1] = static_cast<double>(ay);

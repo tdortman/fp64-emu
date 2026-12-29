@@ -295,7 +295,7 @@ TEST(DotProductTest, Bfp64WithOutlierWarpFallback) {
             hx[i * 16 + k] = v;
             long double p = static_cast<long double>(v) * static_cast<long double>(hw[k]);
             s += p;
-            sa += std::fabsl(p);
+            sa += std::fabs(p);
         }
         ref_dot[i] = static_cast<double>(s);
         ref_abs[i] = static_cast<double>(sa);
@@ -348,7 +348,7 @@ TEST(DotProductTest, TcFp64MmaS8Dot16) {
             hx[i * 16 + k] = v;
             long double p = static_cast<long double>(v) * static_cast<long double>(hw[k]);
             s += p;
-            sa += std::fabsl(p);
+            sa += std::fabs(p);
         }
         ref_dot[i] = static_cast<double>(s);
         ref_abs[i] = static_cast<double>(sa);
@@ -407,7 +407,7 @@ TEST(DotProductTest, Ozaki2CrtS8Dot64) {
             hx[i * 64 + k] = v;
             long double p = static_cast<long double>(v) * static_cast<long double>(hw[k]);
             s += p;
-            sa += std::fabsl(p);
+            sa += std::fabs(p);
         }
         ref_dot[i] = static_cast<double>(s);
         ref_abs[i] = static_cast<double>(sa);
@@ -806,9 +806,9 @@ TEST(WorkloadTest, NBody) {
             ax += dx * s;
             ay += dy * s;
             az += dz * s;
-            sax += std::fabsl(dx * s);
-            say += std::fabsl(dy * s);
-            saz += std::fabsl(dz * s);
+            sax += std::fabs(dx * s);
+            say += std::fabs(dy * s);
+            saz += std::fabs(dz * s);
         }
         h_ld_ref[i * 3 + 0] = static_cast<double>(ax);
         h_ld_ref[i * 3 + 1] = static_cast<double>(ay);

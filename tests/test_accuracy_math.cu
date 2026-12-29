@@ -572,35 +572,35 @@ TEST(Ufp64MathTest, ExtendedTranscendentalsAccuracyAndSpecials) {
             // up to 2-2.6 ULP on cbrt/sinh/cosh/tanh/erfc.
             check_fn(
                 out1[i].cbrt_v,
-                static_cast<double>(std::cbrtl(static_cast<long double>(x))),
+                static_cast<double>(std::cbrt(static_cast<long double>(x))),
                 x,
                 (p + " cbrt").c_str(),
                 max_ulp
             );
             check_fn(
                 out1[i].sinh_v,
-                static_cast<double>(std::sinhl(static_cast<long double>(x))),
+                static_cast<double>(std::sinh(static_cast<long double>(x))),
                 x,
                 (p + " sinh").c_str(),
                 max_ulp
             );
             check_fn(
                 out1[i].cosh_v,
-                static_cast<double>(std::coshl(static_cast<long double>(x))),
+                static_cast<double>(std::cosh(static_cast<long double>(x))),
                 x,
                 (p + " cosh").c_str(),
                 max_ulp
             );
             check_fn(
                 out1[i].tanh_v,
-                static_cast<double>(std::tanhl(static_cast<long double>(x))),
+                static_cast<double>(std::tanh(static_cast<long double>(x))),
                 x,
                 (p + " tanh").c_str(),
                 max_ulp
             );
             check_fn(
                 out1[i].erfc_v,
-                static_cast<double>(std::erfcl(static_cast<long double>(x))),
+                static_cast<double>(std::erfc(static_cast<long double>(x))),
                 x,
                 (p + " erfc").c_str(),
                 max_ulp
@@ -1147,31 +1147,25 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
     for (int i = 0; i < n; ++i) {
         // High-precision 80-bit long double ground truth (CUDA ::asin/::acosh/::atanh/::erfinv
         // are only 2-4 ULP accurate, whereas our ufp64 implementations are <= 1 ULP!).
-        const auto ld_asin = static_cast<double>(std::asinl(static_cast<long double>(hx_unit[i])));
-        const auto ld_acos = static_cast<double>(std::acosl(static_cast<long double>(hx_unit[i])));
-        const auto ld_asinh =
-            static_cast<double>(std::asinhl(static_cast<long double>(hx_trig[i])));
-        const auto ld_acosh =
-            static_cast<double>(std::acoshl(static_cast<long double>(hx_pos1[i])));
-        const auto ld_atanh =
-            static_cast<double>(std::atanhl(static_cast<long double>(hx_unit[i])));
-        const auto ld_erf = static_cast<double>(std::erfl(static_cast<long double>(hx_trig[i])));
+        const auto ld_asin = static_cast<double>(std::asin(static_cast<long double>(hx_unit[i])));
+        const auto ld_acos = static_cast<double>(std::acos(static_cast<long double>(hx_unit[i])));
+        const auto ld_asinh = static_cast<double>(std::asinh(static_cast<long double>(hx_trig[i])));
+        const auto ld_acosh = static_cast<double>(std::acosh(static_cast<long double>(hx_pos1[i])));
+        const auto ld_atanh = static_cast<double>(std::atanh(static_cast<long double>(hx_unit[i])));
+        const auto ld_erf = static_cast<double>(std::erf(static_cast<long double>(hx_trig[i])));
         const auto ld_lgamma =
-            static_cast<double>(std::lgammal(static_cast<long double>(hx_gam[i])));
+            static_cast<double>(std::lgamma(static_cast<long double>(hx_gam[i])));
         const auto ld_tgamma =
-            static_cast<double>(std::tgammal(static_cast<long double>(hx_gam[i])));
+            static_cast<double>(std::tgamma(static_cast<long double>(hx_gam[i])));
         const long double inv_s2_l = 0.707106781186547524400844362104849039L;
-        const auto ld_normcdf = static_cast<double>(
-            0.5L * std::erfcl(-static_cast<long double>(hx_trig[i]) * inv_s2_l)
-        );
+        const auto ld_normcdf =
+            static_cast<double>(0.5L * std::erfc(-static_cast<long double>(hx_trig[i]) * inv_s2_l));
 
         for (int m = 0; m < 2; ++m) {
             const auto& g = (m == 0) ? h_ufp[i] : h_pure[i];
 #ifdef FP64_EMU_HAVE_MPFR
             auto check_mpfr = [](double got, int fid, double x, const char* name) {
-                const uint64_t ref = fp64_emu_test::mpfr_oracle_36(
-                    fid, std::bit_cast<uint64_t>(x)
-                );
+                const uint64_t ref = fp64_emu_test::mpfr_oracle_36(fid, std::bit_cast<uint64_t>(x));
                 const uint64_t gb = std::bit_cast<uint64_t>(got);
                 ASSERT_TRUE(fp64_emu_test::bits_equal_ieee(gb, ref))
                     << name << "(" << x << "): got=0x" << std::hex << gb << " mpfr=0x" << ref
@@ -1206,8 +1200,8 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             check_ulp(g.erf_v, ld_erf, 1ULL, "erf", hx_trig[i]);
             check_ulp(g.normcdf_v, ld_normcdf, 1ULL, "normcdf", hx_trig[i]);
             if (hx_unit[i] != 0.0) {
-                const auto inv_err = std::fabsl(
-                    std::erfl(static_cast<long double>(g.erfinv_v)) -
+                const auto inv_err = std::fabs(
+                    std::erf(static_cast<long double>(g.erfinv_v)) -
                     static_cast<long double>(hx_unit[i])
                 );
                 ASSERT_LE(inv_err, 4e-16L)
@@ -1338,20 +1332,20 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             if (std::isfinite(ref_d) && ref_d != 0.0) {
                 check_ulp(got, ref_d, 1ULL, name, x);
                 double ulp = std::fabs(std::nextafter(ref_d, ref_d * 2.0) - ref_d);
-                long double dist = std::fabsl(ref_ld - static_cast<long double>(ref_d)) /
+                long double dist = std::fabs(ref_ld - static_cast<long double>(ref_d)) /
                                    static_cast<long double>(ulp);
-                if (std::fabsl(dist - 0.5L) > 1e-3L) {
+                if (std::fabs(dist - 0.5L) > 1e-3L) {
                     check_ulp(got, ref_d, 0ULL, name, x);
                 }
             }
         };
-        const long double ld_exp = std::expl(static_cast<long double>(hx_exp[i]));
-        const long double ld_exp2 = std::exp2l(static_cast<long double>(hx_exp[i]));
-        const long double ld_log = std::logl(static_cast<long double>(hx_pos[i]));
-        const long double ld_log2 = std::log2l(static_cast<long double>(hx_pos[i]));
-        const long double ld_log10 = std::log10l(static_cast<long double>(hx_pos[i]));
-        const long double ld_sin = std::sinl(static_cast<long double>(hx_cr_trig[i]));
-        const long double ld_cos = std::cosl(static_cast<long double>(hx_cr_trig[i]));
+        const long double ld_exp = std::exp(static_cast<long double>(hx_exp[i]));
+        const long double ld_exp2 = std::exp2(static_cast<long double>(hx_exp[i]));
+        const long double ld_log = std::log(static_cast<long double>(hx_pos[i]));
+        const long double ld_log2 = std::log2(static_cast<long double>(hx_pos[i]));
+        const long double ld_log10 = std::log10(static_cast<long double>(hx_pos[i]));
+        const long double ld_sin = std::sin(static_cast<long double>(hx_cr_trig[i]));
+        const long double ld_cos = std::cos(static_cast<long double>(hx_cr_trig[i]));
         const double h_exp = static_cast<double>(cr_exp(ufp64{hx_exp[i]}));
         const double h_exp2 = static_cast<double>(cr_exp2(ufp64{hx_exp[i]}));
         const double h_log = static_cast<double>(cr_log(ufp64{hx_pos[i]}));

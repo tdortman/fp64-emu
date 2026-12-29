@@ -236,7 +236,7 @@ void ref_gemm(
             for (int k = 0; k < K; ++k) {
                 const double bv = b_col[static_cast<std::ptrdiff_t>(k) * b_stride];
                 abs_sum +=
-                    std::fabsl(static_cast<long double>(a_row[k]) * static_cast<long double>(bv));
+                    std::fabs(static_cast<long double>(a_row[k]) * static_cast<long double>(bv));
             }
             const std::size_t idx = static_cast<std::size_t>(i) * N + j;
             double out = exact_dot;
@@ -244,9 +244,9 @@ void ref_gemm(
             if (beta != 0.0) out = std::fma(beta, c_in[idx], out);
             c_ref[idx] = out;
             ab_abs[idx] = static_cast<double>(
-                std::fabsl(static_cast<long double>(alpha)) * abs_sum +
+                std::fabs(static_cast<long double>(alpha)) * abs_sum +
                 (beta != 0.0
-                     ? std::fabsl(
+                     ? std::fabs(
                            static_cast<long double>(beta) * static_cast<long double>(c_in[idx])
                        )
                      : 0.0L)
