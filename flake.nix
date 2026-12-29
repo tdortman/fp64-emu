@@ -148,11 +148,15 @@
             pkgs.stdenv.cc.cc.lib
             pkgs.mpfr
             pkgs.gmp
+            pkgs.xxhash
           ];
 
           nativeBuildInputs = with pkgs; [
             llvmPkgs.clang-tools
             llvmPkgs.clang
+            llvmPkgs.llvm.dev
+            bc
+            wget
             meson
             ninja
             pkg-config
@@ -171,6 +175,7 @@
                 cuda.path
                 pkgs.mpfr.dev
                 pkgs.gmp.dev
+                pkgs.xxhash
               ];
               CUDA_HOME = cuda.path;
               LD_LIBRARY_PATH = "${

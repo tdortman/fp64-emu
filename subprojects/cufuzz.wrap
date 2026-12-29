@@ -1,8 +1,7 @@
 [wrap-git]
 url = https://github.com/NVlabs/cuFuzz.git
-revision = head
+revision = bb3ba27f3dab775738c8f8a9ec9a78969dd95312
 depth = 1
-clone-recursive = true
 patch_directory = cufuzz
 
 [provide]

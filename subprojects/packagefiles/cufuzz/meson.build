@@ -10,7 +10,7 @@ cufuzz_build = custom_target(
     command: [
         bash,
         '-c',
-        'set -euo pipefail; (cd "$1" && GPU_ARCH="$2" ./build.sh); touch "$3"',
+        'set -euo pipefail; ' + '(cd "$1" && ' + 'if [[ ! -f Tools/AFLplusplus/Makefile ]]; then ' + '  git submodule update --init --depth 1 Tools/AFLplusplus; ' + 'fi && ' + 'export CUDA_PATH="${CUDA_PATH:-${CUDA_HOME:-/usr/local/cuda}}" && ' + 'export LIBRARY_PATH="${CUDA_PATH}/lib:${CUDA_PATH}/lib64:/run/opengl-driver/lib:${LIBRARY_PATH:-}" && ' + 'GPU_ARCH="$2" ./build.sh' + '); touch "$3"',
         '--',
         cufuzz_src_dir,
         cufuzz_gpu_arch,
