@@ -163,8 +163,12 @@ if build_benchmarks
     nvbench_main = nvbench_cmake.dependency('nvbench.main')
 endif
 
+fs = import('fs')
 cpp_compiler = meson.get_compiler('cpp')
 cuda_home = run_command('printenv', 'CUDA_HOME', check: false).stdout().strip()
+if cuda_home == '' and fs.is_dir('/usr/local/cuda')
+    cuda_home = '/usr/local/cuda'
+endif
 cublas_search_dirs = cuda_home != '' ? [cuda_home / 'lib', cuda_home / 'lib64'] : []
 cublas_lib = cpp_compiler.find_library(
     'cublas',
