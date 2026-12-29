@@ -70,6 +70,13 @@ cuda_args = [
     '-Xptxas=-v',
 ] + cuda_arch_args
 
+if host_machine.system() == 'linux'
+    # Emit DT_RUNPATH so LD_LIBRARY_PATH (e.g. EasyBuild GCC libstdc++) takes precedence over
+    # /usr/lib64 when driver_library_dir=/usr/lib64.
+    add_project_link_arguments('-Xlinker=--enable-new-dtags', language: 'cuda')
+    add_project_link_arguments('-Wl,--enable-new-dtags', language: 'cpp')
+endif
+
 driver_library_dir = get_option('driver_library_dir')
 cuda_driver_cmake_defines = driver_library_dir == '' ? {} : {
     'CUDA_cuda_driver_LIBRARY': driver_library_dir / 'libcuda.so',
