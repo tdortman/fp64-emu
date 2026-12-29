@@ -1328,6 +1328,59 @@ TEST(Ufp64DirectedRounding, BitExactVsHardwareAllModes) {
         hc.push_back(c);
     }
 
+    // Regression triples exercising directed FMA exact/borrowing boundaries and near-midpoint div.
+    const double one_p_ulp = std::nextafter(1.0, 2.0);
+    const double tiny_sub = std::bit_cast<double>(0x0000000100000000ULL);  // 2^-1042
+    const struct {
+        double a, b, c;
+    } extra_triples[] = {
+        {one_p_ulp, one_p_ulp, -std::ldexp(1.0, -104)},
+        {-one_p_ulp, one_p_ulp, std::ldexp(1.0, -104)},
+        {one_p_ulp, one_p_ulp, -std::ldexp(1.0, -103)},
+        {1.0, tiny_sub, -tiny_sub},
+        {1.0, 2.0 * tiny_sub, -tiny_sub},
+        {-1.0, 2.0 * tiny_sub, tiny_sub},
+        {3.0, 5.0, 7.0},
+        {-3.0, 5.0, -7.0},
+        {1.5, 4.0, -6.0},
+        {3.0, std::ldexp(1.0, -32), 1.0},
+        {-3.0, std::ldexp(1.0, -32), -1.0},
+        {1.0, 1.0, std::ldexp(1.0, -32)},
+        {-1.0, 1.0, -std::ldexp(1.0, -32)},
+        {1.0, 1.0, -std::ldexp(1.0, -32)},
+        {std::ldexp(1.0, 20), 3.0, 1.0},
+        {-std::ldexp(1.0, 20), 3.0, -1.0},
+    };
+    for (const auto& t : extra_triples) {
+        ha.push_back(t.a);
+        hb.push_back(t.b);
+        hc.push_back(t.c);
+    }
+
+    // Modular-inverse near-midpoint division pairs: a / b within < 2^-45 ULP of a midpoint.
+    constexpr uint64_t kMask54 = (1ULL << 54) - 1ULL;
+    for (int i = 0; i < 512; ++i) {
+        const uint64_t B = (1ULL << 52) | (rng() & ((1ULL << 52) - 1ULL)) | 1ULL;
+        uint64_t inv = 1ULL;
+        for (int s = 0; s < 5; ++s) {
+            inv *= 2ULL - B * inv;
+        }
+        const uint64_t r = 1ULL + (rng() % 31ULL);
+        const bool above = (i & 1) != 0;
+        uint64_t Q = ((above ? (0ULL - r) : r) * inv) & kMask54;
+        if (Q < (1ULL << 53)) Q += (1ULL << 53);
+        const unsigned __int128 prod = static_cast<unsigned __int128>(Q) * B;
+        const unsigned __int128 num = above ? (prod + r) : (prod - r);
+        const uint64_t A = static_cast<uint64_t>(num >> 54);
+        const int ea = static_cast<int>(rng() % 200) - 100;
+        const int eb = static_cast<int>(rng() % 200) - 100;
+        const double sa = (i & 2) ? -1.0 : 1.0;
+        const double sb = (i & 4) ? -1.0 : 1.0;
+        ha.push_back(sa * std::ldexp(static_cast<double>(A), ea - 52));
+        hb.push_back(sb * std::ldexp(static_cast<double>(B), eb - 52));
+        hc.push_back(0.0);
+    }
+
     const std::size_t n_sz = ha.size();
     const int n = static_cast<int>(n_sz);
     auto da = cuda::make_buffer<double>(stream, pool, n_sz, cuda::no_init);

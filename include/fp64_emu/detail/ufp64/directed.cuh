@@ -180,7 +180,21 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE U fma_dir(U a, U b, U c) noexcept {
     bool cold = ambiguous || (amt >= 21u) || !(fabsf(r_exp) < 1022.0f) || !(fabsf(p_exp) < kInf) ||
                 !(fabsf(c.exp) < kInf);
     if (FP64_EMU_UNLIKELY(cold)) {
-        r = Fallback::template fma_dir<RM>(a, b, c);
+        // Resolve exact boundaries (g21 == 0) inline when the 96-bit sum has zero truncation
+        // error (common for small-integer / binary-rational operands).
+        if (amt < 21u && fabsf(r_exp) < 1022.0f && fabsf(p_exp) < kInf && fabsf(c.exp) < kInf &&
+            g21 == 0u && (static_cast<uint32_t>(a.m) == 0u || static_cast<uint32_t>(b.m) == 0u) &&
+            n <= 32u && (!swap || x.mid == 0u)) {
+            if ((frac << (amt + 10u)) == 0u) {
+                if constexpr (RM == round_mode::ru) {
+                    r.m -= 0x100LL;
+                } else if constexpr (RM == round_mode::rz) {
+                    if (hi < 0) r.m -= 0x100LL;
+                }
+            }
+        } else {
+            r = Fallback::template fma_dir<RM>(a, b, c);
+        }
     }
     return r;
 }
