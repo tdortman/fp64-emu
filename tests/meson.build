@@ -169,6 +169,20 @@ if have_mpfr
         dependencies: [mpfr_dep, gmp_dep],
         install: false,
     )
+    cufuzz_deps = [fp64_emu_dep, cccl_dep, mpfr_dep, gmp_dep]
+    cufuzz_cuda_args = cuda_args + ['-lineinfo']
+    if cublas_lib.found()
+        cufuzz_deps += [cublas_dep]
+        cufuzz_cuda_args += ['-DFP64_EMU_HAVE_CUBLAS=1']
+    endif
+    fuzz_cufuzz_gpu = executable(
+        'fuzz-cufuzz-gpu',
+        'fuzz_cufuzz_gpu.cu',
+        dependencies: cufuzz_deps,
+        cuda_args: cufuzz_cuda_args,
+        install: false,
+    )
+    test('cufuzz-gpu-smoke', fuzz_cufuzz_gpu, args: ['--self-test'], timeout: 60)
     test(
         'verify-math-rne',
         uv,
