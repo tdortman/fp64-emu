@@ -36,7 +36,7 @@ Literature baselines (`df64.cuh`, `tf72.cuh`, `mesa_float64.cuh`) live in `bench
 
 ## Performance (RTX 5090, CUDA 13.5)
 
-Captured from commit `344c7f1` (`0.6.2`, identical library and benchmark code to `HEAD`) across 3 repeats with varied `Method` axis order (natural, reversed, seeded shuffle), continuous 1 s `nvidia-smi` telemetry (14,912 samples, unlocked clocks, median busy SM clock 2,857 MHz), and zero competing GPU jobs. Every value below is the median over 3 runs (half-range spreads are in [generated_tables.md](benchmarks/results/rtx_5090/generated_tables.md)). See [PROVENANCE.md](benchmarks/results/rtx_5090/PROVENANCE.md) for raw logs, telemetry ranges, IPM stress-test limits, workloads, and competitor error breakdowns.
+Captured from commit `344c7f1` (`0.6.2`) across 3 repeats with varied `Method` axis order (natural, reversed, seeded shuffle), continuous 1 s `nvidia-smi` telemetry (14,912 samples, unlocked clocks, median busy SM clock 2,857 MHz), and zero competing GPU jobs. Every value below is the median over 3 runs (half-range spreads are in [generated_tables.md](benchmarks/results/rtx_5090/generated_tables.md)). See [PROVENANCE.md](benchmarks/results/rtx_5090/PROVENANCE.md) for raw logs, telemetry ranges, IPM stress-test limits, workloads, and competitor error breakdowns.
 
 ### DGEMM (`N = 4096`, median cold GPU ms over 3 runs)
 
