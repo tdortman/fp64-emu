@@ -4,30 +4,30 @@ Estimated boost clock (assuming 128 FFMA/SM/clk): 2.649 GHz
 
 Instruction / Pipe       |       Time |        Throughput | Rate / SM / clk
 --------------------------------------------------------------------------------
-FFMA (FP32 FMA)          |   0.396 ms |   57642.9 Ginst/s |  128.0 inst/SM/clk (@2.65GHz)
-HFMA2 (FP16x2 inst)      |   0.719 ms |   31731.8 Ginst/s |   70.5 inst/SM/clk (@2.65GHz)
-IMAD (INT32 32x32->32)   |   0.719 ms |   31734.2 Ginst/s |   70.5 inst/SM/clk (@2.65GHz)
-IMAD.HI (32x32->hi32)    |   1.474 ms |   15474.8 Ginst/s |   34.4 inst/SM/clk (@2.65GHz)
-IMAD.WIDE (non-hoist)    |   1.444 ms |   15805.7 Ginst/s |   35.1 inst/SM/clk (@2.65GHz)
-IADD.64 (INT64 add)      |   0.736 ms |   30985.2 Ginst/s |   68.8 inst/SM/clk (@2.65GHz)
-mul64hi (64x64->hi64)    |   2.499 ms |    2282.5 Ginst/s |    5.1 inst/SM/clk (@2.65GHz)
-IADD (INT32 add)         |   0.208 ms |  109879.8 Ginst/s |  244.0 inst/SM/clk (@2.65GHz)
-IADD3 (INT32 3-in add)   |   0.733 ms |   31146.7 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
-LOP3 (INT32 logic)       |   0.732 ms |   31151.2 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
-FLO (CLZ b32)            |   2.906 ms |    7853.0 Ginst/s |   17.4 inst/SM/clk (@2.65GHz)
-SHF.R (funnel shift)     |   0.721 ms |   31650.8 Ginst/s |   70.3 inst/SM/clk (@2.65GHz)
-DP4A (4x INT8 dot)       |   0.722 ms |   31606.0 Ginst/s |   70.2 inst/SM/clk (@2.65GHz)
-DFMA (native FP64)       |   1.721 ms |     828.6 Ginst/s |    1.8 inst/SM/clk (@2.65GHz)
-DDIV (native FP64 div)   |   3.217 ms |     110.8 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
-DSQRT (native FP64)      |   3.692 ms |      96.6 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
-MUFU.RCP64H (SFU)        |   0.721 ms |    7910.0 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
-MUFU.RSQ64H (SFU)        |   0.721 ms |    7916.7 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
-MMA.S8 (m16n8k32)        |   0.724 ms |    1007.8 TOP/s   |   0.27 warp-MMA/SM/clk
-MMA.FP8 (m16n8k32)       |   1.441 ms |     506.6 TFLOP/s |   0.14 warp-MMA/SM/clk
+FFMA (FP32 FMA)          |   0.396 ms |   57639.2 Ginst/s |  128.0 inst/SM/clk (@2.65GHz)
+HFMA2 (FP16x2 inst)      |   0.719 ms |   31740.1 Ginst/s |   70.5 inst/SM/clk (@2.65GHz)
+IMAD (INT32 32x32->32)   |   0.718 ms |   31770.8 Ginst/s |   70.6 inst/SM/clk (@2.65GHz)
+IMAD.HI (32x32->hi32)    |   1.467 ms |   15551.8 Ginst/s |   34.5 inst/SM/clk (@2.65GHz)
+IMAD.WIDE (non-hoist)    |   1.443 ms |   15815.6 Ginst/s |   35.1 inst/SM/clk (@2.65GHz)
+IADD.64 (INT64 add)      |   0.734 ms |   31088.7 Ginst/s |   69.0 inst/SM/clk (@2.65GHz)
+mul64hi (64x64->hi64)    |   2.471 ms |    2308.5 Ginst/s |    5.1 inst/SM/clk (@2.65GHz)
+IADD (INT32 add)         |   0.208 ms |  109944.1 Ginst/s |  244.2 inst/SM/clk (@2.65GHz)
+IADD3 (INT32 3-in add)   |   0.732 ms |   31163.7 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
+LOP3 (INT32 logic)       |   0.732 ms |   31152.8 Ginst/s |   69.2 inst/SM/clk (@2.65GHz)
+FLO (CLZ b32)            |   2.899 ms |    7871.4 Ginst/s |   17.5 inst/SM/clk (@2.65GHz)
+SHF.R (funnel shift)     |   0.721 ms |   31661.0 Ginst/s |   70.3 inst/SM/clk (@2.65GHz)
+DP4A (4x INT8 dot)       |   0.721 ms |   31626.8 Ginst/s |   70.2 inst/SM/clk (@2.65GHz)
+DFMA (native FP64)       |   1.720 ms |     829.0 Ginst/s |    1.8 inst/SM/clk (@2.65GHz)
+DDIV (native FP64 div)   |   3.215 ms |     110.9 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
+DSQRT (native FP64)      |   3.689 ms |      96.6 Ginst/s |    0.2 inst/SM/clk (@2.65GHz)
+MUFU.RCP64H (SFU)        |   0.721 ms |    7912.7 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
+MUFU.RSQ64H (SFU)        |   0.720 ms |    7919.7 Ginst/s |   17.6 inst/SM/clk (@2.65GHz)
+MMA.S8 (m16n8k32)        |   0.724 ms |    1008.4 TOP/s   |   0.27 warp-MMA/SM/clk
+MMA.FP8 (m16n8k32)       |   1.441 ms |     506.9 TFLOP/s |   0.14 warp-MMA/SM/clk
 
 --- Concurrent Pipeline Overlap Probes ---
-IMAD(2x) + DFMA(1x)   : measured  1.453 ms | solo IMAD=1.438, solo DFMA=1.721 | sum=3.159, max=1.721
-FFMA(2x) + DFMA(1x)   : measured  1.800 ms | solo FFMA=0.792, solo DFMA=1.721 | sum=2.513, max=1.721
-IMAD(0.5x) + MMA(0.5x): measured  0.460 ms | solo IMAD=0.360, solo MMA =0.362 | sum=0.722, max=0.362
-IMAD(0.5x) + FFMA(.5x): measured  0.599 ms | solo IMAD=0.360, solo FFMA=0.198 | sum=0.557, max=0.360
-IMAD(0.5x) + RCP64H   : measured  0.370 ms | solo IMAD=0.360, solo RCP =0.361 | sum=0.720, max=0.361
+IMAD(2x) + DFMA(1x)   : measured  1.452 ms | solo IMAD=1.436, solo DFMA=1.720 | sum=3.157, max=1.720
+FFMA(2x) + DFMA(1x)   : measured  1.784 ms | solo FFMA=0.792, solo DFMA=1.720 | sum=2.512, max=1.720
+IMAD(0.5x) + MMA(0.5x): measured  0.462 ms | solo IMAD=0.359, solo MMA =0.362 | sum=0.721, max=0.362
+IMAD(0.5x) + FFMA(.5x): measured  0.599 ms | solo IMAD=0.359, solo FFMA=0.198 | sum=0.557, max=0.359
+IMAD(0.5x) + RCP64H   : measured  0.370 ms | solo IMAD=0.359, solo RCP =0.360 | sum=0.720, max=0.360
