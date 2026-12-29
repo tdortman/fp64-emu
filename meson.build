@@ -1,7 +1,7 @@
 project(
     'fp64-emu',
     ['cuda', 'cpp'],
-    version: '0.6.1',
+    version: '0.6.2',
     license: 'BSL-1.0',
     license_files: 'LICENSE',
     meson_version: '>= 1.3.0',
