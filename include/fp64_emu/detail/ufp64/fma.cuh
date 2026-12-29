@@ -7,6 +7,7 @@
 #include <fp64_emu/detail/config.cuh>
 #include <fp64_emu/detail/ptx.cuh>
 #include <fp64_emu/detail/ufp64/add.cuh>
+#include <fp64_emu/detail/ufp64/mul.cuh>
 #include <fp64_emu/detail/ufp64/types.cuh>
 
 namespace fp64_emu::detail::unpacked {
@@ -108,6 +109,22 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE U fma_presplit_fallback(
     float b_exp,
     U c
 ) noexcept {
+    // Handle exact zeros out-of-line so hot loops keep their instruction footprint while skipping
+    // SoftFloat 3e on sparse zeros and k == 0 zero-initialised reductions.
+    const float p_exp = __fadd_rn(a_exp4, b_exp);
+    if (p_exp == -kInf && c.exp == c.exp) {
+        return (c.exp == -kInf)
+                   ? U::from_raw(
+                         (((a1 ^ b1) ^ static_cast<int32_t>(ptx::high_u32(c.m))) < 0) ? kOne : c.m,
+                         -kInf
+                     )
+                   : c;
+    }
+    if (c.exp == -kInf && fabsf(p_exp) < 1016.0f) {
+        return round_product_normal<U>(
+            ptx::mul_exact_presplit(a0, a1, b0, b1), __fsub_rn(p_exp, 4.0f)
+        );
+    }
     U a = U::from_raw(
         (static_cast<int64_t>(a1) << 32) + static_cast<int64_t>(a0), __fsub_rn(a_exp4, 4.0f)
     );

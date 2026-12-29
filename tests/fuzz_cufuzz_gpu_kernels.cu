@@ -163,11 +163,7 @@ __global__ void k_fuzz_core_warp(const CoreLaneIn* in, CoreLaneOut* out) {
             const float a_exp4 = __fadd_rn(a.exp, 4.0f);
             const auto b0 = static_cast<int32_t>(b.m);
             const auto b1 = static_cast<int32_t>((b.m + 0x80000000LL) >> 32);
-            bool cold = false;
-            res = fma_presplit_fast(a0, a1, a_exp4, b0, b1, b.exp, c, cold);
-            if (cold) {
-                res = fma_presplit_fallback(a0, a1, a_exp4, b0, b1, b.exp, c);
-            }
+            res = fma_presplit(a0, a1, a_exp4, b0, b1, b.exp, c);
             break;
         }
     }

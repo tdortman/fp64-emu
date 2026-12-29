@@ -10,6 +10,23 @@
 
 namespace fp64_emu::detail::unpacked {
 
+// Round an exact normal-range product (|e_sum| <= 1020) to binary64 RNE without fallback.
+template <typename U>
+FP64_EMU_NODISCARD FP64_EMU_DEVICE U round_product_normal(ptx::product p, float e_sum) noexcept {
+    uint32_t top_hi = ptx::high_u32(p.top);
+    auto top_lo = static_cast<uint32_t>(p.top);
+    bool big = (top_hi + 0x02000000u) >= 0x04000000u;
+    uint32_t sh = big ? 3u : 4u;
+    uint32_t lo = ptx::funnel_shl(p.mid, top_lo, sh);
+    int64_t m = ptx::pack_i64_lo_hi(lo, ptx::funnel_shl(top_lo, top_hi, sh));
+    float e = big ? __fadd_rn(e_sum, 1.0f) : e_sum;
+    U r = U::from_raw((m + 0x80LL) & ~0xFFLL, e);
+    if (((lo ^ 0x80u) & 0xFFu) == 0u && ((p.mid << sh) | p.low) == 0u) {
+        r.m &= ~0x100LL;
+    }
+    return r;
+}
+
 // Round the exact product p = a.m * b.m to binary64.
 template <typename U, typename Fallback>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE U round_product(ptx::product p, U a, U b) noexcept {

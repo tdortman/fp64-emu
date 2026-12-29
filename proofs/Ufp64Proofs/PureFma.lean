@@ -1174,10 +1174,17 @@ def ufp64FmaExactIntSubnormal (r_hi r_lo : Nat) (stk s_res : Bool) (e_res0 : Int
 def ufp64FmaExactInt (P : Policy) (a b c : Ufp64) : Ufp64 :=
   let fallback := ufp64FromDouble ((Spec.fma P Format.binary64 .nearestEven
     (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1)
+  let zeroFallback :=
+    let p_exp := a.exp.add b.exp
+    if p_exp == .negInf && c.exp != .nan then
+      if c.exp == .negInf then
+        ⟨if ((a.m ^^^ b.m) ^^^ c.m).msb then kUfp64One else c.m, .negInf⟩
+      else c
+    else fallback
   match a.exp, b.exp, c.exp with
   | .finite ea, .finite eb, .finite ec =>
     if !(ea.natAbs < 1022 && eb.natAbs < 1022 && ec.natAbs < 1022) then
-      fallback
+      zeroFallback
     else if ea + eb ≤ -1018 || ea + eb ≥ 1018 then
       fallback
     else
@@ -1215,7 +1222,7 @@ def ufp64FmaExactInt (P : Policy) (a b c : Ufp64) : Ufp64 :=
           else
             let m_u := BitVec.ofNat 64 (top * 256)
             packSignedUfp64 s_res m_u (.finite e_res)
-  | _, _, _ => fallback
+  | _, _, _ => zeroFallback
 
 /-- Exact model of `fma(ufp64, ufp64, ufp64)` without inline exact-tie resolution (`detail/ufp64/fma.cuh`). -/
 def ufp64PureFma (P : Policy) (a b c : Ufp64) (warpCold1 : Bool) : Ufp64 :=
@@ -1767,6 +1774,126 @@ private theorem ufp64FmaExactIntSubnormal_spec
           (m := top) htop_pos htop_lt52 ?_).symm
         rw [hq_emin]; exact hnear.1
 
+private theorem ufp64ToDouble_zero_spec {u : Ufp64} (hv : u.Valid) (he : u.exp = .negInf) :
+    Bits.isFinite (f := Format.binary64) (ufp64ToDouble u) = true ∧
+    (decode (f := Format.binary64) (ufp64ToDouble u)).isZero = true ∧
+    (decode (f := Format.binary64) (ufp64ToDouble u)).rat = 0 ∧
+    (decode (f := Format.binary64) (ufp64ToDouble u)).sign = u.m.msb := by
+  rw [ufp64ToDouble_negInf hv he]
+  refine ⟨by cases u.m.msb <;> decide, by cases u.m.msb <;> decide, ?_,
+    by cases u.m.msb <;> decide⟩
+  unfold Spec.zero
+  have hv0 : (Value.zero u.m.msb : Value Format.binary64).Valid := by
+    cases u.m.msb <;> unfold Value.zero Value.Valid <;> decide
+  rw [decode_encode hv0]; simp [Value.zero, Value.rat, Value.toRat?, Value.sig]
+
+private theorem ufp64ToDouble_finite_sign {u : Ufp64} {e : Int}
+    (hv : u.Valid) (he : u.exp = .finite e) :
+    (decode (f := Format.binary64) (ufp64ToDouble u)).sign = u.m.msb := by
+  have h := (ufp64ToDouble_finite_isFinite hv he).2.2
+  have h2 : (decode (f := Format.binary64) (ufp64ToDouble u)).sign =
+      Bits.sign (f := Format.binary64) (ufp64ToDouble u) := by
+    rw [decode_eq_decodeFields]; unfold decodeFields
+    split
+    · split <;> rfl
+    · rfl
+  rw [h2, h]
+
+private theorem ufp64FmaExactInt_zero_spec (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
+    (ha : a.Valid) (hb : b.Valid) (hc : c.Valid)
+    (hpe : a.exp.add b.exp = .negInf) (hc_nn : c.exp ≠ .nan) :
+    let r := if c.exp == .negInf then
+        ⟨if ((a.m ^^^ b.m) ^^^ c.m).msb then kUfp64One else c.m, .negInf⟩
+      else c
+    r.Valid ∧ bitsEq (ufp64ToDouble r)
+      ((Spec.fma P Format.binary64 .nearestEven
+        (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) := by
+  have hab_fin_zero :
+      Bits.isFinite (f := Format.binary64) (ufp64ToDouble a) = true ∧
+      Bits.isFinite (f := Format.binary64) (ufp64ToDouble b) = true ∧
+      (decode (f := Format.binary64) (ufp64ToDouble a)).rat *
+        (decode (f := Format.binary64) (ufp64ToDouble b)).rat = 0 ∧
+      (decode (f := Format.binary64) (ufp64ToDouble a)).sign = a.m.msb ∧
+      (decode (f := Format.binary64) (ufp64ToDouble b)).sign = b.m.msb := by
+    cases hae : a.exp <;> cases hbe : b.exp <;> rw [hae, hbe] at hpe <;> simp [Exp.add] at hpe
+    · have hfa := ufp64ToDouble_finite_isFinite ha hae
+      have hzb := ufp64ToDouble_zero_spec hb hbe
+      exact ⟨hfa.1, hzb.1, by rw [hzb.2.2.1, Rat.mul_zero],
+             ufp64ToDouble_finite_sign ha hae, hzb.2.2.2⟩
+    · have hza := ufp64ToDouble_zero_spec ha hae
+      have hfb := ufp64ToDouble_finite_isFinite hb hbe
+      exact ⟨hza.1, hfb.1, by rw [hza.2.2.1, Rat.zero_mul], hza.2.2.2,
+             ufp64ToDouble_finite_sign hb hbe⟩
+    · have hza := ufp64ToDouble_zero_spec ha hae
+      have hzb := ufp64ToDouble_zero_spec hb hbe
+      exact ⟨hza.1, hzb.1, by rw [hza.2.2.1, Rat.zero_mul], hza.2.2.2, hzb.2.2.2⟩
+  rcases hab_fin_zero with ⟨ha_fin, hb_fin, hp_zero, ha_sgn, hb_sgn⟩
+  cases hce : c.exp with
+  | nan => exact absurd hce hc_nn
+  | negInf =>
+    have hzc := ufp64ToDouble_zero_spec hc hce
+    have hspec := spec_fma_finite hP ha_fin hb_fin hzc.1
+    have hv_one : Ufp64.Valid ⟨kUfp64One, .negInf⟩ := ⟨by decide, by decide, by decide⟩
+    have hc_eq : (⟨c.m, .negInf⟩ : Ufp64) = c := by cases c; simp only at hce; subst hce; rfl
+    dsimp only; simp only [beq_self_eq_true, ↓reduceIte]
+    refine ⟨?_, Or.inr ?_⟩
+    · split
+      · exact hv_one
+      · rw [hc_eq]; exact hc
+    · rw [hspec]; dsimp only
+      rw [hp_zero, hzc.2.2.1, Rat.add_zero, ite_eq_left rfl, hzc.2.1, ha_sgn, hb_sgn, hzc.2.2.2,
+          BitVec.msb_xor, BitVec.msb_xor]
+      have hone_msb : kUfp64One.msb = false := by decide
+      cases ham : a.m.msb <;> cases hbm : b.m.msb <;> cases hcm : c.m.msb <;>
+        (simp [hc_eq, ufp64ToDouble_negInf hc hce, ufp64ToDouble_negInf hv_one rfl, hcm, hone_msb]; try rfl)
+  | finite ec =>
+    have hfc := ufp64ToDouble_finite_isFinite hc hce
+    have hspec := spec_fma_finite hP ha_fin hb_fin hfc.1
+    have hrat_nz : (decode (f := Format.binary64) (ufp64ToDouble c)).rat ≠ 0 := by
+      rw [ufp64ToDouble_rat hc hce]
+      have hvc := hc; unfold Ufp64.Valid at hvc; rw [hce] at hvc
+      have hm_nz : (c.m.toInt : Rat) ≠ 0 := by
+        intro h; have : c.m.toInt = 0 := by exact_mod_cast h
+        omega
+      have hp_pos := rat_two_pow_pos (ec - 60)
+      intro hm
+      rcases Rat.mul_eq_zero.mp hm with h1 | h2
+      · exact hm_nz h1
+      · rw [h2] at hp_pos; exact Rat.lt_irrefl hp_pos
+    have hne : ¬((Exp.finite ec == Exp.negInf) = true) := by simp
+    dsimp only; rw [ite_eq_right hne]
+    refine ⟨hc, Or.inr ?_⟩
+    rw [hspec]; dsimp only
+    rw [hp_zero, Rat.zero_add, ite_eq_right hrat_nz]
+    exact (Ufp64Proofs.Add.roundBits_exact_bits (ufp64ToDouble c) hfc.1 hfc.2.1).symm
+  | posInf =>
+    have hne : ¬((Exp.posInf == Exp.negInf) = true) := by decide
+    dsimp only; rw [ite_eq_right hne]
+    refine ⟨hc, Or.inr ?_⟩
+    have ha_nn : Bits.isNaN (f := Format.binary64) (ufp64ToDouble a) = false :=
+      Spec.isNaN_of_isFinite ha_fin
+    have hb_nn : Bits.isNaN (f := Format.binary64) (ufp64ToDouble b) = false :=
+      Spec.isNaN_of_isFinite hb_fin
+    have hc_inf := ufp64ToDouble_posInf hc hce
+    have hc_nn' : Bits.isNaN (f := Format.binary64) (ufp64ToDouble c) = false := by
+      rw [hc_inf]; cases c.m.msb <;> decide
+    have ha_ni : (decode (f := Format.binary64) (ufp64ToDouble a)).isInf = false := by
+      unfold Bits.isFinite Value.isFinite at ha_fin; unfold Value.isInf
+      cases h : decode (f := Format.binary64) (ufp64ToDouble a) <;> rw [h] at ha_fin <;> simp at ha_fin ⊢
+    have hb_ni : (decode (f := Format.binary64) (ufp64ToDouble b)).isInf = false := by
+      unfold Bits.isFinite Value.isFinite at hb_fin; unfold Value.isInf
+      cases h : decode (f := Format.binary64) (ufp64ToDouble b) <;> rw [h] at hb_fin <;> simp at hb_fin ⊢
+    have hc_isInf : (decode (f := Format.binary64) (ufp64ToDouble c)).isInf = true := by
+      rw [hc_inf]; cases c.m.msb <;> decide
+    have hc_sgn : (decode (f := Format.binary64) (ufp64ToDouble c)).sign = c.m.msb := by
+      rw [hc_inf]; cases c.m.msb <;> decide
+    unfold Spec.fma Policy.unpack3
+    rw [hP.no_flush_in]; dsimp only
+    rw [hP.nan_lawful.nan3_none _ _ _ ha_nn hb_nn hc_nn']
+    simp only [ha_ni, hb_ni, hc_isInf, hc_sgn, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
+      Bool.and_false]
+    exact hc_inf
+
 private theorem ufp64FmaExactInt_spec (P : Policy) (hP : StdPolicy P) (a b c : Ufp64)
     (ha : a.Valid) (hb : b.Valid) (hc : c.Valid) :
     let r := ufp64FmaExactInt P a b c
@@ -1781,19 +1908,37 @@ private theorem ufp64FmaExactInt_spec (P : Policy) (hP : StdPolicy P) (a b c : U
         ((Spec.fma P Format.binary64 .nearestEven
           (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) :=
     ⟨ufp64FromDouble_valid _, ufp64ToDouble_fromDouble _⟩
+  have hzfb :
+      let zf :=
+        if a.exp.add b.exp == .negInf && c.exp != .nan then
+          if c.exp == .negInf then
+            ⟨if ((a.m ^^^ b.m) ^^^ c.m).msb then kUfp64One else c.m, .negInf⟩
+          else c
+        else ufp64FromDouble ((Spec.fma P Format.binary64 .nearestEven
+          (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1)
+      zf.Valid ∧ bitsEq (ufp64ToDouble zf)
+        ((Spec.fma P Format.binary64 .nearestEven
+          (ufp64ToDouble a) (ufp64ToDouble b) (ufp64ToDouble c)).1) := by
+    dsimp only
+    by_cases hcond : (a.exp.add b.exp == .negInf && c.exp != .nan) = true
+    · rw [ite_eq_left hcond]
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hcond
+      exact ufp64FmaExactInt_zero_spec P hP a b c ha hb hc hcond.1 hcond.2
+    · rw [ite_eq_right hcond]; exact hfb
   cases hae : a.exp with
-  | negInf | posInf | nan => unfold ufp64FmaExactInt; simp [hae, hfb]
+  | negInf | posInf | nan => unfold ufp64FmaExactInt; simpa [hae] using hzfb
   | finite ea =>
   cases hbe : b.exp with
-  | negInf | posInf | nan => unfold ufp64FmaExactInt; simp [hae, hbe, hfb]
+  | negInf | posInf | nan => unfold ufp64FmaExactInt; simpa [hae, hbe] using hzfb
   | finite eb =>
   cases hce : c.exp with
-  | negInf | posInf | nan => unfold ufp64FmaExactInt; simp [hae, hbe, hce, hfb]
+  | negInf | posInf | nan => unfold ufp64FmaExactInt; simpa [hae, hbe, hce] using hzfb
   | finite ec =>
   unfold ufp64FmaExactInt
   simp only [hae, hbe, hce]
   by_cases hrange : !(ea.natAbs < 1022 && eb.natAbs < 1022 && ec.natAbs < 1022)
-  · simp [hrange, hfb]
+  · simp only [hrange, ↓reduceIte]
+    simpa [hae, hbe, hce] using hzfb
   simp only [hrange, Bool.false_eq_true, ↓reduceIte]
   by_cases hper : ea + eb ≤ -1018 || ea + eb ≥ 1018
   · simp [hper, hfb]

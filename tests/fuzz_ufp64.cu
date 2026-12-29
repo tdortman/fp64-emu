@@ -1195,7 +1195,7 @@ __global__ void k_fuzz_ufp64_extended(
         int kind = (it + static_cast<int>(warp_id + round_idx)) % 5;
         double a = 0.0, b = 0.0, c = 0.0;
         if (kind == 0) {
-            // fma_presplit_fast + fma_presplit_fallback against hardware __fma_rn.
+            // fma_presplit (fast path + zero/mul/fallback out-of-line paths) against __fma_rn.
             synth_triple_for_strategy(strategy, kOpFma, rng, lane, a, b, c, dummy_cov);
             ufp64 ua(a), ub(b), uc(c);
             int32_t a0 = static_cast<int32_t>(ua.m);
@@ -1203,11 +1203,7 @@ __global__ void k_fuzz_ufp64_extended(
             float a_exp4 = __fadd_rn(ua.exp, 4.0f);
             int32_t b0 = static_cast<int32_t>(ub.m);
             int32_t b1 = static_cast<int32_t>((ub.m + 0x80000000LL) >> 32);
-            bool cold = false;
-            ufp64 res = fma_presplit_fast(a0, a1, a_exp4, b0, b1, ub.exp, uc, cold);
-            if (cold) {
-                res = fma_presplit_fallback(a0, a1, a_exp4, b0, b1, ub.exp, uc);
-            }
+            ufp64 res = fma_presplit(a0, a1, a_exp4, b0, b1, ub.exp, uc);
             uint32_t inv = check_ufp64_invariant(res);
             double got = static_cast<double>(res);
             double ref = __fma_rn(a, b, c);

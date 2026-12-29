@@ -175,11 +175,8 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE int32_t balanced_hi(int64_t a) noexcept {
     return static_cast<int32_t>(high_u32(a)) + static_cast<int32_t>(low_u32(a) >> 31);
 }
 
-FP64_EMU_NODISCARD FP64_EMU_DEVICE product mul_exact(int64_t a, int64_t b) noexcept {
-    auto a0 = static_cast<int32_t>(a);
-    int32_t a1 = balanced_hi(a);
-    auto b0 = static_cast<int32_t>(b);
-    int32_t b1 = balanced_hi(b);
+FP64_EMU_NODISCARD FP64_EMU_DEVICE product
+mul_exact_presplit(int32_t a0, int32_t a1, int32_t b0, int32_t b1) noexcept {
     int64_t low;
     int64_t mid;
     int64_t top;
@@ -190,6 +187,14 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE product mul_exact(int64_t a, int64_t b) noexc
     top = static_cast<int64_t>(static_cast<int32_t>(mid >> 32));
     asm("mad.wide.s32 %0, %1, %2, %0;" : "+l"(top) : "r"(a1), "r"(b1));
     return {top, static_cast<uint32_t>(mid), static_cast<uint32_t>(low)};
+}
+
+FP64_EMU_NODISCARD FP64_EMU_DEVICE product mul_exact(int64_t a, int64_t b) noexcept {
+    auto a0 = static_cast<int32_t>(a);
+    int32_t a1 = balanced_hi(a);
+    auto b0 = static_cast<int32_t>(b);
+    int32_t b1 = balanced_hi(b);
+    return mul_exact_presplit(a0, a1, b0, b1);
 }
 
 // High 96 bits {top, mid} of the exact product a * b:

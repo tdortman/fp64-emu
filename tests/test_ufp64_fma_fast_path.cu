@@ -43,6 +43,67 @@ struct Triple {
     double a, b, c;
 };
 
+__global__ void k_fma_presplit_poison(
+    const Triple* in,
+    const uint8_t* carry_mask,
+    double* out,
+    uint8_t* valid,
+    int n
+) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    auto maybe_carry = [](ufp64 u, bool carry) {
+        // Exercises |m| == 2^61 carry states (exact power-of-two doubles have |m| == 2^60).
+        if (!carry || !std::isfinite(u.exp)) return u;
+        if (u.m == (1LL << 60)) return ufp64::from_raw(1LL << 61, u.exp - 1.0f);
+        if (u.m == -(1LL << 60)) return ufp64::from_raw(-(1LL << 61), u.exp - 1.0f);
+        return u;
+    };
+    const uint8_t cm = carry_mask[i];
+    ufp64 ua = maybe_carry(ufp64(in[i].a), (cm & 1u) != 0u);
+    ufp64 ub = maybe_carry(ufp64(in[i].b), (cm & 2u) != 0u);
+    ufp64 uc = maybe_carry(ufp64(in[i].c), (cm & 4u) != 0u);
+    int32_t a0 = static_cast<int32_t>(ua.m);
+    int32_t a1 = detail::ptx::balanced_hi(ua.m);
+    int32_t b0 = static_cast<int32_t>(ub.m);
+    int32_t b1 = detail::ptx::balanced_hi(ub.m);
+    ufp64 r = detail::unpacked::fma_presplit<ufp64, PoisonFmaFallback>(
+        a0, a1, __fadd_rn(ua.exp, 4.0f), b0, b1, ub.exp, uc
+    );
+    out[i] = static_cast<double>(r);
+    const uint64_t abs_m =
+        (r.m < 0) ? (0ULL - static_cast<uint64_t>(r.m)) : static_cast<uint64_t>(r.m);
+    bool ok = (abs_m >= (1ULL << 60)) && (abs_m <= (1ULL << 61)) && ((r.m & 0xFFLL) == 0LL);
+    valid[i] = ok ? 1u : 0u;
+}
+
+__global__ void
+k_fma_and_presplit_specials(const double* vals, int nv, unsigned long long* mismatches) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = nv * nv * nv;
+    if (idx >= total) return;
+    double a = vals[idx / (nv * nv)];
+    double b = vals[(idx / nv) % nv];
+    double c = vals[idx % nv];
+    double ref = __fma_rn(a, b, c);
+    uint64_t ref_bits = static_cast<uint64_t>(__double_as_longlong(ref));
+    bool ref_nan = std::isnan(ref);
+
+    ufp64 ua(a), ub(b), uc(c);
+    double r1 = static_cast<double>(fma(ua, ub, uc));
+    int32_t a0 = static_cast<int32_t>(ua.m);
+    int32_t a1 = detail::ptx::balanced_hi(ua.m);
+    int32_t b0 = static_cast<int32_t>(ub.m);
+    int32_t b1 = detail::ptx::balanced_hi(ub.m);
+    double r2 =
+        static_cast<double>(fma_presplit(a0, a1, __fadd_rn(ua.exp, 4.0f), b0, b1, ub.exp, uc));
+    auto match = [&](double got) {
+        if (ref_nan) return std::isnan(got);
+        return static_cast<uint64_t>(__double_as_longlong(got)) == ref_bits;
+    };
+    if (!match(r1) || !match(r2)) atomicAdd(mismatches, 1ULL);
+}
+
 // A hand-written kernel fixes which inputs share a warp: element i is lane i % 32 of warp i / 32.
 __global__ void k_fma_fast_path(const Triple* in, double* out, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -243,6 +304,177 @@ TEST(Ufp64FmaFastPath, ColdLanePoisonsOnlyItself) {
                 << "wrong result in lane " << lane;
         }
     }
+}
+
+// Zero-product and zero-addend inputs resolve in fma_presplit_fallback without calling
+// Fallback::fma (skipping SoftFloat 3e), including |m| == 2^61 carry states and exact ties.
+TEST(Ufp64FmaFastPath, PresplitZeroPathsAvoidFallbackAndMatchIEEE) {
+    const double zeros[] = {0.0, -0.0};
+    const double finites[] = {
+        1.0,
+        -1.0,
+        2.0,
+        -2.0,
+        1.5,
+        -1.5,
+        1.0 + std::ldexp(1.0, -52),
+        1.0 + std::ldexp(1.0, -51),
+        std::ldexp(1.0, -1074),
+        -std::ldexp(1.0, -1022),
+    };
+    const double infs[] = {
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+    };
+
+    std::vector<Triple> cases;
+    std::vector<uint8_t> masks;
+    auto push = [&](double a, double b, double c, uint8_t m) {
+        cases.push_back({a, b, c});
+        masks.push_back(m);
+    };
+
+    // 0 * finite + {+-0, finite, subnormal, +-Inf} (and swapped factor order)
+    for (double z : zeros) {
+        for (double f : finites) {
+            for (double c0 : zeros) {
+                push(z, f, c0, 0);
+                push(f, z, c0, 0);
+            }
+            for (double cf : finites) {
+                push(z, f, cf, 4);
+                push(f, z, cf, 4);
+            }
+            for (double ci : infs) {
+                push(z, f, ci, 0);
+                push(f, z, ci, 0);
+            }
+        }
+        for (double z2 : zeros) {
+            for (double c0 : zeros) push(z, z2, c0, 0);
+        }
+    }
+    // Normal finite * finite + +-0 (exact ties and |m| == 2^61 carry states)
+    for (double a : finites) {
+        if (std::fabs(a) < 1e-100) continue;
+        for (double b : finites) {
+            if (std::fabs(b) < 1e-100) continue;
+            for (double z : zeros) {
+                push(a, b, z, 0);
+                push(a, b, z, 1);
+                push(a, b, z, 2);
+                push(a, b, z, 3);
+            }
+        }
+    }
+
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    const int n = static_cast<int>(cases.size());
+    auto d_in = cuda::make_buffer<Triple>(stream, pool, cases.size(), cuda::no_init);
+    auto d_mask = cuda::make_buffer<uint8_t>(stream, pool, masks.size(), cuda::no_init);
+    auto d_out = cuda::make_buffer<double>(stream, pool, cases.size(), cuda::no_init);
+    auto d_valid = cuda::make_buffer<uint8_t>(stream, pool, cases.size(), cuda::no_init);
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const Triple>{cases},
+        cuda::std::span<Triple>{d_in.data(), d_in.size()}
+    );
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const uint8_t>{masks},
+        cuda::std::span<uint8_t>{d_mask.data(), d_mask.size()}
+    );
+    cuda::launch(
+        stream,
+        cuda::distribute<kBlockSize>(n),
+        k_fma_presplit_poison,
+        d_in.data(),
+        d_mask.data(),
+        d_out.data(),
+        d_valid.data(),
+        n
+    );
+    std::vector<double> out(cases.size());
+    std::vector<uint8_t> valid(cases.size());
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const double>{d_out.data(), d_out.size()},
+        cuda::std::span<double>{out}
+    );
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const uint8_t>{d_valid.data(), d_valid.size()},
+        cuda::std::span<uint8_t>{valid}
+    );
+    stream.sync();
+
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        const double ref = std::fma(cases[i].a, cases[i].b, cases[i].c);
+        ASSERT_EQ(valid[i], 1u) << "invalid ufp64 at case " << i;
+        ASSERT_FALSE(std::isnan(out[i]))
+            << "unexpected Fallback::fma call at case " << i << ": fma(" << cases[i].a << ", "
+            << cases[i].b << ", " << cases[i].c << ")";
+        EXPECT_EQ(std::bit_cast<uint64_t>(out[i]), std::bit_cast<uint64_t>(ref))
+            << "mismatch at case " << i << ": fma(" << cases[i].a << ", " << cases[i].b << ", "
+            << cases[i].c << ")";
+    }
+}
+
+// Exhaustive 18^3 special-value sweep covering signed zeros, subnormals, overflow, underflow, Inf,
+// and NaN for both shipped fma and fma_presplit.
+TEST(Ufp64FmaFastPath, SpecialsSweepExact) {
+    const std::vector<double> vals = {
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1.5,
+        -1.5,
+        1.0 + std::ldexp(1.0, -52),
+        -(1.0 + std::ldexp(1.0, -52)),
+        std::ldexp(1.0, -1074),
+        -std::ldexp(1.0, -1074),
+        std::ldexp(1.0, -1022),
+        -std::ldexp(1.0, -1022),
+        std::ldexp(1.0, -600),
+        -std::ldexp(1.0, -600),
+        std::ldexp(1.0, 600),
+        -std::ldexp(1.0, 600),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+    };
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_vals = cuda::make_buffer<double>(stream, pool, vals.size(), cuda::no_init);
+    auto d_mism = cuda::make_buffer<unsigned long long>(stream, pool, 1, cuda::no_init);
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const double>{vals},
+        cuda::std::span<double>{d_vals.data(), d_vals.size()}
+    );
+    cuda::fill_bytes(stream, cuda::std::span<unsigned long long>{d_mism.data(), 1}, 0);
+    const int nv = static_cast<int>(vals.size());
+    const int total = nv * nv * nv;
+    cuda::launch(
+        stream,
+        cuda::distribute<kBlockSize>(total),
+        k_fma_and_presplit_specials,
+        d_vals.data(),
+        nv,
+        d_mism.data()
+    );
+    unsigned long long mism = 1;
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const unsigned long long>{d_mism.data(), 1},
+        cuda::std::span<unsigned long long>{&mism, 1}
+    );
+    stream.sync();
+    EXPECT_EQ(mism, 0ULL);
 }
 
 }  // namespace

@@ -42,6 +42,13 @@ struct range_only_pure_add_fallback {
 // so ptxas does not union SoftFloat live ranges with this path or caller loops.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64 fma_exact_int(ufp64 a, ufp64 b, ufp64 c) noexcept {
     if (!(fabsf(a.exp) < 1022.0f && fabsf(b.exp) < 1022.0f && fabsf(c.exp) < 1022.0f)) {
+        // Resolve exact 0 * finite + non-NaN without calling SoftFloat 3e.
+        const float p_exp = __fadd_rn(a.exp, b.exp);
+        if (p_exp == -kInf && c.exp == c.exp) {
+            return (c.exp == -kInf)
+                       ? ufp64::from_raw((((a.m ^ b.m) ^ c.m) < 0LL) ? kOne : c.m, -kInf)
+                       : c;
+        }
         return pure_fma_sf(a, b, c);
     }
 
