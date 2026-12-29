@@ -51,7 +51,7 @@ Inspected compiled `sm_120` cubins with `cuobjdump --dump-sass`:
 
 - **Lean toolchain:** `leanprover/lean4:v4.38.0-rc2` (`commit f0762daa887268d43a6198ba4c4eed7f8e3ad59b`)
 - **IEEE-754 specification library:** `kim-em/lean-hardware-float` pinned at `c992de6c0d284a4b2f92db44bb7b18af6cf3260b` (`v4.38.0-rc2-patch1`)
-- **Modules:** `Ptx`, `Spec`, `Mul`, `Add`, `Fma`, `PureFma`, `DivSqrt`, `Sqrt`, `Chain`, `Cmp`, `Round`, `Cvt`, and `Directed` (`13` modules, `94` audited theorems, `0` `sorry`, `0` custom axioms)
+- **Modules:** `Ptx`, `Spec`, `Mul`, `Add`, `Fma`, `PureFma`, `DivSqrt`, `Sqrt`, `Chain`, `Cmp`, `Round`, `Cvt`, and `Directed` (`13` modules, `100` audited theorems including `33` validity lemmas and `ufp64PureFmaShipped`; `81` of `100` depend on Lean's native `bv_decide` axioms, `0` `sorry`, `0` custom axioms)
 - **Rebuild proofs, audit axioms, and verify GPU vectors:** `nix develop -c ./proofs/verify.sh` (`26,520` vectors verified, `5,356` live `sm_120` MUFU seeds checked, `256` unpacked chains checked)
 
 Note: Post-optimization RTX 5090 captures live in `benchmarks/results/rtx_5090/`. The locked-2400 MHz RTX 5070 Ti files above remain untouched because locking clocks requires interactive `sudo` authentication.

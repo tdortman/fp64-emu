@@ -99,3 +99,9 @@ meson test -C build
 nix develop -c ./proofs/verify.sh
 ./scripts/run_benchmarks_with_telemetry.sh benchmarks/results/rtx_5090
 ```
+
+## Related work
+
+- **Scalar GPU FP64 emulation and dual-pipe execution.** NVIDIA CCCL [`<cuda/fpemu>`](https://nvidia.github.io/cccl/unstable/libcudacxx/extended_api/fp/fpemu.html) documents packed bit-exact FP64 emulation and non-bit-exact 62-bit unpacked modes, and notes concurrent native-plus-emulated range splitting as an unimplemented direction. Hatayama et al. ([arXiv:2611.09651](https://arxiv.org/abs/2611.09651)) study concurrent use of FP32 and FP64 units on Blackwell GPUs for WENO reconstruction.
+- **Ozaki-scheme DGEMM on low-precision matrix engines.** Rostovskis and Platonenko ([arXiv:2610.26945](https://arxiv.org/abs/2610.26945)) implement Ozaki-II DGEMM/ZGEMM on INT8 matrix engines (Intel Xe2) with correct rounding for well-scaled inputs. Mazumder, Calotoiu, and Hoefler ([arXiv:2609.37693](https://arxiv.org/abs/2609.37693)) formulate Ozaki-II across Blackwell INT8, FP8, FP6, and FP4 Tensor Cores. Mukunoki ([arXiv:2508.00441](https://arxiv.org/abs/2508.00441)), Uchino, Ozaki, and Imamura ([arXiv:2603.10634](https://arxiv.org/abs/2603.10634)), and Hayashi et al. ([arXiv:2608.06812](https://arxiv.org/abs/2608.06812)) develop FP8 and FP4 Ozaki DGEMM without FP64 arithmetic. Demmel et al. ([arXiv:2609.12307](https://arxiv.org/abs/2609.12307)) define the Grade-A componentwise DGEMM accuracy test cases (`2b` and `2c`) used in `bench_dgemm.cu`.
+- **Correctly rounded elementary functions.** [CORE-MATH](https://core-math.gitlabpages.inria.fr/) provides correctly rounded IEEE-754 elementary functions for CPUs, and Anderson et al. ([arXiv:2605.15547](https://arxiv.org/abs/2605.15547)) evaluate correctly rounded vector math functions across CPU SIMD and GPU targets.
