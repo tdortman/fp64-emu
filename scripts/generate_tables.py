@@ -11,6 +11,7 @@ and bench_ipm, supporting both single-run files (<stem>.md) and repeated runs
 (runs/<stem>.run*.md) with median and half-range spread aggregation.
 """
 
+import itertools
 import math
 import re
 import statistics
@@ -55,22 +56,31 @@ def parse_markdown_tables(path: Path) -> dict[str, list[dict[str, str]]]:
     sections: dict[str, list[dict[str, str]]] = {}
     current_section = "default"
     headers: list[str] = []
+    header_raw = ""
     for raw in path.read_text().splitlines():
         line = raw.strip()
         if line.startswith("## "):
             current_section = line[3:].strip()
             headers = []
+            header_raw = ""
             continue
         if not line.startswith("|"):
             headers = []
+            header_raw = ""
             continue
         inner = line[1:-1] if line.endswith("|") else line[1:]
         cells = [cell.strip() for cell in inner.split("|")]
         if not headers:
             headers = cells
+            header_raw = line
             sections.setdefault(current_section, [])
             continue
         if all(re.fullmatch(r"[-: ]*", cell) for cell in cells):
+            if len(cells) < len(headers) and len(header_raw) == len(line):
+                pipes = [i for i, ch in enumerate(line) if ch == "|"]
+                headers = [
+                    header_raw[a + 1 : b].strip() for a, b in itertools.pairwise(pipes)
+                ]
             continue
         if len(cells) >= len(headers):
             row = {headers[i]: cells[i] for i in range(len(headers))}
