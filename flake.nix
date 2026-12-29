@@ -1,5 +1,5 @@
 {
-  description = "High-throughput non-matrix FP64 emulation for sm_120";
+  description = "High-throughput FP64 emulation for NVIDIA GPUs (sm_80+)";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";

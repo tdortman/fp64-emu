@@ -12,9 +12,55 @@ project(
     ],
 )
 
-cuda_arch_args = [
-    '-gencode=arch=compute_120,code=sm_120',
-]
+raw_cuda_archs = get_option('gpu_archs')
+if raw_cuda_archs.length() == 0
+    env_cuda_archs = run_command('printenv', 'CUDAARCHS', check: false).stdout().strip()
+    if env_cuda_archs != '' and env_cuda_archs != 'native'
+        raw_cuda_archs = env_cuda_archs.replace(';', ',').split(',')
+    endif
+endif
+if raw_cuda_archs.length() == 0
+    nvidia_smi = find_program('nvidia-smi', required: false)
+    if nvidia_smi.found()
+        cap_res = run_command(
+            nvidia_smi,
+            '--query-gpu=compute_cap',
+            '--format=csv,noheader',
+            check: false,
+        )
+        if cap_res.returncode() == 0
+            foreach line : cap_res.stdout().strip().split('\n')
+                cap = line.strip().replace('.', '')
+                if cap != '' and cap.to_int() >= 80 and cap not in raw_cuda_archs
+                    raw_cuda_archs += [cap]
+                endif
+            endforeach
+        endif
+    endif
+endif
+if raw_cuda_archs.length() == 0
+    raw_cuda_archs = ['80', '86', '89', '90', '100', '120']
+endif
+
+cuda_archs = []
+cuda_arch_args = []
+foreach raw_arch : raw_cuda_archs
+    arch = raw_arch.strip().replace('sm_', '').replace('compute_', '')
+    if arch == ''
+        continue
+    endif
+    if arch.to_int() < 80
+        error('fp64-emu requires compute capability sm_80 or newer, got sm_' + arch)
+    endif
+    if arch not in cuda_archs
+        cuda_archs += [arch]
+        cuda_arch_args += ['-gencode=arch=compute_' + arch + ',code=sm_' + arch]
+    endif
+endforeach
+if cuda_archs.length() == 0
+    error('gpu_archs resolved to an empty list')
+endif
+message('CUDA target architectures: ' + ', '.join(cuda_archs))
 
 cuda_args = [
     '-std=c++20',
@@ -119,7 +165,7 @@ pkgconfig = import('pkgconfig')
 pkgconfig.generate(
     name: 'fp64-emu',
     filebase: 'fp64-emu',
-    description: 'Header-only high-throughput FP64 emulation for NVIDIA Blackwell (sm_120)',
+    description: 'Header-only high-throughput FP64 emulation for NVIDIA GPUs (sm_80+)',
 )
 
 build_benchmarks = get_option('benchmarks').enabled()
@@ -128,7 +174,11 @@ build_cufuzz = get_option('cufuzz').enabled()
 
 cufuzz_dir = ''
 if build_cufuzz
-    cufuzz_sub = subproject('cufuzz', required: true)
+    cufuzz_sub = subproject(
+        'cufuzz',
+        required: true,
+        default_options: {'cufuzz_gpu_arch': 'sm_' + cuda_archs[0]},
+    )
     cufuzz_dep = cufuzz_sub.get_variable('cufuzz_dep')
     cufuzz_dir = cufuzz_dep.get_variable('cufuzz_dir')
 endif
@@ -146,6 +196,7 @@ if build_benchmarks
     nvbench_opts.add_cmake_defines(
         {
             'CMAKE_CXX_STANDARD': '20',
+            'CMAKE_CUDA_ARCHITECTURES': ';'.join(cuda_archs),
             'CCCL_DIR': meson.project_source_root() / 'subprojects/cccl/lib/cmake/cccl',
             'CMAKE_PROJECT_NVBench_INCLUDE': meson.project_source_root() / 'subprojects/packagefiles/nvbench/cccl.cmake',
             'CPM_nlohmann_json_SOURCE': meson.project_source_root() / 'subprojects/nlohmann_json-3.12.0',

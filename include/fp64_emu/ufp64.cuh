@@ -21,8 +21,8 @@
 #include <fp64_emu/detail/ufp64/types.cuh>
 #include <fp64_emu/detail/ufp64/warp.cuh>
 
-// uFP64: Unpacked binary64 for sm_120, bit-identical to IEEE-754 binary64 (round to nearest even)
-// with zero hardware FP64 instructions.
+// uFP64: Unpacked binary64 for NVIDIA GPUs (sm_80+), bit-identical to IEEE-754 binary64 (round to
+// nearest even) with zero hardware FP64 instructions.
 //
 // Every operation except rsqrt returns the bits the FP64 instruction would, NaN payloads aside, so
 // chains of unpacked operations match native chains, including subnormals and overflow.

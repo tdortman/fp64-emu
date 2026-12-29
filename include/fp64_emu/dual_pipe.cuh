@@ -224,7 +224,7 @@ class runner {
                 native_blocks_per_sm
             );
         }
-        // Warp register allocation granularity on Blackwell (sm_120) is 8 regs/thread.
+        // Warp register allocation granularity on sm_80+ is 8 regs/thread (256 regs/warp).
         auto align8 = [](int r) {
             return ((r + 7) / 8) * 8;
         };
@@ -239,7 +239,7 @@ class runner {
             cuda::device_attributes::max_shared_memory_per_multiprocessor(device_)
         );
 
-        // Model per-SMSP register file partitioning (4 partitions/SM on sm_120) so high-register
+        // Model per-SMSP register file partitioning (4 partitions/SM on sm_80+) so high-register
         // 1-warp CTAs do not over-subscribe individual SMSPs and serialize the second stream.
         constexpr int kSmspCount = 4;
         const int smsp_regs = sm_regs / kSmspCount;

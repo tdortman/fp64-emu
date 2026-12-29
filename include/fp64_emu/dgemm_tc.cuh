@@ -1,7 +1,7 @@
 #ifndef FP64_EMU_DGEMM_TC_CUH
 #define FP64_EMU_DGEMM_TC_CUH
 
-// Exact Banded Tensor-Core + uFP64 DGEMM for Blackwell (sm_120).
+// Exact Banded Tensor-Core + uFP64 DGEMM for NVIDIA GPUs (sm_80+).
 //
 // Provides 100% bit-reproducible, zero-FP64-SASS exact Tensor-Core DGEMM entry points:
 //

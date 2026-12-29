@@ -1,4 +1,11 @@
 option(
+    'gpu_archs',
+    type: 'array',
+    value: [],
+    description: 'Target CUDA SM architectures (e.g. 80,86,89,90,120); empty reads CUDAARCHS, probes local GPUs, or defaults to 80,86,89,90,100,120',
+)
+
+option(
     'driver_library_dir',
     type: 'string',
     value: '/run/opengl-driver/lib',

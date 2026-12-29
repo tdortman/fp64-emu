@@ -10,7 +10,7 @@
 #include <exception>
 #include <string>
 
-// Microarchitecture throughput & concurrency probe for sm_120 (Blackwell).
+// Microarchitecture throughput & concurrency probe (sm_80+).
 // Each kernel executes ITERS unrolled iterations across 8 independent accumulators
 // per thread to saturate throughput and hide 4-cycle ALU / MMA latencies.
 
@@ -383,6 +383,7 @@ __global__ void k_mma_s8(int32_t* out, uint32_t a0, uint32_t b0) {
 }
 
 __global__ void k_mma_fp8(float* out, uint32_t a0, uint32_t b0) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 890
     uint32_t a1 = a0, a2 = a0, a3 = a0, b1 = b0;
     float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
     float e0 = 0.0f, e1 = 0.0f, e2 = 0.0f, e3 = 0.0f;
@@ -403,6 +404,11 @@ __global__ void k_mma_fp8(float* out, uint32_t a0, uint32_t b0) {
         );
     }
     out[blockIdx.x * blockDim.x + threadIdx.x] = d0 + d1 + d2 + d3 + e0 + e1 + e2 + e3;
+#else
+    (void)a0;
+    (void)b0;
+    out[blockIdx.x * blockDim.x + threadIdx.x] = 0.0f;
+#endif
 }
 
 // Concurrency probe: 1 DFMA per 16 IMADs (overlapped time approaches max rather than sum).
@@ -451,7 +457,7 @@ __global__ void k_overlap_imad_mma(int32_t* out, uint32_t a, uint32_t b) {
         d0 ^ d1 ^ d2 ^ d3 ^ static_cast<int32_t>(c0 ^ c1 ^ c2 ^ c3);
 }
 
-// Concurrency test: IMAD + FFMA (test unified pipe contention on sm_120)
+// Concurrency test: IMAD + FFMA (test unified pipe contention)
 __global__ void k_overlap_imad_ffma(float* out, uint32_t a, uint32_t b, float fa, float fb) {
     uint32_t c0 = threadIdx.x + 1u, c1 = c0 + 1u, c2 = c0 + 2u, c3 = c0 + 3u;
     float f0 = threadIdx.x * 0.001f + 1.0f, f1 = f0 + 1.0f, f2 = f0 + 2.0f, f3 = f0 + 3.0f;
@@ -508,6 +514,9 @@ int main() try {
     cuda::stream stream{dev};
     auto pool = cuda::device_default_memory_pool(dev);
 
+    const int cc_major = dev.attribute(cuda::device_attributes::compute_capability_major);
+    const int cc_minor = dev.attribute(cuda::device_attributes::compute_capability_minor);
+    const int cc = cc_major * 10 + cc_minor;
     const int sm_count = dev.attribute(cuda::device_attributes::multiprocessor_count);
     const int clock_khz = dev.attribute(cuda::device_attributes::clock_rate);
     const double clock_ghz = clock_khz * 1e-6;
@@ -516,9 +525,12 @@ int main() try {
 
     const auto dev_name = dev.name();
     std::printf(
-        "Device: %.*s | SMs: %d | Nominal Clock: %.3f GHz | Grid: %d x %d (%zu threads)\n\n",
+        "Device: %.*s (sm_%d%d) | SMs: %d | Nominal Clock: %.3f GHz | Grid: %d x %d (%zu "
+        "threads)\n\n",
         static_cast<int>(dev_name.size()),
         dev_name.data(),
+        cc_major,
+        cc_minor,
         sm_count,
         clock_ghz,
         num_blocks,
@@ -561,12 +573,17 @@ int main() try {
 
     const double inst_8 = static_cast<double>(n_threads) * kIters * 8.0;
 
-    // Measure FFMA first to infer actual boost clock (sm_120 = 128 FFMA / SM / cycle)
+    // Measure FFMA first to infer actual boost clock (64 on sm_80/GA100; 128 on sm_86+).
+    const double ffma_per_sm_clk = (cc <= 80) ? 64.0 : 128.0;
     double ms_ffma =
         time_ms(stream, [&]() { cuda::launch(stream, cfg, k_ffma, f_buf.data(), 1.0001f, 0.5f); });
     double ginst_ffma = inst_8 / (ms_ffma * 1e6);
-    double est_boost_ghz = ginst_ffma / (sm_count * 128.0);
-    std::printf("Estimated boost clock (assuming 128 FFMA/SM/clk): %.3f GHz\n\n", est_boost_ghz);
+    double est_boost_ghz = ginst_ffma / (sm_count * ffma_per_sm_clk);
+    std::printf(
+        "Estimated boost clock (assuming %.0f FFMA/SM/clk): %.3f GHz\n\n",
+        ffma_per_sm_clk,
+        est_boost_ghz
+    );
     std::printf(
         "%-24s | %10s | %17s | %s\n", "Instruction / Pipe", "Time", "Throughput", "Rate / SM / clk"
     );
@@ -670,17 +687,21 @@ int main() try {
         (warp_mma_insts / (ms_mma_s8 * 1e6)) / (sm_count * est_boost_ghz)
     );
 
-    double ms_mma_fp8 = time_ms(stream, [&]() {
-        cuda::launch(stream, cfg, k_mma_fp8, f_buf.data(), 0x38383838u, 0x38383838u);
-    });
-    double mma_fp8_tflops = (warp_mma_insts * 16.0 * 8.0 * 32.0 * 2.0) / (ms_mma_fp8 * 1e9);
-    std::printf(
-        "%-24s | %7.3f ms | %9.1f TFLOP/s | %6.2f warp-MMA/SM/clk\n",
-        "MMA.FP8 (m16n8k32)",
-        ms_mma_fp8,
-        mma_fp8_tflops,
-        (warp_mma_insts / (ms_mma_fp8 * 1e6)) / (sm_count * est_boost_ghz)
-    );
+    if (cc >= 89) {
+        double ms_mma_fp8 = time_ms(stream, [&]() {
+            cuda::launch(stream, cfg, k_mma_fp8, f_buf.data(), 0x38383838u, 0x38383838u);
+        });
+        double mma_fp8_tflops = (warp_mma_insts * 16.0 * 8.0 * 32.0 * 2.0) / (ms_mma_fp8 * 1e9);
+        std::printf(
+            "%-24s | %7.3f ms | %9.1f TFLOP/s | %6.2f warp-MMA/SM/clk\n",
+            "MMA.FP8 (m16n8k32)",
+            ms_mma_fp8,
+            mma_fp8_tflops,
+            (warp_mma_insts / (ms_mma_fp8 * 1e6)) / (sm_count * est_boost_ghz)
+        );
+    } else {
+        std::printf("%-24s | skipped (requires sm_89+)\n", "MMA.FP8 (m16n8k32)");
+    }
 
     std::printf("\n--- Concurrent Pipeline Overlap Probes ---\n");
     // Expected isolated times for overlap kernels:

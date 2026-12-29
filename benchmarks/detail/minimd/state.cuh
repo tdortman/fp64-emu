@@ -38,9 +38,14 @@ __host__ __device__ __forceinline__ Pos4 make_pos4(double x, double y, double z,
 
 __device__ __forceinline__ Pos4 ldg_pos4(const Pos4* __restrict__ p) {
     uint64_t a, b, c, d;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
     asm("ld.global.nc.v4.b64 {%0, %1, %2, %3}, [%4];"
         : "=l"(a), "=l"(b), "=l"(c), "=l"(d)
         : "l"(p));
+#else
+    asm("ld.global.nc.v2.b64 {%0, %1}, [%2];" : "=l"(a), "=l"(b) : "l"(p));
+    asm("ld.global.nc.v2.b64 {%0, %1}, [%2 + 16];" : "=l"(c), "=l"(d) : "l"(p));
+#endif
     return Pos4{
         __longlong_as_double(static_cast<long long>(a)),
         __longlong_as_double(static_cast<long long>(b)),

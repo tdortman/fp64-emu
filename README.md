@@ -1,10 +1,10 @@
 # fp64-emu
 
-Header-only C++20 bit-exact FP64 emulation for NVIDIA Blackwell (`sm_120`, CUDA 13+, library licensed under BSL-1.0; the `miniMD` benchmark under `benchmarks/` is a modified port of Mantevo `miniMD` licensed under LGPL-3.0-or-later, see `LICENSES/`). Core arithmetic, atomics, complex, and math headers emit zero FP64 SASS and have no third-party dependency. `dual_pipe.cuh`, `dgemm.cuh`, and `dgemm_tc.cuh` use CCCL Runtime and CUB via pinned `cccl_dep` in Meson.
+Header-only C++20 bit-exact FP64 emulation for NVIDIA GPUs (`sm_80+`, CUDA 13+, library licensed under BSL-1.0; the `miniMD` benchmark under `benchmarks/` is a modified port of Mantevo `miniMD` licensed under LGPL-3.0-or-later, see `LICENSES/`). Core arithmetic, atomics, complex, and math headers emit zero FP64 SASS and have no third-party dependency. `dual_pipe.cuh`, `dgemm.cuh`, and `dgemm_tc.cuh` use CCCL Runtime and CUB via pinned `cccl_dep` in Meson.
 
 ## Quick start
 
-Compile with `-Iinclude -std=c++20 -O3 -arch=sm_120`, unpack `double` once at loop entry, and cast back on store.
+Compile with `-Iinclude -std=c++20 -O3 -arch=sm_86` (or `-arch=sm_120` / `-arch=native`), unpack `double` once at loop entry, and cast back on store.
 
 ```cpp
 #include <fp64_emu/fp64_emu.cuh>
@@ -112,7 +112,7 @@ Bit-exact rows produce bit-identical output to native FP64; the rightmost column
 
 ```bash
 nix develop # or install Meson, Ninja, CMake, GCC, CUDA 13+, uv manually
-meson setup build -Dbuildtype=release
+meson setup build -Dbuildtype=release # probes local GPU, or pass -Dgpu_archs=86 or 80,86,89,90,120
 meson compile -C build
 meson test -C build
 nix develop -c ./proofs/verify.sh
