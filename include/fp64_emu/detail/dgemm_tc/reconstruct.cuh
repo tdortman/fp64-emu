@@ -108,9 +108,35 @@ FP64_EMU_DEVICE_NOINLINE void accumulate_inline_outliers(
     }
 }
 
+FP64_EMU_DEVICE void store_interval_cell(
+    double* __restrict__ C_lo,
+    double* __restrict__ C_hi,
+    int64_t out_idx,
+    int64_t i,
+    int64_t j,
+    int N,
+    bool sym_out,
+    double lo_v,
+    double hi_v
+) noexcept {
+    if (C_lo != nullptr) {
+        C_lo[out_idx] = lo_v;
+        if (sym_out && i != j) C_lo[j * static_cast<int64_t>(N) + i] = lo_v;
+    }
+    if (C_hi != nullptr) {
+        C_hi[out_idx] = hi_v;
+        if (sym_out && i != j) C_hi[j * static_cast<int64_t>(N) + i] = hi_v;
+    }
+}
+
 // --- Stage 4: Reconstruct exact 148-bit CRT strip, fuse fast inline outlier residual, and
 // write C directly on last_band when row/col outlier counts fit in kInlineOutlierCapacity ---
-template <bool TransB, bool FinalizeDirect, bool ExactMode>
+template <
+    bool TransB,
+    bool FinalizeDirect,
+    bool ExactMode,
+    bool IntervalOut = false,
+    bool SoundInterval = false>
 __global__ void crt_reconstruct_accumulate_kernel(
     const int32_t* __restrict__ C_s32,
     int64_t stride_c,
@@ -139,6 +165,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
     int* __restrict__ flag_cnt,
     int64_t* __restrict__ flag_cells,
     double* __restrict__ C,
+    double* __restrict__ C_hi,
     double alpha,
     bool has_alpha,
     double beta,
@@ -169,16 +196,22 @@ __global__ void crt_reconstruct_accumulate_kernel(
 
     if constexpr (FinalizeDirect) {
         if (first_band && row_cnt == 0 && col_cnt == 0) {
-            double out_val = pack_u148_to_double_rne(c0, c1, c2, c_neg, exp_scale);
-            if (has_alpha || has_beta) {
-                ufp64 v{out_val};
-                if (has_alpha) v = mul(v, ufp64{alpha});
-                if (has_beta) v = fma(ufp64{beta}, ufp64{C[out_idx]}, v);
-                out_val = static_cast<double>(v);
-            }
-            C[out_idx] = out_val;
-            if (sym_out && i != j) {
-                C[static_cast<int64_t>(j) * static_cast<int64_t>(N) + i] = out_val;
+            if constexpr (IntervalOut) {
+                double lo_v = 0.0, hi_v = 0.0;
+                pack_u148_to_double_rd_ru(c0, c1, c2, c_neg, exp_scale, lo_v, hi_v);
+                store_interval_cell(C, C_hi, out_idx, i, j, N, sym_out, lo_v, hi_v);
+            } else {
+                double out_val = pack_u148_to_double_rne(c0, c1, c2, c_neg, exp_scale);
+                if (has_alpha || has_beta) {
+                    ufp64 v{out_val};
+                    if (has_alpha) v = mul(v, ufp64{alpha});
+                    if (has_beta) v = fma(ufp64{beta}, ufp64{C[out_idx]}, v);
+                    out_val = static_cast<double>(v);
+                }
+                C[out_idx] = out_val;
+                if (sym_out && i != j) {
+                    C[static_cast<int64_t>(j) * static_cast<int64_t>(N) + i] = out_val;
+                }
             }
             return;
         }
@@ -204,8 +237,8 @@ __global__ void crt_reconstruct_accumulate_kernel(
         two_sum_pure(s, new_lo, hi, lo);
         if constexpr (ExactMode) {
             cell_err = add_err_bound_up(cell_err_buf[out_idx], band_err);
-            if (!(prev_hi.exp < 1018.0f) || !(val_hi.exp < 1018.0f) ||
-                !(prev_lo.exp < 1018.0f) || !(val_lo.exp < 1018.0f)) {
+            if (!(prev_hi.exp < 1018.0f) || !(val_hi.exp < 1018.0f) || !(prev_lo.exp < 1018.0f) ||
+                !(val_lo.exp < 1018.0f)) {
                 cell_err = kErrSentinel;
             }
             cell_err = add_half_ulp_err_up(cell_err, t1);
@@ -242,6 +275,20 @@ __global__ void crt_reconstruct_accumulate_kernel(
     if constexpr (FinalizeDirect) {
         if (fast_ok) {
             if constexpr (ExactMode) {
+                if constexpr (IntervalOut) {
+                    double lo_v = 0.0, hi_v = 0.0;
+                    const bool cert_ok =
+                        SoundInterval
+                            ? sound_dd_certificate_interval_ok(hi, lo, cell_err, lo_v, hi_v)
+                            : exact_dd_certificate_interval_ok(hi, lo, cell_err, lo_v, hi_v);
+                    if (!cert_ok) {
+                        const int slot = atomicAdd(flag_cnt, 1);
+                        flag_cells[slot] = out_idx;
+                        return;
+                    }
+                    store_interval_cell(C, C_hi, out_idx, i, j, N, sym_out, lo_v, hi_v);
+                    return;
+                }
                 double dot_val = 0.0;
                 if (!exact_dd_certificate_ok(hi, lo, cell_err, dot_val)) {
                     const int slot = atomicAdd(flag_cnt, 1);
@@ -264,7 +311,7 @@ __global__ void crt_reconstruct_accumulate_kernel(
                 ufp64 val = add(hi, lo);
                 if (has_alpha) val = mul(val, ufp64{alpha});
                 if (has_beta) val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
-                const double out_val = static_cast<double>(val);
+                const auto out_val = static_cast<double>(val);
                 C[out_idx] = out_val;
                 if (sym_out && i != j) {
                     C[static_cast<int64_t>(j) * static_cast<int64_t>(N) + i] = out_val;
@@ -422,7 +469,12 @@ __global__ void fill_outlier_b_csr_kernel(
 
 // Fused coalesced outlier residual (A_out * B + A_tc * B_out), optionally finalizing directly to C
 // on the last band so acc_hi/acc_lo are touched once instead of three times.
-template <bool TransB, bool Finalize, bool ExactMode>
+template <
+    bool TransB,
+    bool Finalize,
+    bool ExactMode,
+    bool IntervalOut = false,
+    bool SoundInterval = false>
 __global__ void accumulate_csr_outliers_kernel(
     const double* __restrict__ A,
     const double* __restrict__ B,
@@ -447,6 +499,7 @@ __global__ void accumulate_csr_outliers_kernel(
     int* __restrict__ flag_cnt,
     int64_t* __restrict__ flag_cells,
     double* __restrict__ C,
+    double* __restrict__ C_hi,
     double alpha,
     bool has_alpha,
     double beta,
@@ -513,6 +566,19 @@ __global__ void accumulate_csr_outliers_kernel(
 
     if constexpr (Finalize) {
         if constexpr (ExactMode) {
+            if constexpr (IntervalOut) {
+                double lo_v = 0.0, hi_v = 0.0;
+                const bool cert_ok =
+                    SoundInterval ? sound_dd_certificate_interval_ok(hi, lo, cell_err, lo_v, hi_v)
+                                  : exact_dd_certificate_interval_ok(hi, lo, cell_err, lo_v, hi_v);
+                if (!cert_ok) {
+                    const int slot = atomicAdd(flag_cnt, 1);
+                    flag_cells[slot] = out_idx;
+                    return;
+                }
+                store_interval_cell(C, C_hi, out_idx, i, j, N, sym_out, lo_v, hi_v);
+                return;
+            }
             double dot_val = 0.0;
             if (!exact_dd_certificate_ok(hi, lo, cell_err, dot_val)) {
                 const int slot = atomicAdd(flag_cnt, 1);
@@ -538,7 +604,7 @@ __global__ void accumulate_csr_outliers_kernel(
             if (has_beta) {
                 val = fma(ufp64{beta}, ufp64{C[out_idx]}, val);
             }
-            const double out_val = static_cast<double>(val);
+            const auto out_val = static_cast<double>(val);
             C[out_idx] = out_val;
             if (sym_out && i != j) {
                 C[static_cast<int64_t>(j) * static_cast<int64_t>(N) + i] = out_val;
@@ -556,7 +622,7 @@ __global__ void accumulate_csr_outliers_kernel(
 }
 
 // --- Stage 6: Finalize C = alpha * (acc_hi + acc_lo) + beta * C in ufp64 ---
-template <bool ExactMode>
+template <bool ExactMode, bool IntervalOut = false, bool SoundInterval = false>
 __global__ void finalize_output_kernel(
     const int64_t* __restrict__ acc_hi_m,
     const float* __restrict__ acc_hi_e,
@@ -567,6 +633,7 @@ __global__ void finalize_output_kernel(
     int64_t* __restrict__ flag_cells,
     bool has_lo,
     double* __restrict__ C,
+    double* __restrict__ C_hi,
     int64_t count,
     int N,
     bool sym_out,
@@ -590,6 +657,22 @@ __global__ void finalize_output_kernel(
                      ::fp64_emu::detail::unpacked::kOne, -::fp64_emu::detail::unpacked::kInf
                  );
     if constexpr (ExactMode) {
+        if constexpr (IntervalOut) {
+            double lo_v = 0.0, hi_v = 0.0;
+            const bool cert_ok =
+                SoundInterval
+                    ? sound_dd_certificate_interval_ok(hi, lo, cell_err_buf[idx], lo_v, hi_v)
+                    : exact_dd_certificate_interval_ok(hi, lo, cell_err_buf[idx], lo_v, hi_v);
+            if (!cert_ok) {
+                const int slot = atomicAdd(flag_cnt, 1);
+                flag_cells[slot] = idx;
+                return;
+            }
+            const int64_t i = idx / N;
+            const int64_t j = idx - i * N;
+            store_interval_cell(C, C_hi, idx, i, j, N, sym_out, lo_v, hi_v);
+            return;
+        }
         double dot_val = 0.0;
         if (!exact_dd_certificate_ok(hi, lo, cell_err_buf[idx], dot_val)) {
             const int slot = atomicAdd(flag_cnt, 1);
@@ -617,7 +700,7 @@ __global__ void finalize_output_kernel(
         if (has_beta) {
             val = fma(ufp64{beta}, ufp64{C[idx]}, val);
         }
-        const double out_val = static_cast<double>(val);
+        const auto out_val = static_cast<double>(val);
         C[idx] = out_val;
         if (sym_out) {
             const int64_t i = idx / N;

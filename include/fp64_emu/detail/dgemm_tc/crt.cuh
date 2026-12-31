@@ -342,7 +342,8 @@ inline constexpr uint64_t kExactM2 = 0x000000000010e1efULL;
 //   - kErrZero (0u): exact zero rounding error
 //   - kErrSentinel (0xFFFFFFFFu): +Inf (forces exact Kulisch re-evaluation)
 //   - Otherwise: bits 31..20 hold biased exponent (bias 2048, range [-2047, +2046]),
-//     bits 19..0 hold 20-bit fraction m, representing E = ((1<<20)|m) * 2^(exp - 20) in [2^exp, 2^(exp+1)).
+//     bits 19..0 hold 20-bit fraction m, representing E = ((1<<20)|m) * 2^(exp - 20) in [2^exp,
+//     2^(exp+1)).
 inline constexpr uint32_t kErrZero = 0u;
 inline constexpr uint32_t kErrSentinel = 0xFFFFFFFFu;
 inline constexpr int32_t kErrBias = 2048;
@@ -396,9 +397,8 @@ add_err_bound_up(uint32_t a, uint32_t b) noexcept {
 // In IEEE-754 binary64 RNE, fl(x + y) == 0 iff x + y == 0 exactly (zero error); otherwise
 // |fl(x + y) - (x + y)| <= 0.5 * ulp(r) <= 2^(max(exp_true(r), -1022) - 53).
 // Accounts for the exact ufp64 carry state |r.m| == 2^61, whose true exponent is r.exp + 1.
-FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t add_half_ulp_err_up(
-    uint32_t eb, ufp64 r
-) noexcept {
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t
+add_half_ulp_err_up(uint32_t eb, ufp64 r) noexcept {
     if (eb == kErrSentinel) return kErrSentinel;
     if (!(r.exp < ::fp64_emu::detail::unpacked::kInf)) return kErrSentinel;
     if (r.exp == -::fp64_emu::detail::unpacked::kInf) return eb;
@@ -414,7 +414,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE uint32_t add_half_ulp_err_up(
 FP64_EMU_HOST_DEVICE bool
 decompose_double_exact(double val, int32_t& exp_out, int64_t& sig53_out) noexcept {
     const uint64_t bits = ::fp64_emu::detail::unpacked::double_to_u64(val);
-    const uint32_t exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    const auto exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
     const uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
     const bool neg = (bits >> 63) != 0ULL;
     if (exp_raw == 0x7FFu) {
@@ -519,6 +519,122 @@ exact_dd_certificate_ok(ufp64 hi, ufp64 lo, uint32_t cell_err, double& out_val) 
     return true;
 }
 
+// Sound exactness certificate for directed-rounding interval [fl_RD(S_exact), fl_RU(S_exact)]
+// from a double-double (hi, lo) with total directed-upward error bound |S_exact - (hi + lo)| <= E.
+// Guarantees 0-ULP exact RD and RU (cells that cannot be separated from a representable double
+// are flagged for exact Kulisch).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE bool exact_dd_certificate_interval_ok(
+    ufp64 hi,
+    ufp64 lo,
+    uint32_t cell_err,
+    double& out_lo,
+    double& out_hi
+) noexcept {
+    if (cell_err == kErrSentinel) return false;
+    if (!(hi.exp < 1019.0f) || !(lo.exp < 1019.0f)) return false;
+
+    ufp64 s, r;
+    two_sum_pure(hi, lo, s, r);
+    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
+
+    if (s.exp == -::fp64_emu::detail::unpacked::kInf) {
+        if (cell_err == kErrZero) {
+            out_lo = 0.0;
+            out_hi = 0.0;
+            return true;
+        }
+        return false;
+    }
+
+    constexpr int64_t kOne = ::fp64_emu::detail::unpacked::kOne;
+    constexpr int64_t kTwo = 2LL * kOne;
+    const bool carry_pow2 = (s.m == kTwo || s.m == -kTwo);
+    const int32_t s_exp = static_cast<int32_t>(s.exp) + (carry_pow2 ? 1 : 0);
+    if (s_exp < -960 || s_exp > 1020) return false;
+
+    const auto s_dbl = static_cast<double>(s);
+    if (r.exp == -::fp64_emu::detail::unpacked::kInf) {
+        if (cell_err == kErrZero) {
+            out_lo = s_dbl;
+            out_hi = s_dbl;
+            return true;
+        }
+        return false;
+    }
+    if (!(r.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
+
+    const bool is_pow2 = carry_pow2 || (s.m == kOne || s.m == -kOne);
+    const bool opp_sign = ((s.m ^ r.m) < 0LL);
+    const int32_t ulp_dir_exp = (opp_sign && is_pow2) ? (s_exp - 53) : (s_exp - 52);
+    const ufp64 ulp_step = ufp64::from_raw(kOne, static_cast<float>(ulp_dir_exp));
+    const ufp64 abs_r = ufp64::from_raw(r.m < 0LL ? -r.m : r.m, r.exp);
+    const ufp64 dist = sub(ulp_step, abs_r);
+    if (dist.m <= 0LL || dist.exp == -::fp64_emu::detail::unpacked::kInf) {
+        return false;
+    }
+    if (cell_err != kErrZero) {
+        const auto eb_exp = static_cast<int32_t>(cell_err >> 20) - kErrBias;
+        if (eb_exp + 2 > static_cast<int32_t>(r.exp) ||
+            eb_exp + 2 > static_cast<int32_t>(dist.exp)) {
+            return false;
+        }
+    }
+
+    const auto b = static_cast<uint64_t>(__double_as_longlong(s_dbl));
+    const bool s_neg = (b >> 63) != 0ULL;
+    if (r.m > 0LL) {
+        out_lo = s_dbl;
+        out_hi = __longlong_as_double(static_cast<long long>(s_neg ? (b - 1ULL) : (b + 1ULL)));
+    } else {
+        out_lo = __longlong_as_double(static_cast<long long>(s_neg ? (b + 1ULL) : (b - 1ULL)));
+        out_hi = s_dbl;
+    }
+    return true;
+}
+
+// Sound outward-rounded interval certificate for a double-double (hi, lo) with total
+// directed-upward error bound `cell_err`: tries the 0-ULP exact certificate first; when a sum
+// lands within `cell_err <= 0.25 * ulp_down(s)` of a representable double (e.g. exact dyadic
+// radius products with non-zero multi-band/outlier error), returns the provably sound 1-ULP
+// enclosure [prev_double(s), next_double(s)] instead of falling back to scalar Kulisch.
+FP64_EMU_NODISCARD FP64_EMU_DEVICE bool sound_dd_certificate_interval_ok(
+    ufp64 hi,
+    ufp64 lo,
+    uint32_t cell_err,
+    double& out_lo,
+    double& out_hi
+) noexcept {
+    if (exact_dd_certificate_interval_ok(hi, lo, cell_err, out_lo, out_hi)) {
+        return true;
+    }
+    if (cell_err == kErrSentinel) return false;
+    if (!(hi.exp < 1019.0f) || !(lo.exp < 1019.0f)) return false;
+
+    ufp64 s, r;
+    two_sum_pure(hi, lo, s, r);
+    if (!(s.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
+    if (s.exp == -::fp64_emu::detail::unpacked::kInf) return false;
+
+    constexpr int64_t kOne = ::fp64_emu::detail::unpacked::kOne;
+    constexpr int64_t kTwo = 2LL * kOne;
+    const bool carry_pow2 = (s.m == kTwo || s.m == -kTwo);
+    const int32_t s_exp = static_cast<int32_t>(s.exp) + (carry_pow2 ? 1 : 0);
+    if (s_exp < -960 || s_exp > 1020) return false;
+    if (!(r.exp < ::fp64_emu::detail::unpacked::kInf)) return false;
+
+    if (cell_err != kErrZero) {
+        const auto eb_exp = static_cast<int32_t>(cell_err >> 20) - kErrBias;
+        if (eb_exp > s_exp - 56) return false;
+    }
+
+    const auto s_dbl = static_cast<double>(s);
+    const auto b = static_cast<uint64_t>(__double_as_longlong(s_dbl));
+    const bool s_neg = (b >> 63) != 0ULL;
+    out_lo = __longlong_as_double(static_cast<long long>(s_neg ? (b + 1ULL) : (b - 1ULL)));
+    out_hi = __longlong_as_double(static_cast<long long>(s_neg ? (b - 1ULL) : (b + 1ULL)));
+    return true;
+}
+
 // Exact Kulisch superaccumulator geometry: covers full IEEE-754 double product exponent span
 // [-2252, +2048] plus >= 28 bits of carry headroom (K up to 2^28) in 138 radix-2^32 signed limbs.
 inline constexpr int kKulischBitBase = -2272;
@@ -526,12 +642,29 @@ inline constexpr int kKulischBuckets = 138;
 
 #if defined(__CUDACC__) || defined(__CUDA__)
 
+// Sentinel for column-balancing Stage 1 indicating at least one NaN/Inf in column k.
+inline constexpr int32_t kNonFiniteColExp = 4096;
+
 // Fast exponent extraction for max-exponent scans (returns kEmptyExponent for zero, NaN, or Inf).
 FP64_EMU_DEVICE int32_t extract_finite_exp(double val) noexcept {
-    const uint64_t bits = static_cast<uint64_t>(__double_as_longlong(val));
-    const uint32_t exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    const auto bits = static_cast<uint64_t>(__double_as_longlong(val));
+    const auto exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
     const uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
     if (exp_raw == 0x7FFu) return kEmptyExponent;
+    if (exp_raw == 0u) {
+        if (frac == 0ULL) return kEmptyExponent;
+        return -1022 - (__clzll(static_cast<long long>(frac)) - 11);
+    }
+    return static_cast<int32_t>(exp_raw) - 1023;
+}
+
+// Column-scan exponent extraction: distinguishes NaN/Inf (kNonFiniteColExp) from finite zero
+// (kEmptyExponent) so Stage 1 can safely skip all-zero finite columns without losing 0 * Inf = NaN.
+FP64_EMU_DEVICE int32_t extract_col_scan_exp(double val) noexcept {
+    const auto bits = static_cast<uint64_t>(__double_as_longlong(val));
+    const auto exp_raw = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+    const uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
+    if (exp_raw == 0x7FFu) return kNonFiniteColExp;
     if (exp_raw == 0u) {
         if (frac == 0ULL) return kEmptyExponent;
         return -1022 - (__clzll(static_cast<long long>(frac)) - 11);
@@ -551,7 +684,7 @@ reduce_balanced9_mod_s8(uint32_t bal_lo, uint32_t bal_hi, int32_t b8) noexcept {
             __dp4a(static_cast<int32_t>(bal_lo), static_cast<int32_t>(radix256_pow_lo(P)), 0);
         t = __dp4a(static_cast<int32_t>(bal_hi), static_cast<int32_t>(radix256_pow_hi(P)), t);
         t += b8 * radix256_pow8(P);
-        constexpr float kInvM = static_cast<float>(1.0 / static_cast<double>(modulus(P)));
+        constexpr auto kInvM = static_cast<float>(1.0 / static_cast<double>(modulus(P)));
         const int32_t q_est = __float2int_rn(__fmul_rn(__int2float_rn(t), kInvM));
         return static_cast<int8_t>(t - q_est * modulus(P));
     }
@@ -624,6 +757,45 @@ round_top64_to_double_rne(bool neg, int32_t exp_true, uint64_t top64, bool tail_
     return __longlong_as_double(static_cast<long long>(sign_bit | sig));
 }
 
+// Round normalized non-zero (neg, exp_true, top64 with bit 63 == 1, tail_sticky) ONCE to BOTH
+// IEEE-754 binary64 directed-down (fl_RD) and directed-up (fl_RU) with zero FP64 SASS.
+FP64_EMU_DEVICE void round_top64_to_double_rd_ru(
+    bool neg,
+    int32_t exp_true,
+    uint64_t top64,
+    bool tail_sticky,
+    double& out_lo,
+    double& out_hi
+) noexcept {
+    const uint64_t sign_bit = neg ? 0x8000000000000000ULL : 0ULL;
+    uint64_t bits_rz = 0ULL;
+    uint64_t bits_ra = 0ULL;
+    if (exp_true > 1023) {
+        bits_rz = sign_bit | 0x7FEFFFFFFFFFFFFFULL;
+        bits_ra = sign_bit | 0x7FF0000000000000ULL;
+    } else if (exp_true >= -1022) {
+        const uint64_t sig = top64 >> 11;
+        const bool inexact = ((top64 & 0x7FFULL) != 0ULL) || tail_sticky;
+        bits_rz = sign_bit | (static_cast<uint64_t>(exp_true + 1023) << 52) |
+                  (sig & 0x000FFFFFFFFFFFFFULL);
+        bits_ra = inexact ? (bits_rz + 1ULL) : bits_rz;
+    } else {
+        const int32_t sub_sh = -1022 - exp_true;  // >= 1
+        if (sub_sh > 52) {
+            bits_rz = sign_bit;
+            bits_ra = sign_bit | 1ULL;  // top64 bit 63 == 1 => strictly non-zero
+        } else {
+            const int shift = 11 + sub_sh;  // in [12, 63]
+            const uint64_t sig = top64 >> shift;
+            const bool inexact = ((top64 & ((1ULL << shift) - 1ULL)) != 0ULL) || tail_sticky;
+            bits_rz = sign_bit | sig;
+            bits_ra = inexact ? (bits_rz + 1ULL) : bits_rz;
+        }
+    }
+    out_lo = __longlong_as_double(static_cast<long long>(neg ? bits_ra : bits_rz));
+    out_hi = __longlong_as_double(static_cast<long long>(neg ? bits_rz : bits_ra));
+}
+
 // Reconstruct exact signed 148-bit integer C = +- (c0 + c1*2^64 + c2*2^128) from 19 int32 CRT
 // residues with zero FP64 SASS. Guaranteed exact for all |C| <= 4096 * 2^134 (< 0.24 * M).
 FP64_EMU_DEVICE void crt19_to_u148(
@@ -642,7 +814,7 @@ FP64_EMU_DEVICE void crt19_to_u148(
 
     float s[kCrtChunks];
     FP64_EMU_UNROLL
-    for (int k = 0; k < kCrtChunks; ++k) s[k] = 0.0f;
+    for (float& k : s) k = 0.0f;
 
     auto fold = [&]<int P>() {
         const int32_t c_val = C_s32[static_cast<int64_t>(P) * stride_c + elem_off];
@@ -700,7 +872,7 @@ FP64_EMU_DEVICE void crt19_to_u148(
     FP64_EMU_UNROLL
     for (int k = kCrtChunks - 1; k >= 0; --k) {
         const int32_t v = d[k] + c2;
-        const uint32_t u = static_cast<uint32_t>(v & 8191);
+        const auto u = static_cast<uint32_t>(v & 8191);
         c2 = (v - static_cast<int32_t>(u)) >> 13;
         bitbuf |= (u << bitcnt);
         bitcnt += 13;
@@ -720,9 +892,9 @@ FP64_EMU_DEVICE void crt19_to_u148(
     if (neg) {
         uint64_t borrow = 0ULL;
         FP64_EMU_UNROLL
-        for (int i = 0; i < 6; ++i) {
-            const uint64_t diff = (0ULL - static_cast<uint64_t>(w[i])) - borrow;
-            w[i] = static_cast<uint32_t>(diff);
+        for (unsigned int& i : w) {
+            const uint64_t diff = (0ULL - static_cast<uint64_t>(i)) - borrow;
+            i = static_cast<uint32_t>(diff);
             borrow = (diff >> 63) & 1ULL;
         }
     }
@@ -747,10 +919,10 @@ FP64_EMU_DEVICE void crt19_to_u148(
     uint64_t acc1 = 0ULL;
     uint64_t acc2 = 0ULL;
 
-    const uint64_t h01 = static_cast<uint64_t>(__umul64hi(f0, kExactM1));
+    const auto h01 = static_cast<uint64_t>(__umul64hi(f0, kExactM1));
     acc0 += h01;
     if (acc0 < h01) ++acc1;
-    const uint64_t h10 = static_cast<uint64_t>(__umul64hi(f1, kExactM0));
+    const auto h10 = static_cast<uint64_t>(__umul64hi(f1, kExactM0));
     acc0 += h10;
     if (acc0 < h10) ++acc1;
 
@@ -836,6 +1008,28 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double pack_u148_to_double_rne(
     return round_top64_to_double_rne(neg, exp_c + exp_scale, top64, tail_sticky);
 }
 
+// Round exact 148-bit CRT integer * 2^exp_scale ONCE to BOTH binary64 fl_RD and fl_RU.
+FP64_EMU_DEVICE void pack_u148_to_double_rd_ru(
+    uint64_t c0,
+    uint64_t c1,
+    uint64_t c2,
+    bool neg,
+    int32_t exp_scale,
+    double& out_lo,
+    double& out_hi
+) noexcept {
+    uint64_t top64 = 0ULL;
+    uint64_t next64 = 0ULL;
+    int32_t exp_c = 0;
+    bool tail_sticky = false;
+    if (!normalize_u148(c0, c1, c2, top64, next64, exp_c, tail_sticky)) {
+        out_lo = 0.0;
+        out_hi = 0.0;
+        return;
+    }
+    round_top64_to_double_rd_ru(neg, exp_c + exp_scale, top64, tail_sticky, out_lo, out_hi);
+}
+
 // Convert exact 148-bit CRT integer * 2^exp_scale to a valid 106-bit ufp64 double-double
 // (respecting IEEE-754 normal/subnormal/overflow range on out_hi/out_lo).
 // Error bound derivation: top64 (bits 127..64) and top 42 bits of next64 (bits 63..22) are
@@ -881,7 +1075,7 @@ FP64_EMU_DEVICE void u148_to_ufp64_dd(
         (rem11 > 0x400ULL) || (rem11 == 0x400ULL && (tail_sticky || ((hi53 & 1ULL) != 0ULL)));
     int32_t exp_hi = exp_total;
     const uint64_t tail53 = (rem11 << 42) | (next64 >> 22);
-    int64_t lo_s = static_cast<int64_t>(tail53);
+    auto lo_s = static_cast<int64_t>(tail53);
     if (round_up) {
         ++hi53;
         lo_s -= (1LL << 53);

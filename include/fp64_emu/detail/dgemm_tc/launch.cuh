@@ -20,11 +20,9 @@
 #include <limits>
 #include <vector>
 
-namespace fp64_emu::dgemm_tc {
-
 #if defined(__CUDACC__) || defined(__CUDA__)
 
-namespace detail {
+namespace fp64_emu::dgemm_tc::detail {
 
 // Restores the caller's CUDA current device around cuBLAS calls tied to a device context.
 class scoped_device_guard {
@@ -49,7 +47,7 @@ class scoped_device_guard {
     scoped_device_guard& operator=(const scoped_device_guard&) = delete;
 };
 
-template <bool TransB, bool ExactMode>
+template <bool TransB, bool ExactMode, bool IntervalOut = false, bool SoundInterval = false>
 inline void launch_banded_tc_gemm(
     cublasHandle_t cublas_handle,
     workspace& work,
@@ -61,11 +59,21 @@ inline void launch_banded_tc_gemm(
     int N,
     int K,
     double alpha,
-    double beta
+    double beta,
+    double* d_c_hi = nullptr
 ) {
     if (M <= 0 || N <= 0) return;
     if (K <= 0) {
         const std::size_t total = static_cast<std::size_t>(M) * static_cast<std::size_t>(N);
+        if constexpr (IntervalOut) {
+            if (d_c != nullptr) {
+                cuda::fill_bytes(stream, cuda::std::span<double>{d_c, total}, 0);
+            }
+            if (d_c_hi != nullptr) {
+                cuda::fill_bytes(stream, cuda::std::span<double>{d_c_hi, total}, 0);
+            }
+            return;
+        }
         if (beta == 0.0) {
             cuda::fill_bytes(stream, cuda::std::span<double>{d_c, total}, 0);
         } else {
@@ -191,12 +199,43 @@ inline void launch_banded_tc_gemm(
 
     int e_min = std::numeric_limits<int>::max();
     int e_max = std::numeric_limits<int>::min();
+    int empty_count = 0;
+    int nonfin_count = 0;
     for (int k = 0; k < K; ++k) {
         const int e = static_cast<int>(host_balanced_exp[static_cast<std::size_t>(k)]);
-        if (e != kEmptyExponent) {
+        if (e == kEmptyExponent) {
+            ++empty_count;
+        } else if (e == kNonFiniteColExp) {
+            ++nonfin_count;
+        } else {
             if (e < e_min) e_min = e;
             if (e > e_max) e_max = e;
         }
+    }
+
+    // All K columns are finite and contribute exact 0.0 (at least one of A[:,k] or B[k,:] is 0).
+    if (e_min > e_max && nonfin_count == 0 && (IntervalOut || std::isfinite(alpha))) {
+        const std::size_t total = static_cast<std::size_t>(M) * static_cast<std::size_t>(N);
+        if constexpr (IntervalOut) {
+            if (d_c != nullptr) {
+                cuda::fill_bytes(stream, cuda::std::span<double>{d_c, total}, 0);
+            }
+            if (d_c_hi != nullptr) {
+                cuda::fill_bytes(stream, cuda::std::span<double>{d_c_hi, total}, 0);
+            }
+        } else if (beta == 0.0) {
+            cuda::fill_bytes(stream, cuda::std::span<double>{d_c, total}, 0);
+        } else {
+            cuda::launch(
+                stream,
+                cuda::distribute<256>(static_cast<int64_t>(total)),
+                detail::scale_matrix_beta_kernel,
+                d_c,
+                static_cast<int64_t>(total),
+                beta
+            );
+        }
+        return;
     }
 
     struct Band {
@@ -207,29 +246,24 @@ inline void launch_banded_tc_gemm(
     std::vector<Band> bands;
     std::vector<int> h_band_k;
 
-    if ((e_min > e_max || (e_max - e_min) <= kBandWidth) && K <= kMaxBandColumns) {
+    if (empty_count == 0 && nonfin_count == 0 && (e_max - e_min) <= kBandWidth &&
+        K <= kMaxBandColumns) {
         bands.push_back({0, K, true});
-    } else if (e_min > e_max) {
-        h_band_k.resize(static_cast<std::size_t>(K));
-        for (int k = 0; k < K; ++k) h_band_k[static_cast<std::size_t>(k)] = k;
-        for (int off = 0; off < K; off += kMaxBandColumns) {
-            bands.push_back({off, std::min(kMaxBandColumns, K - off), false});
-        }
-        cuda::copy_bytes(
-            stream,
-            cuda::std::span<const int>{h_band_k},
-            cuda::std::span<int>{work.band_columns.data(), h_band_k.size()}
-        );
+    } else if (e_min > e_max && nonfin_count == 0) {
+        // Non-finite alpha with all-zero finite columns: keep a single minimal pass for NaN.
+        bands.push_back({0, 1, true});
     } else {
-        // Sort finite K indices descending by e_bal[k] and greedily group into minimal bands of
-        // width <= kBandWidth (never splits a tight cluster across an arbitrary bin boundary).
+        // Skip finite all-zero columns (kEmptyExponent) so unshifted B values in dead A columns
+        // never pollute nu[j] and trigger spurious B-outliers. Sort active finite K indices
+        // descending by e_bal[k] and greedily group into minimal bands of width <= kBandWidth.
         std::vector<std::pair<int, int>> fin_k;
-        std::vector<int> zero_k;
+        std::vector<int> nonfin_k;
         fin_k.reserve(static_cast<std::size_t>(K));
         for (int k = 0; k < K; ++k) {
             const int e = static_cast<int>(host_balanced_exp[static_cast<std::size_t>(k)]);
-            if (e == kEmptyExponent) {
-                zero_k.push_back(k);
+            if (e == kEmptyExponent) continue;
+            if (e == kNonFiniteColExp) {
+                nonfin_k.push_back(k);
             } else {
                 fin_k.emplace_back(e, k);
             }
@@ -237,7 +271,7 @@ inline void launch_banded_tc_gemm(
         std::sort(fin_k.begin(), fin_k.end(), [](const auto& a, const auto& b) {
             return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
         });
-        h_band_k.reserve(static_cast<std::size_t>(K));
+        h_band_k.reserve(fin_k.size() + nonfin_k.size());
         std::size_t idx = 0;
         while (idx < fin_k.size()) {
             const int e_hi = fin_k[idx].first;
@@ -251,12 +285,14 @@ inline void launch_banded_tc_gemm(
             }
             bands.push_back({start, cnt, false});
         }
-        if (!zero_k.empty()) {
-            const int total_z = static_cast<int>(zero_k.size());
-            for (int off = 0; off < total_z; off += kMaxBandColumns) {
-                const int chunk = std::min(kMaxBandColumns, total_z - off);
+        if (!nonfin_k.empty()) {
+            const int total_nf = static_cast<int>(nonfin_k.size());
+            for (int off = 0; off < total_nf; off += kMaxBandColumns) {
+                const int chunk = std::min(kMaxBandColumns, total_nf - off);
                 const int start = static_cast<int>(h_band_k.size());
-                h_band_k.insert(h_band_k.end(), zero_k.begin() + off, zero_k.begin() + off + chunk);
+                h_band_k.insert(
+                    h_band_k.end(), nonfin_k.begin() + off, nonfin_k.begin() + off + chunk
+                );
                 bands.push_back({start, chunk, false});
             }
         }
@@ -568,7 +604,12 @@ inline void launch_banded_tc_gemm(
                     cuda::launch(
                         stream,
                         cfg,
-                        detail::crt_reconstruct_accumulate_kernel<TransB, true, ExactMode>,
+                        detail::crt_reconstruct_accumulate_kernel<
+                            TransB,
+                            true,
+                            ExactMode,
+                            IntervalOut,
+                            SoundInterval>,
                         work.c_residues.data(),
                         stride_c,
                         d_a,
@@ -596,6 +637,7 @@ inline void launch_banded_tc_gemm(
                         d_flag_cnt_ptr,
                         d_flag_cells_ptr,
                         d_c,
+                        d_c_hi,
                         alpha,
                         alpha != 1.0,
                         beta,
@@ -606,7 +648,12 @@ inline void launch_banded_tc_gemm(
                     cuda::launch(
                         stream,
                         cfg,
-                        detail::crt_reconstruct_accumulate_kernel<TransB, false, ExactMode>,
+                        detail::crt_reconstruct_accumulate_kernel<
+                            TransB,
+                            false,
+                            ExactMode,
+                            IntervalOut,
+                            SoundInterval>,
                         work.c_residues.data(),
                         stride_c,
                         d_a,
@@ -634,6 +681,7 @@ inline void launch_banded_tc_gemm(
                         d_flag_cnt_ptr,
                         d_flag_cells_ptr,
                         d_c,
+                        d_c_hi,
                         alpha,
                         false,
                         beta,
@@ -774,7 +822,12 @@ inline void launch_banded_tc_gemm(
                 cuda::launch(
                     stream,
                     cfg_res,
-                    detail::accumulate_csr_outliers_kernel<TransB, true, ExactMode>,
+                    detail::accumulate_csr_outliers_kernel<
+                        TransB,
+                        true,
+                        ExactMode,
+                        IntervalOut,
+                        SoundInterval>,
                     d_a,
                     d_b,
                     work.column_shift.data(),
@@ -798,6 +851,7 @@ inline void launch_banded_tc_gemm(
                     d_flag_cnt_ptr,
                     d_flag_cells_ptr,
                     d_c,
+                    d_c_hi,
                     alpha,
                     alpha != 1.0,
                     beta,
@@ -809,7 +863,12 @@ inline void launch_banded_tc_gemm(
                 cuda::launch(
                     stream,
                     cfg_res,
-                    detail::accumulate_csr_outliers_kernel<TransB, false, ExactMode>,
+                    detail::accumulate_csr_outliers_kernel<
+                        TransB,
+                        false,
+                        ExactMode,
+                        IntervalOut,
+                        SoundInterval>,
                     d_a,
                     d_b,
                     work.column_shift.data(),
@@ -833,6 +892,7 @@ inline void launch_banded_tc_gemm(
                     d_flag_cnt_ptr,
                     d_flag_cells_ptr,
                     d_c,
+                    d_c_hi,
                     alpha,
                     false,
                     beta,
@@ -852,7 +912,7 @@ inline void launch_banded_tc_gemm(
         cuda::launch(
             stream,
             cuda::distribute<256>(total_c),
-            detail::finalize_output_kernel<ExactMode>,
+            detail::finalize_output_kernel<ExactMode, IntervalOut, SoundInterval>,
             work.accum_hi_mantissa.data(),
             work.accum_hi_exponent.data(),
             work.accum_lo_mantissa.data(),
@@ -862,6 +922,7 @@ inline void launch_banded_tc_gemm(
             d_flag_cells_ptr,
             true,
             d_c,
+            d_c_hi,
             total_c,
             N,
             sym_out,
@@ -886,10 +947,11 @@ inline void launch_banded_tc_gemm(
             cuda::launch(
                 stream,
                 cuda::make_config(cuda::grid_dims(blocks), cuda::block_dims<256>()),
-                detail::exact_kulisch_cells_kernel<TransB>,
+                detail::exact_kulisch_cells_kernel<TransB, IntervalOut>,
                 d_a,
                 d_b,
                 d_c,
+                d_c_hi,
                 work.exact_fallback_cells.data(),
                 h_flag_cnt,
                 N,
@@ -904,10 +966,8 @@ inline void launch_banded_tc_gemm(
     }
 }
 
-}  // namespace detail
+}  // namespace fp64_emu::dgemm_tc::detail
 
 #endif  // defined(__CUDACC__) || defined(__CUDA__)
-
-}  // namespace fp64_emu::dgemm_tc
 
 #endif  // FP64_EMU_DETAIL_DGEMM_TC_LAUNCH_CUH

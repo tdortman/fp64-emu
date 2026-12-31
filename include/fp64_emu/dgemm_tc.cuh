@@ -95,6 +95,77 @@ inline void gemm_exact_tc(
     );
 }
 
+// Fused exact directed-rounding interval Tensor-Core DGEMM: computes BOTH exact fl_RD(A * B)
+// (into d_c_lo, if non-null) and exact fl_RU(A * B) (into d_c_hi, if non-null) in a single
+// Tensor-Core GEMM pass with zero FP64 SASS and 0-ULP certified exactness.
+template <bool TransB = false>
+inline void gemm_exact_tc_interval(
+    cublasHandle_t cublas_handle,
+    workspace& work,
+    cuda::stream_ref stream,
+    const double* d_a,
+    const double* d_b,
+    double* d_c_lo,
+    double* d_c_hi,
+    int M,
+    int N,
+    int K
+) {
+    detail::launch_banded_tc_gemm<TransB, true, true>(
+        cublas_handle, work, stream, d_a, d_b, d_c_lo, M, N, K, 1.0, 0.0, d_c_hi
+    );
+}
+
+template <bool TransB = false>
+inline void gemm_exact_tc_interval(
+    cublasHandle_t cublas_handle,
+    workspace& work,
+    cuda::stream_ref stream,
+    cuda::std::span<const double> a,
+    cuda::std::span<const double> b,
+    cuda::std::span<double> c_lo,
+    cuda::std::span<double> c_hi,
+    int M,
+    int N,
+    int K
+) {
+    if (!c_lo.empty()) detail::validate_gemm_spans(a.size(), b.size(), c_lo.size(), M, N, K);
+    if (!c_hi.empty()) detail::validate_gemm_spans(a.size(), b.size(), c_hi.size(), M, N, K);
+    gemm_exact_tc_interval<TransB>(
+        cublas_handle,
+        work,
+        stream,
+        a.data(),
+        b.data(),
+        c_lo.empty() ? nullptr : c_lo.data(),
+        c_hi.empty() ? nullptr : c_hi.data(),
+        M,
+        N,
+        K
+    );
+}
+
+// Sound outward-rounded interval Tensor-Core DGEMM: returns exact [fl_RD, fl_RU] whenever
+// certified and falls back to a provably sound 1-ULP enclosure [prev(s), next(s)] when
+// `cell_err <= 0.25 * ulp_down(s)` (only invoking exact Kulisch under genuine cancellation).
+template <bool TransB = false>
+inline void gemm_sound_tc_interval(
+    cublasHandle_t cublas_handle,
+    workspace& work,
+    cuda::stream_ref stream,
+    const double* d_a,
+    const double* d_b,
+    double* d_c_lo,
+    double* d_c_hi,
+    int M,
+    int N,
+    int K
+) {
+    detail::launch_banded_tc_gemm<TransB, true, true, true>(
+        cublas_handle, work, stream, d_a, d_b, d_c_lo, M, N, K, 1.0, 0.0, d_c_hi
+    );
+}
+
 // Standalone exact Kulisch GPU reference for fl(A * B) (0 ULP on all finite/special inputs).
 template <bool TransB = false>
 inline void gemm_exact_kulisch_ref(
@@ -117,10 +188,54 @@ inline void gemm_exact_kulisch_ref(
     cuda::launch(
         stream,
         cuda::make_config(cuda::grid_dims(blocks), cuda::block_dims<256>()),
-        detail::exact_kulisch_gemm_kernel<TransB>,
+        detail::exact_kulisch_gemm_kernel<TransB, false>,
         d_a,
         d_b,
         d_c,
+        static_cast<double*>(nullptr),
+        M,
+        N,
+        K
+    );
+}
+
+// Standalone exact Kulisch GPU reference for [fl_RD(A * B), fl_RU(A * B)] (0 ULP on all inputs).
+template <bool TransB = false>
+inline void gemm_exact_kulisch_interval_ref(
+    cuda::stream_ref stream,
+    const double* d_a,
+    const double* d_b,
+    double* d_c_lo,
+    double* d_c_hi,
+    int M,
+    int N,
+    int K
+) {
+    if (M <= 0 || N <= 0) return;
+    const int64_t total = static_cast<int64_t>(M) * static_cast<int64_t>(N);
+    if (K <= 0) {
+        if (d_c_lo != nullptr) {
+            cuda::fill_bytes(
+                stream, cuda::std::span<double>{d_c_lo, static_cast<std::size_t>(total)}, 0
+            );
+        }
+        if (d_c_hi != nullptr) {
+            cuda::fill_bytes(
+                stream, cuda::std::span<double>{d_c_hi, static_cast<std::size_t>(total)}, 0
+            );
+        }
+        return;
+    }
+    constexpr int kWarpsPerBlock = 8;
+    const int blocks = static_cast<int>((total + kWarpsPerBlock - 1) / kWarpsPerBlock);
+    cuda::launch(
+        stream,
+        cuda::make_config(cuda::grid_dims(blocks), cuda::block_dims<256>()),
+        detail::exact_kulisch_gemm_kernel<TransB, true>,
+        d_a,
+        d_b,
+        d_c_lo,
+        d_c_hi,
         M,
         N,
         K

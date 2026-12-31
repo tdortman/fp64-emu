@@ -208,6 +208,185 @@ double exact_host_dot(
     return std::bit_cast<double>(sign_bit | sig);
 }
 
+// Independent host exact Kulisch [fl_RD(dot), fl_RU(dot)] oracle (138 radix-2^32 signed limbs).
+void exact_host_dot_interval(
+    const double* a_ptr,
+    std::ptrdiff_t a_stride,
+    const double* b_ptr,
+    std::ptrdiff_t b_stride,
+    int K,
+    double& out_lo,
+    double& out_hi
+) {
+    constexpr int kBitBase = -2272;
+    constexpr int kBuckets = 138;
+    int64_t acc[kBuckets] = {};
+    bool has_nan = false, has_pos_inf = false, has_neg_inf = false;
+
+    for (int k = 0; k < K; ++k) {
+        const double av = a_ptr[static_cast<std::ptrdiff_t>(k) * a_stride];
+        const double bv = b_ptr[static_cast<std::ptrdiff_t>(k) * b_stride];
+        const auto ab = std::bit_cast<uint64_t>(av);
+        const auto bb = std::bit_cast<uint64_t>(bv);
+        const auto ae = static_cast<uint32_t>((ab >> 52) & 0x7FFULL);
+        const auto be = static_cast<uint32_t>((bb >> 52) & 0x7FFULL);
+        const uint64_t af = ab & 0x000FFFFFFFFFFFFFULL;
+        const uint64_t bf = bb & 0x000FFFFFFFFFFFFFULL;
+        const bool az = (ae == 0u && af == 0ULL);
+        const bool bz = (be == 0u && bf == 0ULL);
+        const bool an = (ae == 0x7FFu && af != 0ULL);
+        const bool bn = (be == 0x7FFu && bf != 0ULL);
+        const bool ai = (ae == 0x7FFu && af == 0ULL);
+        const bool bi = (be == 0x7FFu && bf == 0ULL);
+        if (an || bn || (ai && bz) || (bi && az)) {
+            has_nan = true;
+            continue;
+        }
+        if (ai || bi) {
+            if (((ab ^ bb) >> 63) != 0ULL)
+                has_neg_inf = true;
+            else
+                has_pos_inf = true;
+            continue;
+        }
+        if (az || bz) continue;
+
+        auto decompose = [](uint64_t bits, int32_t& e_out, uint64_t& m_out) {
+            const auto er = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+            const uint64_t fr = bits & 0x000FFFFFFFFFFFFFULL;
+            if (er == 0u) {
+                const int lz = std::countl_zero(fr);
+                const int sh = lz - 11;
+                m_out = fr << sh;
+                e_out = -1022 - sh;
+            } else {
+                m_out = fr | (1ULL << 52);
+                e_out = static_cast<int32_t>(er) - 1023;
+            }
+        };
+        int32_t ea = 0, eb = 0;
+        uint64_t ma = 0, mb = 0;
+        decompose(ab, ea, ma);
+        decompose(bb, eb, mb);
+        const bool p_neg = (((ab ^ bb) >> 63) != 0ULL);
+        const unsigned __int128 prod = static_cast<unsigned __int128>(ma) * mb;
+        const auto p_lo = static_cast<uint64_t>(prod);
+        const auto p_hi = static_cast<uint64_t>(prod >> 64);
+
+        const int bit_pos = (ea + eb - 104) - kBitBase;
+        const int idx = bit_pos >> 5;
+        const int rem = bit_pos & 31;
+        const uint64_t s0 = p_lo << rem;
+        const uint64_t s1 = (rem == 0) ? p_hi : ((p_hi << rem) | (p_lo >> (64 - rem)));
+        const uint64_t s2 = (rem <= 22) ? 0ULL : (p_hi >> (64 - rem));
+        const uint32_t w[5] = {
+            static_cast<uint32_t>(s0),
+            static_cast<uint32_t>(s0 >> 32),
+            static_cast<uint32_t>(s1),
+            static_cast<uint32_t>(s1 >> 32),
+            static_cast<uint32_t>(s2),
+        };
+        for (int t = 0; t < 5; ++t) {
+            acc[idx + t] += p_neg ? -static_cast<int64_t>(w[t]) : static_cast<int64_t>(w[t]);
+        }
+    }
+
+    if (has_nan || (has_pos_inf && has_neg_inf)) {
+        out_lo = std::numeric_limits<double>::quiet_NaN();
+        out_hi = out_lo;
+        return;
+    }
+    if (has_pos_inf) {
+        out_lo = std::numeric_limits<double>::infinity();
+        out_hi = out_lo;
+        return;
+    }
+    if (has_neg_inf) {
+        out_lo = -std::numeric_limits<double>::infinity();
+        out_hi = out_lo;
+        return;
+    }
+
+    uint32_t u[kBuckets];
+    int64_t carry = 0;
+    for (int b = 0; b < kBuckets; ++b) {
+        const int64_t v = acc[b] + carry;
+        u[b] = static_cast<uint32_t>(v & 0xFFFFFFFFLL);
+        carry = v >> 32;
+    }
+    const bool neg = (carry < 0);
+    if (neg) {
+        uint64_t borrow = 0ULL;
+        for (unsigned int& b : u) {
+            const uint64_t diff = (0ULL - static_cast<uint64_t>(b)) - borrow;
+            b = static_cast<uint32_t>(diff);
+            borrow = (diff >> 63) & 1ULL;
+        }
+    }
+    int top_b = -1;
+    for (int b = kBuckets - 1; b >= 0; --b) {
+        if (u[b] != 0u) {
+            top_b = b;
+            break;
+        }
+    }
+    if (top_b < 0) {
+        out_lo = 0.0;
+        out_hi = 0.0;
+        return;
+    }
+
+    const int lz = std::countl_zero(u[top_b]);
+    const int32_t exp_true = kBitBase + top_b * 32 + (31 - lz);
+    const uint32_t u0 = u[top_b];
+    const uint32_t u1 = (top_b >= 1) ? u[top_b - 1] : 0u;
+    const uint32_t u2 = (top_b >= 2) ? u[top_b - 2] : 0u;
+    uint64_t top64 = 0ULL;
+    bool tail_sticky = false;
+    if (lz == 0) {
+        top64 = (static_cast<uint64_t>(u0) << 32) | u1;
+        tail_sticky = (u2 != 0u);
+    } else {
+        top64 = (static_cast<uint64_t>(u0) << (32 + lz)) | (static_cast<uint64_t>(u1) << lz) |
+                (static_cast<uint64_t>(u2) >> (32 - lz));
+        tail_sticky = ((u2 << lz) != 0u);
+    }
+    for (int b = 0; b <= top_b - 3; ++b) {
+        if (u[b] != 0u) {
+            tail_sticky = true;
+            break;
+        }
+    }
+
+    const uint64_t sign_bit = neg ? 0x8000000000000000ULL : 0ULL;
+    uint64_t bits_rz = 0ULL;
+    uint64_t bits_ra = 0ULL;
+    if (exp_true > 1023) {
+        bits_rz = sign_bit | 0x7FEFFFFFFFFFFFFFULL;
+        bits_ra = sign_bit | 0x7FF0000000000000ULL;
+    } else if (exp_true >= -1022) {
+        const uint64_t sig = top64 >> 11;
+        const bool inexact = ((top64 & 0x7FFULL) != 0ULL) || tail_sticky;
+        bits_rz = sign_bit | (static_cast<uint64_t>(exp_true + 1023) << 52) |
+                  (sig & 0x000FFFFFFFFFFFFFULL);
+        bits_ra = inexact ? (bits_rz + 1ULL) : bits_rz;
+    } else {
+        const int32_t sub_sh = -1022 - exp_true;
+        if (sub_sh > 52) {
+            bits_rz = sign_bit;
+            bits_ra = sign_bit | 1ULL;
+        } else {
+            const int shift = 11 + sub_sh;
+            const uint64_t sig = top64 >> shift;
+            const bool inexact = ((top64 & ((1ULL << shift) - 1ULL)) != 0ULL) || tail_sticky;
+            bits_rz = sign_bit | sig;
+            bits_ra = inexact ? (bits_rz + 1ULL) : bits_rz;
+        }
+    }
+    out_lo = std::bit_cast<double>(neg ? bits_ra : bits_rz);
+    out_hi = std::bit_cast<double>(neg ? bits_rz : bits_ra);
+}
+
 // Exact Kulisch host reference + componentwise |A|*|B|.
 void ref_gemm(
     const std::vector<double>& a,
@@ -909,6 +1088,300 @@ TEST(DgemmTc, RegressionOutlierCertificate) {
         auto r = run_exact_kulisch_gpu<false>(a, b, M, N, K);
         EXPECT_EQ(std::bit_cast<uint64_t>(g[0]), c.want) << "K=" << K << " s=" << c.s;
         EXPECT_EQ(std::bit_cast<uint64_t>(r[0]), c.want) << "K=" << K << " s=" << c.s;
+    }
+}
+
+template <bool TransB>
+std::pair<std::vector<double>, std::vector<double>> run_tc_interval_gemm(
+    const std::vector<double>& h_a,
+    const std::vector<double>& h_b,
+    int M,
+    int N,
+    int K,
+    bool want_lo = true,
+    bool want_hi = true
+) {
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    cublas_guard blas;
+    const auto out_sz = static_cast<std::size_t>(M) * static_cast<std::size_t>(N);
+    auto d_a = cuda::make_buffer<double>(
+        stream, pool, std::max<std::size_t>(1, h_a.size()), cuda::no_init
+    );
+    auto d_b = cuda::make_buffer<double>(
+        stream, pool, std::max<std::size_t>(1, h_b.size()), cuda::no_init
+    );
+    auto d_lo =
+        cuda::make_buffer<double>(stream, pool, std::max<std::size_t>(1, out_sz), cuda::no_init);
+    auto d_hi =
+        cuda::make_buffer<double>(stream, pool, std::max<std::size_t>(1, out_sz), cuda::no_init);
+    if (!h_a.empty()) {
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{h_a},
+            cuda::std::span<double>{d_a.data(), h_a.size()}
+        );
+    }
+    if (!h_b.empty()) {
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{h_b},
+            cuda::std::span<double>{d_b.data(), h_b.size()}
+        );
+    }
+    fp64_emu::dgemm_tc::workspace ws(dev, stream);
+    fp64_emu::dgemm_tc::gemm_exact_tc_interval<TransB>(
+        blas.handle,
+        ws,
+        stream,
+        d_a.data(),
+        d_b.data(),
+        want_lo ? d_lo.data() : nullptr,
+        want_hi ? d_hi.data() : nullptr,
+        M,
+        N,
+        K
+    );
+    std::vector<double> h_lo(out_sz, 0.0), h_hi(out_sz, 0.0);
+    if (want_lo && out_sz > 0) {
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_lo.data(), out_sz},
+            cuda::std::span<double>{h_lo}
+        );
+    }
+    if (want_hi && out_sz > 0) {
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_hi.data(), out_sz},
+            cuda::std::span<double>{h_hi}
+        );
+    }
+    stream.sync();
+    return {h_lo, h_hi};
+}
+
+TEST(DgemmTc, ExactIntervalBitExactAllPaths) {
+    auto verify_case = [](const char* label,
+                          const std::vector<double>& a,
+                          const std::vector<double>& b,
+                          int M,
+                          int N,
+                          int K,
+                          bool trans_b) {
+        auto [got_lo, got_hi] = trans_b ? run_tc_interval_gemm<true>(a, b, M, N, K)
+                                        : run_tc_interval_gemm<false>(a, b, M, N, K);
+        for (int i = 0; i < M; ++i) {
+            for (int j = 0; j < N; ++j) {
+                double ref_lo = 0.0, ref_hi = 0.0;
+                if (trans_b) {
+                    exact_host_dot_interval(&a[i * K], 1, &b[j * K], 1, K, ref_lo, ref_hi);
+                } else {
+                    exact_host_dot_interval(&a[i * K], 1, &b[j], N, K, ref_lo, ref_hi);
+                }
+                const auto idx = static_cast<std::size_t>(i) * N + j;
+                if (std::isnan(ref_lo)) {
+                    ASSERT_TRUE(std::isnan(got_lo[idx])) << label << " (" << i << "," << j << ")";
+                    ASSERT_TRUE(std::isnan(got_hi[idx])) << label << " (" << i << "," << j << ")";
+                } else {
+                    ASSERT_EQ(std::bit_cast<uint64_t>(got_lo[idx]), std::bit_cast<uint64_t>(ref_lo))
+                        << label << " lo (" << i << "," << j << ")";
+                    ASSERT_EQ(std::bit_cast<uint64_t>(got_hi[idx]), std::bit_cast<uint64_t>(ref_hi))
+                        << label << " hi (" << i << "," << j << ")";
+                    ASSERT_LE(got_lo[idx], got_hi[idx]) << label << " (" << i << "," << j << ")";
+                }
+            }
+        }
+    };
+
+    std::mt19937_64 rng(0xC0FFEE42ULL);  // NOLINT(cert-msc51-cpp)
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+
+    // 1) Single-band CRT hot path (non-multiple-of-16, both TransB=false and TransB=true).
+    {
+        constexpr int M = 37, N = 41, K = 67;
+        std::vector<double> a(M * K), b_nt(K * N), b_t(N * K);
+        for (auto& x : a) x = u(rng);
+        for (auto& x : b_nt) x = u(rng);
+        for (int k = 0; k < K; ++k) {
+            for (int j = 0; j < N; ++j) b_t[j * K + k] = b_nt[k * N + j];
+        }
+        verify_case("SingleBand_NT", a, b_nt, M, N, K, false);
+        verify_case("SingleBand_T", a, b_t, M, N, K, true);
+
+        // Also test single-endpoint output modes (d_c_lo == nullptr and d_c_hi == nullptr).
+        auto [both_lo, both_hi] = run_tc_interval_gemm<false>(a, b_nt, M, N, K, true, true);
+        auto [only_lo, skip_hi] = run_tc_interval_gemm<false>(a, b_nt, M, N, K, true, false);
+        auto [skip_lo, only_hi] = run_tc_interval_gemm<false>(a, b_nt, M, N, K, false, true);
+        for (std::size_t idx = 0; idx < both_lo.size(); ++idx) {
+            ASSERT_EQ(std::bit_cast<uint64_t>(only_lo[idx]), std::bit_cast<uint64_t>(both_lo[idx]));
+            ASSERT_EQ(std::bit_cast<uint64_t>(only_hi[idx]), std::bit_cast<uint64_t>(both_hi[idx]));
+        }
+    }
+
+    // 2) Wide-range multi-band + outliers + exact cancellation + subnormal + overflow + exact ties.
+    {
+        constexpr int M = 16, N = 16, K = 64;
+        std::vector<double> a(M * K, 0.0), b(K * N, 0.0);
+        for (int i = 0; i < M; ++i) {
+            for (int k = 0; k < K; ++k) {
+                a[i * K + k] = (k % 11 == 0) ? (u(rng) * std::ldexp(1.0, 40)) : u(rng);
+            }
+        }
+        for (int k = 0; k < K; ++k) {
+            for (int j = 0; j < N; ++j) {
+                b[k * N + j] = (k % 13 == 0) ? (u(rng) * std::ldexp(1.0, -40)) : u(rng);
+            }
+        }
+        // Row 0: exact cancellation + tiny residual (+2^-100, -2^-100, 0, subnormal 2^-1050).
+        for (int k = 0; k < K; ++k) a[k] = 0.0;
+        a[0] = std::ldexp(1.0, 60);
+        a[1] = -std::ldexp(1.0, 60);
+        a[2] = std::ldexp(1.0, -100);
+        a[3] = std::ldexp(1.0, -1050);
+        b[0 * N + 0] = 1.0;
+        b[1 * N + 0] = 1.0;
+        b[2 * N + 0] = 1.0;
+        b[3 * N + 0] = 0.0;
+        b[0 * N + 1] = 1.0;
+        b[1 * N + 1] = 1.0;
+        b[2 * N + 1] = -1.0;
+        b[3 * N + 1] = 0.0;
+        b[0 * N + 2] = 1.0;
+        b[1 * N + 2] = 1.0;
+        b[2 * N + 2] = 0.0;
+        b[3 * N + 2] = 1.0;
+        // Row 1: exact overflow (+DBL_MAX * 2 -> [DBL_MAX, +inf]) and negative overflow.
+        for (int k = 0; k < K; ++k) a[1 * K + k] = 0.0;
+        a[1 * K + 0] = std::numeric_limits<double>::max();
+        b[0 * N + 3] = 2.0;
+        b[0 * N + 4] = -2.0;
+        // Row 2: exact representable power-of-2 and exact ULP midpoint tie.
+        for (int k = 0; k < K; ++k) a[2 * K + k] = 0.0;
+        a[2 * K + 0] = 1.0;
+        a[2 * K + 1] = std::ldexp(1.0, -53);
+        b[0 * N + 5] = 1.0;
+        b[1 * N + 5] = 1.0;
+        b[0 * N + 6] = 1.0;
+        b[1 * N + 6] = -1.0;
+        b[0 * N + 7] = 1.0;
+        b[1 * N + 7] = 0.0;
+        verify_case("MultiBand_Specials", a, b, M, N, K, false);
+    }
+
+    // 3) K == 0 writes exact zeros.
+    {
+        auto [lo0, hi0] = run_tc_interval_gemm<false>({}, {}, 4, 5, 0);
+        for (std::size_t idx = 0; idx < lo0.size(); ++idx) {
+            ASSERT_EQ(std::bit_cast<uint64_t>(lo0[idx]), 0ULL);
+            ASSERT_EQ(std::bit_cast<uint64_t>(hi0[idx]), 0ULL);
+        }
+    }
+
+    // 4) Zero columns in A with small active A scale + 0 * Inf = NaN safety check.
+    {
+        constexpr int M = 16, N = 16, K = 64;
+        std::vector<double> a(M * K, 0.0), b(K * N, 0.0);
+        for (int i = 0; i < M; ++i) {
+            for (int k = 0; k < K; ++k) {
+                a[i * K + k] = (k % 2 == 0) ? 0.0 : (u(rng) * std::ldexp(1.0, -55));
+            }
+        }
+        for (auto& x : b) x = std::fabs(u(rng));
+        verify_case("SparseZeroCols_Finite", a, b, M, N, K, false);
+
+        // Put +Inf in B on a zero column of A: 0.0 * +Inf must still produce NaN!
+        b[0 * N + 3] = std::numeric_limits<double>::infinity();
+        verify_case("SparseZeroCols_ZeroTimesInf", a, b, M, N, K, false);
+    }
+}
+
+TEST(DgemmTc, SoundIntervalEnclosureAllPaths) {
+    // Verify gemm_sound_tc_interval produces a sound <=1-ULP enclosure of the exact
+    // interval [fl_RD(AB), fl_RU(AB)] across multi-band exact dyadic sums (including exact
+    // powers of 2 with non-zero error bounds), outliers, and catastrophic cancellation.
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    cublas_guard blas;
+    ASSERT_EQ(cublasSetStream(blas.handle, stream.get()), CUBLAS_STATUS_SUCCESS);
+
+    constexpr int M = 32, N = 32, K = 128;
+    std::mt19937_64 rng(0x501D17C0ULL);  // NOLINT(cert-msc51-cpp)
+    std::vector<double> a(M * K, 0.0), b(K * N, 0.0);
+    for (int i = 0; i < M; ++i) {
+        for (int k = 0; k < K; ++k) {
+            const int exp_k = (k < 64) ? -50 : -80;
+            a[i * K + k] = (k % 3 == 0) ? 0.0 : std::ldexp(1.0, exp_k + (i % 5));
+        }
+    }
+    for (int k = 0; k < K; ++k) {
+        for (int j = 0; j < N; ++j) {
+            const auto q = static_cast<float>(1 + (rng() % 1000u)) * 1e-3f;
+            b[k * N + j] = (k == 0 && j == 0) ? 1e-10 : static_cast<double>(q);
+        }
+    }
+    // Row 0: exact power-of-two sum + multi-band tiny perturbation (tests 2^e boundary).
+    for (int k = 0; k < K; ++k) a[k] = 0.0;
+    a[0] = 1.0;
+    a[64] = std::ldexp(1.0, -54);
+    b[0 * N + 1] = 1.0;
+    b[64 * N + 1] = -1.0;  // 1.0 - 2^-54 (just below power of 2!)
+    b[0 * N + 2] = 1.0;
+    b[64 * N + 2] = 1.0;  // 1.0 + 2^-54 (just above power of 2!)
+    // Row 1: catastrophic cancellation (+/- 2^50 + 2^-20).
+    for (int k = 0; k < K; ++k) a[1 * K + k] = 0.0;
+    a[1 * K + 0] = std::ldexp(1.0, 50);
+    a[1 * K + 1] = -std::ldexp(1.0, 50);
+    a[1 * K + 2] = std::ldexp(1.0, -20);
+    b[0 * N + 3] = 1.0;
+    b[1 * N + 3] = 1.0;
+    b[2 * N + 3] = 1.0;
+
+    auto d_a = cuda::make_buffer<double>(stream, pool, a.size(), cuda::no_init);
+    auto d_b = cuda::make_buffer<double>(stream, pool, b.size(), cuda::no_init);
+    auto d_lo = cuda::make_buffer<double>(stream, pool, M * N, cuda::no_init);
+    auto d_hi = cuda::make_buffer<double>(stream, pool, M * N, cuda::no_init);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{a}, cuda::std::span<double>{d_a.data(), a.size()}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{b}, cuda::std::span<double>{d_b.data(), b.size()}
+    );
+
+    fp64_emu::dgemm_tc::workspace ws(dev, stream);
+    ws.ensure(stream, M, N, K);
+    ws.ensure_exact(stream, M, N);
+    fp64_emu::dgemm_tc::gemm_sound_tc_interval<false>(
+        blas.handle, ws, stream, d_a.data(), d_b.data(), d_lo.data(), d_hi.data(), M, N, K
+    );
+
+    std::vector<double> got_lo(M * N), got_hi(M * N);
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_lo.data(), M * N}, cuda::std::span<double>{got_lo}
+    );
+    cuda::copy_bytes(
+        stream, cuda::std::span<const double>{d_hi.data(), M * N}, cuda::std::span<double>{got_hi}
+    );
+    stream.sync();
+
+    for (int i = 0; i < M; ++i) {
+        for (int j = 0; j < N; ++j) {
+            double ref_lo = 0.0, ref_hi = 0.0;
+            exact_host_dot_interval(&a[i * K], 1, &b[j], N, K, ref_lo, ref_hi);
+            const auto idx = static_cast<std::size_t>(i) * N + j;
+            ASSERT_LE(got_lo[idx], ref_lo)
+                << "Soundness violation (lo) at (" << i << "," << j << ")";
+            ASSERT_GE(got_hi[idx], ref_hi)
+                << "Soundness violation (hi) at (" << i << "," << j << ")";
+            const double lo_min = std::nextafter(ref_lo, -std::numeric_limits<double>::infinity());
+            const double hi_max = std::nextafter(ref_hi, std::numeric_limits<double>::infinity());
+            ASSERT_GE(got_lo[idx], lo_min)
+                << "Overly loose lower bound at (" << i << "," << j << ")";
+            ASSERT_LE(got_hi[idx], hi_max)
+                << "Overly loose upper bound at (" << i << "," << j << ")";
+        }
     }
 }
 

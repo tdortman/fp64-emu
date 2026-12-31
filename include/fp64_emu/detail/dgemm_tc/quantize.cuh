@@ -26,7 +26,7 @@ __global__ void column_max_exponent_kernel(
     const int stride = static_cast<int>(gridDim.y);
     for (int r = static_cast<int>(blockIdx.y); r < rows; r += stride) {
         const int32_t e =
-            extract_finite_exp(X[static_cast<int64_t>(r) * static_cast<int64_t>(cols) + c]);
+            extract_col_scan_exp(X[static_cast<int64_t>(r) * static_cast<int64_t>(cols) + c]);
         if (e > best) best = e;
     }
     if (best > kEmptyExponent) {
@@ -45,7 +45,10 @@ __global__ void combine_column_scales_kernel(
     if (k >= K) return;
     const int32_t exp_a = col_max_exp_a[k];
     const int32_t exp_b = col_max_exp_b[k];
-    if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) {
+    if (exp_a == kNonFiniteColExp || exp_b == kNonFiniteColExp) {
+        column_shift[k] = 0;
+        balanced_exponent[k] = static_cast<int16_t>(kNonFiniteColExp);
+    } else if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) {
         column_shift[k] = 0;
         balanced_exponent[k] = static_cast<int16_t>(kEmptyExponent);
     } else {
@@ -69,7 +72,7 @@ __global__ void column_scales_from_b_rows_kernel(
     int32_t local_eb = kEmptyExponent;
     const double* b_row = B + static_cast<int64_t>(k) * static_cast<int64_t>(N);
     for (int j = static_cast<int>(threadIdx.x); j < N; j += static_cast<int>(blockDim.x)) {
-        const int32_t e = extract_finite_exp(b_row[j]);
+        const int32_t e = extract_col_scan_exp(b_row[j]);
         if (e > local_eb) local_eb = e;
     }
     for (int off = 16; off > 0; off >>= 1) {
@@ -82,11 +85,14 @@ __global__ void column_scales_from_b_rows_kernel(
     __syncthreads();
     if (threadIdx.x == 0) {
         int32_t exp_b = kEmptyExponent;
-        for (int w = 0; w < 8; ++w) {
-            if (s_eb[w] > exp_b) exp_b = s_eb[w];
+        for (int w : s_eb) {
+            if (w > exp_b) exp_b = w;
         }
         const int32_t exp_a = col_max_exp_a[k];
-        if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) {
+        if (exp_a == kNonFiniteColExp || exp_b == kNonFiniteColExp) {
+            column_shift[k] = 0;
+            balanced_exponent[k] = static_cast<int16_t>(kNonFiniteColExp);
+        } else if (exp_a == kEmptyExponent || exp_b == kEmptyExponent) {
             column_shift[k] = 0;
             balanced_exponent[k] = static_cast<int16_t>(kEmptyExponent);
         } else {
@@ -128,8 +134,8 @@ __global__ void band_row_max_a_kernel(
     __syncthreads();
     if (threadIdx.x == 0) {
         int32_t res = kEmptyExponent;
-        for (int w = 0; w < 8; ++w) {
-            if (s_best[w] > res) res = s_best[w];
+        for (int w : s_best) {
+            if (w > res) res = w;
         }
         mu[i] = res;
     }
@@ -167,8 +173,8 @@ __global__ void band_col_max_b_transposed_kernel(
     __syncthreads();
     if (threadIdx.x == 0) {
         int32_t res = kEmptyExponent;
-        for (int w = 0; w < 8; ++w) {
-            if (s_best[w] > res) res = s_best[w];
+        for (int w : s_best) {
+            if (w > res) res = w;
         }
         nu[j] = res;
     }
