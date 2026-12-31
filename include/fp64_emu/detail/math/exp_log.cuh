@@ -198,8 +198,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T exp(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto ep = detail::math::exp_core_q93(detail::math::to_fast(x), 0);
         T out{};
-        // exp_core_q93: reduction <= 2^-78.9, Q76 poly <= 2^-73 => rel err <= 2^-72.5 (2^-19.5 ULP).
-        // Margin 1u<<14 (2^-18 ULP) gives ~2.8x headroom.
+        // exp_core_q93: reduction <= 2^-78.9, Q76 poly <= 2^-73 => rel err <= 2^-72.5 (2^-19.5
+        // ULP). Margin 1u<<14 (2^-18 ULP) gives ~2.8x headroom.
         if (FP64_EMU_LIKELY(
                 detail::math::try_finish_rne_q93<T>(ep.hi_q61, ep.lo_q93, ep.k - 1, 1u << 14, out)
             )) {

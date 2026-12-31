@@ -419,7 +419,7 @@ void bench_dgemm(nvbench::state& state) {
             );
         } else {
             const int mant_bits =
-                (method == "cuBLAS_FP64_Emu_Fixed72" || method == "cuBLAS_Bal_Emu_Fixed72") ? 72
+                (method == "cuBLAS_FP64_Emu_Fixed72" || method == "cuBLAS_Bal_Emu_Fixed72")   ? 72
                 : (method == "cuBLAS_FP64_Emu_Fixed64" || method == "cuBLAS_Bal_Emu_Fixed64") ? 64
                                                                                               : 55;
             check_cublas(
@@ -550,9 +550,7 @@ void bench_dgemm(nvbench::state& state) {
 
     auto& s_fb = state.add_summary("FallbackCells");
     s_fb.set_string("name", "FallbackCells");
-    s_fb.set_string(
-        "value", method == "Exact_TC_uFP64" ? std::to_string(fallback_cells) : "-"
-    );
+    s_fb.set_string("value", method == "Exact_TC_uFP64" ? std::to_string(fallback_cells) : "-");
 
     std::size_t korder_mismatches = 0;
     std::size_t exact_mismatches = 0;
@@ -791,9 +789,7 @@ void bench_dgemm_sweep(nvbench::state& state) {
         } else if (is_emu_cublas) {
             run_cublas_emu_fp64(blas.handle, m, n, k, d_a.data(), d_b.data(), d_c.data());
         } else if (method == "uFP64") {
-            gemm_bit_exact(
-                dp, s, d_a.data(), d_b.data(), d_c.data(), m, n, k, mode::ufp64_exact
-            );
+            gemm_bit_exact(dp, s, d_a.data(), d_b.data(), d_c.data(), m, n, k, mode::ufp64_exact);
         } else if (method == "DualPipe_BitExact") {
             gemm_bit_exact(dp, s, d_a.data(), d_b.data(), d_c.data(), m, n, k, mode::dual_pipe);
         } else if (method == "Exact_TC_uFP64") {
@@ -871,7 +867,12 @@ void bench_dgemm_sweep(nvbench::state& state) {
 NVBENCH_BENCH(bench_dgemm_sweep)
     .add_string_axis(
         "Case",
-        {"Outlier_0.1%", "Outlier_1%", "Outlier_5%", "Bands_2", "Bands_4", "Bands_8",
+        {"Outlier_0.1%",
+         "Outlier_1%",
+         "Outlier_5%",
+         "Bands_2",
+         "Bands_4",
+         "Bands_8",
          "K8192_Uniform"}
     )
     .add_string_axis(

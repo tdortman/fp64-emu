@@ -26,43 +26,128 @@ uint64_t eval_ufp64_36(int id, uint64_t bx, uint64_t by) noexcept {
     ufp64 y{fp64_emu_test::u64_to_d(by)};
     double res = 0.0;
     switch (id) {
-        case 0: res = static_cast<double>(exp(x)); break;
-        case 1: res = static_cast<double>(exp2(x)); break;
-        case 2: res = static_cast<double>(expm1(x)); break;
-        case 3: res = static_cast<double>(log(x)); break;
-        case 4: res = static_cast<double>(log2(x)); break;
-        case 5: res = static_cast<double>(log10(x)); break;
-        case 6: res = static_cast<double>(log1p(x)); break;
-        case 7: res = static_cast<double>(pow(x, y)); break;
-        case 8: res = static_cast<double>(sin(x)); break;
-        case 9: res = static_cast<double>(cos(x)); break;
-        case 10: res = static_cast<double>(tan(x)); break;
-        case 11: res = static_cast<double>(sinpi(x)); break;
-        case 12: res = static_cast<double>(cospi(x)); break;
-        case 13: res = static_cast<double>(atan(x)); break;
-        case 14: res = static_cast<double>(atan2(x, y)); break;
-        case 15: res = static_cast<double>(asin(x)); break;
-        case 16: res = static_cast<double>(acos(x)); break;
-        case 17: res = static_cast<double>(hypot(x, y)); break;
-        case 18: res = static_cast<double>(cbrt(x)); break;
-        case 19: res = static_cast<double>(sinh(x)); break;
-        case 20: res = static_cast<double>(cosh(x)); break;
-        case 21: res = static_cast<double>(tanh(x)); break;
-        case 22: res = static_cast<double>(asinh(x)); break;
-        case 23: res = static_cast<double>(acosh(x)); break;
-        case 24: res = static_cast<double>(atanh(x)); break;
-        case 25: res = static_cast<double>(erf(x)); break;
-        case 26: res = static_cast<double>(erfc(x)); break;
-        case 27: res = static_cast<double>(normcdf(x)); break;
-        case 28: res = static_cast<double>(erfinv(x)); break;
-        case 29: res = static_cast<double>(erfcinv(x)); break;
-        case 30: res = static_cast<double>(lgamma(x)); break;
-        case 31: res = static_cast<double>(tgamma(x)); break;
-        case 32: { ufp64 s{}, c{}; sincos(x, s, c); res = static_cast<double>(s); break; }
-        case 33: { ufp64 s{}, c{}; sincos(x, s, c); res = static_cast<double>(c); break; }
-        case 34: { ufp64 s{}, c{}; sincospi(x, s, c); res = static_cast<double>(s); break; }
-        case 35: { ufp64 s{}, c{}; sincospi(x, s, c); res = static_cast<double>(c); break; }
-        default: std::abort();
+        case 0:
+            res = static_cast<double>(exp(x));
+            break;
+        case 1:
+            res = static_cast<double>(exp2(x));
+            break;
+        case 2:
+            res = static_cast<double>(expm1(x));
+            break;
+        case 3:
+            res = static_cast<double>(log(x));
+            break;
+        case 4:
+            res = static_cast<double>(log2(x));
+            break;
+        case 5:
+            res = static_cast<double>(log10(x));
+            break;
+        case 6:
+            res = static_cast<double>(log1p(x));
+            break;
+        case 7:
+            res = static_cast<double>(pow(x, y));
+            break;
+        case 8:
+            res = static_cast<double>(sin(x));
+            break;
+        case 9:
+            res = static_cast<double>(cos(x));
+            break;
+        case 10:
+            res = static_cast<double>(tan(x));
+            break;
+        case 11:
+            res = static_cast<double>(sinpi(x));
+            break;
+        case 12:
+            res = static_cast<double>(cospi(x));
+            break;
+        case 13:
+            res = static_cast<double>(atan(x));
+            break;
+        case 14:
+            res = static_cast<double>(atan2(x, y));
+            break;
+        case 15:
+            res = static_cast<double>(asin(x));
+            break;
+        case 16:
+            res = static_cast<double>(acos(x));
+            break;
+        case 17:
+            res = static_cast<double>(hypot(x, y));
+            break;
+        case 18:
+            res = static_cast<double>(cbrt(x));
+            break;
+        case 19:
+            res = static_cast<double>(sinh(x));
+            break;
+        case 20:
+            res = static_cast<double>(cosh(x));
+            break;
+        case 21:
+            res = static_cast<double>(tanh(x));
+            break;
+        case 22:
+            res = static_cast<double>(asinh(x));
+            break;
+        case 23:
+            res = static_cast<double>(acosh(x));
+            break;
+        case 24:
+            res = static_cast<double>(atanh(x));
+            break;
+        case 25:
+            res = static_cast<double>(erf(x));
+            break;
+        case 26:
+            res = static_cast<double>(erfc(x));
+            break;
+        case 27:
+            res = static_cast<double>(normcdf(x));
+            break;
+        case 28:
+            res = static_cast<double>(erfinv(x));
+            break;
+        case 29:
+            res = static_cast<double>(erfcinv(x));
+            break;
+        case 30:
+            res = static_cast<double>(lgamma(x));
+            break;
+        case 31:
+            res = static_cast<double>(tgamma(x));
+            break;
+        case 32: {
+            ufp64 s{}, c{};
+            sincos(x, s, c);
+            res = static_cast<double>(s);
+            break;
+        }
+        case 33: {
+            ufp64 s{}, c{};
+            sincos(x, s, c);
+            res = static_cast<double>(c);
+            break;
+        }
+        case 34: {
+            ufp64 s{}, c{};
+            sincospi(x, s, c);
+            res = static_cast<double>(s);
+            break;
+        }
+        case 35: {
+            ufp64 s{}, c{};
+            sincospi(x, s, c);
+            res = static_cast<double>(c);
+            break;
+        }
+        default:
+            std::abort();
     }
     return fp64_emu_test::d_to_u64(res);
 }

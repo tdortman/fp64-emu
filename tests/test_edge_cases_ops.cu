@@ -73,7 +73,7 @@ __host__ __device__ void check_ops_and_conversions(int& fails) {
     };
     for (double v : vals) {
         T u = make_ufp_val<T>(v);
-        double rt = static_cast<double>(u);
+        auto rt = static_cast<double>(u);
         check(std::bit_cast<uint64_t>(rt) == std::bit_cast<uint64_t>(v));
     }
     check(isnan(make_ufp_val<T>(NAN)));
@@ -177,7 +177,7 @@ __host__ __device__ void check_ops_and_conversions(int& fails) {
         -INFINITY,
     };
     for (double d : f_cases) {
-        float got = static_cast<float>(make_ufp_val<T>(d));
+        auto got = static_cast<float>(make_ufp_val<T>(d));
         auto ref = static_cast<float>(d);
         check(std::bit_cast<uint32_t>(got) == std::bit_cast<uint32_t>(ref));
     }
@@ -851,7 +851,7 @@ TEST(ErgonomicsTest, LdexpFloorCeilTruncBitExact) {
     std::mt19937_64 rng(0xE4601234ULL);  // NOLINT(cert-msc51-cpp)
     for (int i = 0; i < 256; ++i) {
         uint64_t bits = rng();
-        double v = std::bit_cast<double>(bits);
+        auto v = std::bit_cast<double>(bits);
         int n = static_cast<int>(rng() % 2401u) - 1200;
         h_xs.push_back(v);
         h_ns.push_back(n);
@@ -1330,7 +1330,7 @@ TEST(Ufp64DirectedRounding, BitExactVsHardwareAllModes) {
 
     // Regression triples exercising directed FMA exact/borrowing boundaries and near-midpoint div.
     const double one_p_ulp = std::nextafter(1.0, 2.0);
-    const double tiny_sub = std::bit_cast<double>(0x0000000100000000ULL);  // 2^-1042
+    const auto tiny_sub = std::bit_cast<double>(0x0000000100000000ULL);  // 2^-1042
     const struct {
         double a, b, c;
     } extra_triples[] = {
@@ -1371,7 +1371,7 @@ TEST(Ufp64DirectedRounding, BitExactVsHardwareAllModes) {
         if (Q < (1ULL << 53)) Q += (1ULL << 53);
         const unsigned __int128 prod = static_cast<unsigned __int128>(Q) * B;
         const unsigned __int128 num = above ? (prod + r) : (prod - r);
-        const uint64_t A = static_cast<uint64_t>(num >> 54);
+        const auto A = static_cast<uint64_t>(num >> 54);
         const int ea = static_cast<int>(rng() % 200) - 100;
         const int eb = static_cast<int>(rng() % 200) - 100;
         const double sa = (i & 2) ? -1.0 : 1.0;
@@ -1741,13 +1741,13 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
 
     // 1. Atomics test: exact integer-representable doubles so sum is order-independent.
     constexpr int n_atom = 4096;
-    constexpr std::size_t n_atom_sz = static_cast<std::size_t>(n_atom);
+    constexpr auto n_atom_sz = static_cast<std::size_t>(n_atom);
     std::vector<double> h_vals(n_atom_sz);
     double expected_sum = 0.0;
     double expected_min = 1e300;
     double expected_max = -1e300;
     for (int i = 0; i < n_atom; ++i) {
-        double v = static_cast<double>((i - 2000) * 0.25);
+        auto v = static_cast<double>((i - 2000) * 0.25);
         h_vals[i] = v;
         expected_sum += v;
         expected_min = std::min(expected_min, v);
@@ -1800,7 +1800,7 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
 
     // 2. Complex + cuda::std::numeric_limits test
     constexpr int n_c = 512;
-    constexpr std::size_t n_c_sz = static_cast<std::size_t>(n_c);
+    constexpr auto n_c_sz = static_cast<std::size_t>(n_c);
     std::vector<double> har(n_c_sz), hai(n_c_sz), hbr(n_c_sz), hbi(n_c_sz);
     std::mt19937_64 rng(0xC0391E2026ULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-3.0, 3.0);

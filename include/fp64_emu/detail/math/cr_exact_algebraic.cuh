@@ -88,7 +88,7 @@ FP64_EMU_HOST_DEVICE void shl_u64_to_u128(uint64_t v, int s, uint64_t& lo, uint6
 // Unpack a finite positive IEEE-754 double into normalized 53-bit integer m in [2^52, 2^53) and
 // unbiased exponent e such that x = m * 2^(e - 52).
 FP64_EMU_HOST_DEVICE void unpack_pos_double(uint64_t abs_bits, uint64_t& m, int32_t& e) noexcept {
-    uint32_t biased = static_cast<uint32_t>(abs_bits >> 52);
+    auto biased = static_cast<uint32_t>(abs_bits >> 52);
     uint64_t frac = abs_bits & 0x000FFFFFFFFFFFFFULL;
     if (biased == 0u) {
         int lz = detail::ptx::clz64(frac);

@@ -1,7 +1,7 @@
 #include "detail/accuracy_common.cuh"
 
 #ifdef FP64_EMU_HAVE_MPFR
-#include "mpfr_oracle.hpp"
+    #include "mpfr_oracle.hpp"
 #endif
 
 #include <fp64_emu/math.cuh>
@@ -869,7 +869,7 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
     auto pool = cuda::device_default_memory_pool(dev);
 
     constexpr int n = 4096;
-    constexpr std::size_t n_sz = static_cast<std::size_t>(n);
+    constexpr auto n_sz = static_cast<std::size_t>(n);
     std::vector<double> hx_trig(n_sz), hx_unit(n_sz), hx_pos1(n_sz), hx_erfc(n_sz), hx_gam(n_sz);
     std::vector<double> hx_exp(n_sz), hx_pos(n_sz), hx_cr_trig(n_sz);
 
@@ -1210,7 +1210,8 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
             check_ulp(g.erfinv_v, r.erfinv_v, 5ULL, "erfinv_vs_cuda", hx_unit[i]);
             check_ulp(g.erfcinv_v, r.erfcinv_v, 5ULL, "erfcinv_vs_cuda", hx_erfc[i]);
             // Note: glibc 80-bit lgammal loses bits near negative roots; full 0-ULP verification
-            // against an independent oracle runs in verify-math-rne (and above when MPFR is linked).
+            // against an independent oracle runs in verify-math-rne (and above when MPFR is
+            // linked).
             if (hx_gam[i] > 0.0) {
                 check_ulp(g.lgamma_v, ld_lgamma, 1ULL, "lgamma", hx_gam[i]);
             }
@@ -1328,7 +1329,7 @@ TEST(Ufp64MathTest, ExtraAndCorrectlyRoundedTranscendentals) {
                             const char* name,
                             double x) {
             check_ulp(got, host_cr, host_tol, name, x);
-            double ref_d = static_cast<double>(ref_ld);
+            auto ref_d = static_cast<double>(ref_ld);
             if (std::isfinite(ref_d) && ref_d != 0.0) {
                 check_ulp(got, ref_d, 1ULL, name, x);
                 double ulp = std::fabs(std::nextafter(ref_d, ref_d * 2.0) - ref_d);
@@ -1609,7 +1610,7 @@ TEST(Ufp64MathTest, CorrectlyRoundedRneExact33) {
     stream.sync();
 
     for (std::size_t i = 0; i < n; ++i) {
-        const uint64_t host_out = std::bit_cast<uint64_t>(eval_exact33_fn<ufp64>(
+        const auto host_out = std::bit_cast<uint64_t>(eval_exact33_fn<ufp64>(
             cases[i].id, std::bit_cast<double>(cases[i].bx), std::bit_cast<double>(cases[i].by)
         ));
         EXPECT_EQ(gpu_out[i], cases[i].expected) << "GPU 0-ULP RNE mismatch on " << cases[i].name;

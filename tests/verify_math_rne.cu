@@ -222,11 +222,18 @@ int main(int argc, char** argv) {
     std::vector<int> ids;
     std::vector<uint64_t> xs;
     std::vector<uint64_t> ys;
-    int id = 0;
-    unsigned long long bx = 0ULL;
-    unsigned long long by = 0ULL;
-    while (std::scanf("%d %llx %llx", &id, &bx, &by) == 3) {
-        ids.push_back(id);
+    char line[256];
+    while (std::fgets(line, sizeof(line), stdin) != nullptr) {
+        char* end1 = nullptr;
+        char* end2 = nullptr;
+        char* end3 = nullptr;
+        const long id = std::strtol(line, &end1, 10);
+        if (end1 == line) continue;
+        const unsigned long long bx = std::strtoull(end1, &end2, 16);
+        if (end2 == end1) continue;
+        const unsigned long long by = std::strtoull(end2, &end3, 16);
+        if (end3 == end2) continue;
+        ids.push_back(static_cast<int>(id));
         xs.push_back(static_cast<uint64_t>(bx));
         ys.push_back(static_cast<uint64_t>(by));
     }
@@ -268,7 +275,7 @@ int main(int argc, char** argv) {
 
     int host_gpu_diffs = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        uint64_t host_out = std::bit_cast<uint64_t>(
+        auto host_out = std::bit_cast<uint64_t>(
             eval_public_36(ids[i], std::bit_cast<double>(xs[i]), std::bit_cast<double>(ys[i]))
         );
         bool g_nan = ((gpu_out[i] & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) &&

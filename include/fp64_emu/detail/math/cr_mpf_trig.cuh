@@ -649,7 +649,7 @@ atan2_exact_rne(double y, double x) noexcept {
             if (q_bits > 0ULL && (q_bits & 1ULL) == 0ULL) {
                 uint64_t m_mid = 0ULL;
                 int32_t p_mid = 0;
-                const uint32_t q_exp = static_cast<uint32_t>(q_bits >> 52);
+                const auto q_exp = static_cast<uint32_t>(q_bits >> 52);
                 const uint64_t q_frac = q_bits & 0x000FFFFFFFFFFFFFULL;
                 if (q_exp == 0u) {
                     m_mid = (q_bits << 1) - 1ULL;
@@ -672,10 +672,9 @@ atan2_exact_rne(double y, double x) noexcept {
                 if (shift >= 0 && shift <= 75) {
                     exact_mid = ((static_cast<unsigned __int128>(my) << shift) == rhs);
                 } else if (shift < 0 && shift >= -53) {
-                    const uint32_t rsh = static_cast<uint32_t>(-shift);
-                    exact_mid =
-                        ((my & ((1ULL << rsh) - 1ULL)) == 0ULL) &&
-                        (static_cast<unsigned __int128>(my >> rsh) == rhs);
+                    const auto rsh = static_cast<uint32_t>(-shift);
+                    exact_mid = ((my & ((1ULL << rsh) - 1ULL)) == 0ULL) &&
+                                (static_cast<unsigned __int128>(my >> rsh) == rhs);
                 }
                 if (exact_mid) --q_bits;
             }

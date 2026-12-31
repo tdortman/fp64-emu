@@ -386,39 +386,96 @@ inline uint64_t mpfr_oracle_36(int id, uint64_t bx, uint64_t by = 0ULL) noexcept
     int t = 0;
     int lg_sign = 0;
     switch (id) {
-        case 0: t = mpfr_exp(mr, mx, MPFR_RNDN); break;
-        case 1: t = mpfr_exp2(mr, mx, MPFR_RNDN); break;
-        case 2: t = mpfr_expm1(mr, mx, MPFR_RNDN); break;
-        case 3: t = mpfr_log(mr, mx, MPFR_RNDN); break;
-        case 4: t = mpfr_log2(mr, mx, MPFR_RNDN); break;
-        case 5: t = mpfr_log10(mr, mx, MPFR_RNDN); break;
-        case 6: t = mpfr_log1p(mr, mx, MPFR_RNDN); break;
+        case 0:
+            t = mpfr_exp(mr, mx, MPFR_RNDN);
+            break;
+        case 1:
+            t = mpfr_exp2(mr, mx, MPFR_RNDN);
+            break;
+        case 2:
+            t = mpfr_expm1(mr, mx, MPFR_RNDN);
+            break;
+        case 3:
+            t = mpfr_log(mr, mx, MPFR_RNDN);
+            break;
+        case 4:
+            t = mpfr_log2(mr, mx, MPFR_RNDN);
+            break;
+        case 5:
+            t = mpfr_log10(mr, mx, MPFR_RNDN);
+            break;
+        case 6:
+            t = mpfr_log1p(mr, mx, MPFR_RNDN);
+            break;
         case 8:
-        case 32: t = mpfr_sin(mr, mx, MPFR_RNDN); break;
+        case 32:
+            t = mpfr_sin(mr, mx, MPFR_RNDN);
+            break;
         case 9:
-        case 33: t = mpfr_cos(mr, mx, MPFR_RNDN); break;
-        case 10: t = mpfr_tan(mr, mx, MPFR_RNDN); break;
+        case 33:
+            t = mpfr_cos(mr, mx, MPFR_RNDN);
+            break;
+        case 10:
+            t = mpfr_tan(mr, mx, MPFR_RNDN);
+            break;
         case 11:
-        case 34: t = mpfr_sinpi(mr, mx, MPFR_RNDN); break;
+        case 34:
+            t = mpfr_sinpi(mr, mx, MPFR_RNDN);
+            break;
         case 12:
-        case 35: t = mpfr_cospi(mr, mx, MPFR_RNDN); break;
-        case 13: t = mpfr_atan(mr, mx, MPFR_RNDN); break;
-        case 14: t = mpfr_atan2(mr, mx, my, MPFR_RNDN); break;
-        case 15: t = mpfr_asin(mr, mx, MPFR_RNDN); break;
-        case 16: t = mpfr_acos(mr, mx, MPFR_RNDN); break;
-        case 17: t = mpfr_hypot(mr, mx, my, MPFR_RNDN); break;
-        case 18: t = mpfr_cbrt(mr, mx, MPFR_RNDN); break;
-        case 19: t = mpfr_sinh(mr, mx, MPFR_RNDN); break;
-        case 20: t = mpfr_cosh(mr, mx, MPFR_RNDN); break;
-        case 21: t = mpfr_tanh(mr, mx, MPFR_RNDN); break;
-        case 22: t = mpfr_asinh(mr, mx, MPFR_RNDN); break;
-        case 23: t = mpfr_acosh(mr, mx, MPFR_RNDN); break;
-        case 24: t = mpfr_atanh(mr, mx, MPFR_RNDN); break;
-        case 25: t = mpfr_erf(mr, mx, MPFR_RNDN); break;
-        case 26: t = mpfr_erfc(mr, mx, MPFR_RNDN); break;
-        case 30: t = mpfr_lgamma(mr, &lg_sign, mx, MPFR_RNDN); break;
-        case 31: t = mpfr_gamma(mr, mx, MPFR_RNDN); break;
-        default: std::abort();
+        case 35:
+            t = mpfr_cospi(mr, mx, MPFR_RNDN);
+            break;
+        case 13:
+            t = mpfr_atan(mr, mx, MPFR_RNDN);
+            break;
+        case 14:
+            t = mpfr_atan2(mr, mx, my, MPFR_RNDN);
+            break;
+        case 15:
+            t = mpfr_asin(mr, mx, MPFR_RNDN);
+            break;
+        case 16:
+            t = mpfr_acos(mr, mx, MPFR_RNDN);
+            break;
+        case 17:
+            t = mpfr_hypot(mr, mx, my, MPFR_RNDN);
+            break;
+        case 18:
+            t = mpfr_cbrt(mr, mx, MPFR_RNDN);
+            break;
+        case 19:
+            t = mpfr_sinh(mr, mx, MPFR_RNDN);
+            break;
+        case 20:
+            t = mpfr_cosh(mr, mx, MPFR_RNDN);
+            break;
+        case 21:
+            t = mpfr_tanh(mr, mx, MPFR_RNDN);
+            break;
+        case 22:
+            t = mpfr_asinh(mr, mx, MPFR_RNDN);
+            break;
+        case 23:
+            t = mpfr_acosh(mr, mx, MPFR_RNDN);
+            break;
+        case 24:
+            t = mpfr_atanh(mr, mx, MPFR_RNDN);
+            break;
+        case 25:
+            t = mpfr_erf(mr, mx, MPFR_RNDN);
+            break;
+        case 26:
+            t = mpfr_erfc(mr, mx, MPFR_RNDN);
+            break;
+        case 30:
+            t = mpfr_lgamma(mr, &lg_sign, mx, MPFR_RNDN);
+            break;
+        case 31:
+            t = mpfr_gamma(mr, mx, MPFR_RNDN);
+            break;
+        default:
+            std::abort();
     }
     uint64_t out = mpfr_finalize_f64(mr, t);
     mpfr_clear(mx);

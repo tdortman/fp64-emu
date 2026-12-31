@@ -1,5 +1,5 @@
-// Exhaustive hardware MUFU + PTX-ISA worst-case seed verification for Lean hypotheses
-// (RcpSeedValid, SqrtSeedValid, RsqrtSeedValid in proofs/Ufp64Proofs/{DivSqrt,Sqrt}.lean).
+// Exhaustive hardware MUFU + PTX-ISA worst-case seed verification for ufp64
+// reciprocal, square-root, and reciprocal square-root seed bounds.
 //
 // Sweeps 100% of all 2^23 + 1 possible FP32 inputs to rcp.approx.ftz.f32 in [1, 2]
 // and 100% of all 2 * (2^23 + 1) possible FP32 inputs to rsqrt.approx.ftz.f32 in [1, 4],
@@ -44,8 +44,8 @@ __device__ __forceinline__ void atomic_max_u128_approx(
     unsigned long long* lo_addr,
     unsigned __int128 v
 ) {
-    unsigned long long hi = static_cast<unsigned long long>(v >> 64);
-    unsigned long long lo = static_cast<unsigned long long>(v);
+    auto hi = static_cast<unsigned long long>(v >> 64);
+    auto lo = static_cast<unsigned long long>(v);
     unsigned long long prev_hi = atomicMax(hi_addr, hi);
     if (hi >= prev_hi) {
         atomicMax(lo_addr, lo);
@@ -87,7 +87,7 @@ check_rcp_seed(uint32_t k, float xf, float r0f_raw, SeedStats* stats) {
 
     // Raw FP32 MUFU.RCP relative error |1 - xf * r0f_raw|
     const double rel = fabs(1.0 - static_cast<double>(xf) * static_cast<double>(r0f_raw));
-    const unsigned long long rel_bits = static_cast<unsigned long long>(__double_as_longlong(rel));
+    const auto rel_bits = static_cast<unsigned long long>(__double_as_longlong(rel));
     atomic_max_u64(&stats->max_rcp_raw_rel_u64, rel_bits);
 }
 
@@ -192,9 +192,9 @@ check_rsqrt_seed(uint32_t odd, uint32_t k, float xf, float y0f_raw, SeedStats* s
     const double y_d = static_cast<double>(Y0) * 0x1p-30;
     const double eps_ex = fma(s_d, y_d, -1.0);
     const uint64_t x_pts[3] = {x_min, x_min + ((x_max - x_min) >> 1), x_max};
-    for (int pi = 0; pi < 3; ++pi) {
-        const int64_t r_q60 = static_cast<int64_t>(x_pts[pi] - s2);
-        const int32_t r_hi = static_cast<int32_t>(r_q60 >> 20);
+    for (unsigned long x_pt : x_pts) {
+        const auto r_q60 = static_cast<int64_t>(x_pt - s2);
+        const auto r_hi = static_cast<int32_t>(r_q60 >> 20);
         const float r_hi_f = __fsub_rn(__int_as_float(r_hi + 0x4B400000), 12582912.0f);
         const float tf = __fmul_rn(r_hi_f, y0f);
         const float eps_f = __fmaf_rn(s0f, y0f, -1.0f);
@@ -208,15 +208,14 @@ check_rsqrt_seed(uint32_t odd, uint32_t k, float xf, float y0f_raw, SeedStats* s
         if (!(sec_err <= 16.0)) {
             atomicAdd(&stats->violations, 1u);
         }
-        const unsigned long long sec_err_bits =
-            static_cast<unsigned long long>(__double_as_longlong(sec_err));
+        const auto sec_err_bits = static_cast<unsigned long long>(__double_as_longlong(sec_err));
         atomic_max_u64(&stats->max_sqrt_sec_err_u64, sec_err_bits);
     }
 
     // Raw FP32 MUFU.RSQRT relative error |y0f_raw - 1/sqrt(xf)| / (1/sqrt(xf)) = |y0f_raw *
     // sqrt(xf) - 1|.
     const double rel = fabs(static_cast<double>(y0f_raw) * sqrt(static_cast<double>(xf)) - 1.0);
-    const unsigned long long rel_bits = static_cast<unsigned long long>(__double_as_longlong(rel));
+    const auto rel_bits = static_cast<unsigned long long>(__double_as_longlong(rel));
     atomic_max_u64(&stats->max_rsqrt_raw_rel_u64, rel_bits);
 }
 
@@ -281,7 +280,7 @@ __global__ void k_sweep_rsqrt_d2(SeedStats* stats) {
     if (!(err <= 16.0)) {
         atomicAdd(&stats->violations, 1u);
     }
-    const unsigned long long err_bits = static_cast<unsigned long long>(__double_as_longlong(err));
+    const auto err_bits = static_cast<unsigned long long>(__double_as_longlong(err));
     atomic_max_u64(&stats->max_rsqrt_d2_err_u64, err_bits);
 }
 

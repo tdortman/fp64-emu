@@ -89,7 +89,9 @@ class Case:
         else:
             b = [v for col in self.B for v in col]
         head = struct.pack("<4i2d", M, N, K, self.mode, 1.0, 0.0)
-        return head + struct.pack(f"<{len(a) + len(b) + M * N}d", *a, *b, *([0.0] * (M * N)))
+        return head + struct.pack(
+            f"<{len(a) + len(b) + M * N}d", *a, *b, *([0.0] * (M * N))
+        )
 
 
 def gen(rng: random.Random, rows: int, K: int, fn):
@@ -97,7 +99,9 @@ def gen(rng: random.Random, rows: int, K: int, fn):
 
 
 def make(rng: random.Random, name: str, M: int, N: int, K: int, fa, fb) -> Case:
-    return Case(name, M, N, K, gen(rng, M, K, fa), gen(rng, N, K, fb), mode=rng.randint(0, 1))
+    return Case(
+        name, M, N, K, gen(rng, M, K, fa), gen(rng, N, K, fb), mode=rng.randint(0, 1)
+    )
 
 
 def cert_attack_cases() -> list[Case]:
@@ -158,11 +162,25 @@ def family_cases(rng: random.Random) -> list[Case]:
                     N,
                     K,
                     lambda r, i, k, s=s: math.ldexp(rnd(r, -5, 5), s[k]),
-                    lambda r, i, k, s=s, b=balanced: math.ldexp(rnd(r, -5, 5), -s[k] if b else 0),
+                    lambda r, i, k, s=s, b=balanced: math.ldexp(
+                        rnd(r, -5, 5), -s[k] if b else 0
+                    ),
                 )
             )
-    specials = [0.0, -0.0, INF, -INF, NAN, MAXF, -MAXF, 5e-324, -5e-324, 2.2250738585072014e-308]
+    specials = [
+        0.0,
+        -0.0,
+        INF,
+        -INF,
+        NAN,
+        MAXF,
+        -MAXF,
+        5e-324,
+        -5e-324,
+        2.2250738585072014e-308,
+    ]
     for p in (0.05, 0.3, 0.7):
+
         def sp(r, i, k, p=p):
             return r.choice(specials) if r.random() < p else rnd(r, -3, 3)
 
@@ -173,16 +191,36 @@ def family_cases(rng: random.Random) -> list[Case]:
         lambda r, i, k: rnd(r, -80, -40) if r.random() < 0.5 else rnd(r, -3, 3),
         10,
     )
-    add("subnormal_out", lambda r, i, k: rnd(r, -560, -520), lambda r, i, k: rnd(r, -560, -505), 10)
+    add(
+        "subnormal_out",
+        lambda r, i, k: rnd(r, -560, -520),
+        lambda r, i, k: rnd(r, -560, -505),
+        10,
+    )
     add(
         "subnormal_in",
         lambda r, i, k: math.ldexp(r.getrandbits(r.randint(1, 52)), -1074),
         lambda r, i, k: rnd(r, -5, 60),
         10,
     )
-    add("deep_underflow", lambda r, i, k: rnd(r, -600, -530), lambda r, i, k: rnd(r, -560, -530), 8)
-    add("overflow", lambda r, i, k: rnd(r, 505, 515), lambda r, i, k: rnd(r, 505, 512), 10)
-    add("integers", lambda r, i, k: float(r.randint(-3, 3)), lambda r, i, k: float(r.randint(-3, 3)), 10)
+    add(
+        "deep_underflow",
+        lambda r, i, k: rnd(r, -600, -530),
+        lambda r, i, k: rnd(r, -560, -530),
+        8,
+    )
+    add(
+        "overflow",
+        lambda r, i, k: rnd(r, 505, 515),
+        lambda r, i, k: rnd(r, 505, 512),
+        10,
+    )
+    add(
+        "integers",
+        lambda r, i, k: float(r.randint(-3, 3)),
+        lambda r, i, k: float(r.randint(-3, 3)),
+        10,
+    )
     return cases
 
 
@@ -195,7 +233,9 @@ def tie_cases(rng: random.Random, count: int = 120) -> list[Case]:
         terms = [head, math.ulp(head) / 2]
         sign = rng.choice([-1, 0, 1])
         if sign:
-            terms.append(sign * math.ldexp(head, -rng.choice([54, 60, 80, 106, 107, 130, 200])))
+            terms.append(
+                sign * math.ldexp(head, -rng.choice([54, 60, 80, 106, 107, 130, 200]))
+            )
         for _ in range(rng.randint(0, 2)):
             x = math.ldexp(rnd(rng, -3, 3), min(1019, base + rng.randint(-20, 30)))
             terms += [x, -x]
@@ -235,7 +275,17 @@ def big_cases(rng: random.Random) -> list[Case]:
                     lambda r, i, k, s=s: rnd(r, -s, s),
                 )
             )
-    cases.append(make(rng, "bigM", 4100, 2, 32, lambda r, i, k: rnd(r, -30, 30), lambda r, i, k: rnd(r, -30, 30)))
+    cases.append(
+        make(
+            rng,
+            "bigM",
+            4100,
+            2,
+            32,
+            lambda r, i, k: rnd(r, -30, 30),
+            lambda r, i, k: rnd(r, -30, 30),
+        )
+    )
     for _ in range(12):
         M, K = rng.choice([2, 9, 33]), rng.choice([3, 64, 200])
         s = rng.choice([2, 30, 400])
@@ -286,10 +336,12 @@ def main() -> int:
                 if (b_tc or b_ref) and (tc_bad + ref_bad) <= 15:
                     print(
                         f"MISMATCH {c.family} M={c.M} N={c.N} K={c.K} mode={c.mode} "
-                        f"cell=({i},{j}) want={want.hex()} tc={rc[idx].hex()} ref={rr[idx].hex()}",
+                        f"cell=({i},{j}) want={float(want).hex()} tc={rc[idx].hex()} ref={rr[idx].hex()}",
                         file=sys.stderr,
                     )
-    print(f"verify-dgemm-oracle: seed={seed} cases={len(cases)} cells={total_cells} tc_bad={tc_bad} ref_bad={ref_bad}")
+    print(
+        f"verify-dgemm-oracle: seed={seed} cases={len(cases)} cells={total_cells} tc_bad={tc_bad} ref_bad={ref_bad}"
+    )
     return 0 if (tc_bad == 0 and ref_bad == 0) else 1
 
 

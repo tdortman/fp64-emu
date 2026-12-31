@@ -297,7 +297,10 @@ static void bench_poly15(nvbench::state& state) {
     add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_poly15)
-    .add_string_axis("Input", {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
+    .add_string_axis(
+        "Input",
+        {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"}
+    )
     .add_string_axis(
         "Method",
         {
@@ -461,7 +464,10 @@ static void bench_stencil27(nvbench::state& state) {
     add_err_summary(state, max_rel, pass);
 }
 NVBENCH_BENCH(bench_stencil27)
-    .add_string_axis("Input", {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
+    .add_string_axis(
+        "Input",
+        {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"}
+    )
     .add_string_axis(
         "Method",
         {
@@ -656,7 +662,10 @@ static void bench_nbody(nvbench::state& state) {
     add_err_summary(state, max_bw, pass, "Max Bw (eps64)", max_pure_rel);
 }
 NVBENCH_BENCH(bench_nbody)
-    .add_string_axis("Input", {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
+    .add_string_axis(
+        "Input",
+        {"Uniform", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"}
+    )
     .add_string_axis(
         "Method",
         {
@@ -790,7 +799,10 @@ static void bench_fir64(nvbench::state& state) {
     add_err_summary(state, max_rel, pass, "Max Hybrid Err", max_pure_rel);
 }
 NVBENCH_BENCH(bench_fir64)
-    .add_string_axis("Input", {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"})
+    .add_string_axis(
+        "Input",
+        {"Smooth", "RandomOutliers_0.1%", "RandomOutliers_1%", "RandomOutliers_5%"}
+    )
     .add_string_axis(
         "Method",
         {

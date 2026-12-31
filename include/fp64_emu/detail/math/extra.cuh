@@ -98,12 +98,10 @@ FP64_EMU_DEVICE void sinpi_reduce_fast(ufp64_fast ax, uint32_t& q, ufp64_fast& r
     uint64_t mag_n = 0ULL;
     int32_t e_n = 0;
     detail::unpacked::normalize_60(n, neg_n, mag_n, e_n);
-    if (iszero(n) || e_n > 54) {
+    if (iszero(n) || e_n > 54 || e_n < 0) {
         q = 0u;
-    } else if (e_n >= 0) {
-        q = static_cast<uint32_t>((mag_n >> (60 - e_n)) & 3ULL);
     } else {
-        q = 0u;
+        q = static_cast<uint32_t>((mag_n >> (60 - e_n)) & 3ULL);
     }
 }
 
@@ -267,7 +265,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE float erfcinv_seed_f32(ufp64_fast p) noexcept
 FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_fast erfinv_central_fast(ufp64_fast ay) noexcept {
     const ufp64_fast half_sqrt_pi = ufp64_fast::from_raw(2043500160632187560LL, -1.0f);
     const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
-    float y = static_cast<float>(ay);
+    auto y = static_cast<float>(ay);
     float z = y * y;
     float s = 0.000124f;
     s = __fmaf_rn(s, z, 0.00055f);

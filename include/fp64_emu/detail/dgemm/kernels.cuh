@@ -172,7 +172,7 @@ FP64_EMU_DEVICE_NOINLINE void dgemm_tile_native(
 }
 
 FP64_EMU_DEVICE void cp_async_16(void* smem_ptr, const void* gmem_ptr) noexcept {
-    uint32_t smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
+    auto smem_addr = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n"
                  :
                  : "r"(smem_addr), "l"(gmem_ptr)

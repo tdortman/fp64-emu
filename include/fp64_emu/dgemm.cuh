@@ -72,7 +72,7 @@ inline void gemm_bit_exact(
     auto pool = cuda::device_default_memory_pool(runner.device());
     const int64_t count_a = static_cast<int64_t>(M) * static_cast<int64_t>(K);
     const int64_t count_b = static_cast<int64_t>(K) * static_cast<int64_t>(N);
-    const std::size_t total_unp = static_cast<std::size_t>(count_a + count_b);
+    const auto total_unp = static_cast<std::size_t>(count_a + count_b);
 
     if (exec_mode == mode::ufp64_exact) {
         auto unpacked_buf = cuda::make_buffer<int4>(stream, pool, total_unp, cuda::no_init);

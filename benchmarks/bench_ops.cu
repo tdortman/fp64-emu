@@ -86,7 +86,9 @@ void verify_ops_slice(
     double max_rel = 0.0;
     for (std::size_t i = 0; i < h_out.size(); ++i) {
         if (!std::isfinite(h_out[i])) {
-            throw std::runtime_error(label + " produced non-finite output at lane " + std::to_string(i));
+            throw std::runtime_error(
+                label + " produced non-finite output at lane " + std::to_string(i)
+            );
         }
         if (native_ref != nullptr) {
             const double r = (*native_ref)[i];
@@ -104,7 +106,9 @@ void verify_ops_slice(
         if (max_rel > max_rel_tol) {
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%.3e (tol %.3e)", max_rel, max_rel_tol);
-            throw std::runtime_error(label + " exceeded relative error tolerance: " + std::string(buf));
+            throw std::runtime_error(
+                label + " exceeded relative error tolerance: " + std::string(buf)
+            );
         }
         auto& s = state.add_summary("ops/verify");
         s.set_string("name", "Verify");
@@ -659,8 +663,8 @@ static void bench_fma(nvbench::state& state) {
     const bool diff_chain =
         (method == "uFP64_DualPipe" || method == "uFP64_Exact_DualPipe" ||
          method == "BFP64_SplitAcc_58b" || method == "BFP64_DualPipe" ||
-         method == "TC_FP64_MMA_S8" || method == "Ozaki2_CRT_S8" ||
-         method == "Ozaki2_DualPipe" || method == "TriPipe_TC_BFP_Native");
+         method == "TC_FP64_MMA_S8" || method == "Ozaki2_CRT_S8" || method == "Ozaki2_DualPipe" ||
+         method == "TriPipe_TC_BFP_Native");
     const bool bit_exact =
         (method == "Native_FP64" || method == "uFP64_Exact" || method == "uFP64_Exact_Native" ||
          method == "SoftFloat" || method == "CCCL_fp64emu_high_fma");
@@ -860,9 +864,8 @@ static void bench_div_sqrt(nvbench::state& state) {
             stream.sync();
         }
         const bool bit_exact =
-            (method == "Native_FP64" || method == "uFP64_Exact" ||
-             method == "uFP64_Exact_Native" || method == "SoftFloat" ||
-             method == "Mesa_float64" || method == "CCCL_fp64emu_high");
+            (method == "Native_FP64" || method == "uFP64_Exact" || method == "uFP64_Exact_Native" ||
+             method == "SoftFloat" || method == "Mesa_float64" || method == "CCCL_fp64emu_high");
         verify_ops_slice(
             state, stream, d_out.data(), "bench_sqrt/" + method, &sqrt_ref, bit_exact, 1e-10
         );

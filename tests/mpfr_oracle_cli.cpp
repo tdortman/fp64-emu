@@ -4,14 +4,22 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 int main() {
-    int id = 0;
-    unsigned long long bx = 0ULL;
-    unsigned long long by = 0ULL;
-    while (std::scanf("%d %llx %llx", &id, &bx, &by) == 3) {
+    char line[256];
+    while (std::fgets(line, sizeof(line), stdin) != nullptr) {
+        char* end1 = nullptr;
+        char* end2 = nullptr;
+        char* end3 = nullptr;
+        const long id = std::strtol(line, &end1, 10);
+        if (end1 == line) continue;
+        const unsigned long long bx = std::strtoull(end1, &end2, 16);
+        if (end2 == end1) continue;
+        const unsigned long long by = std::strtoull(end2, &end3, 16);
+        if (end3 == end2) continue;
         const uint64_t ref = fp64_emu_test::mpfr_oracle_36(
-            id, static_cast<uint64_t>(bx), static_cast<uint64_t>(by)
+            static_cast<int>(id), static_cast<uint64_t>(bx), static_cast<uint64_t>(by)
         );
         std::printf("%016llx\n", static_cast<unsigned long long>(ref));
     }

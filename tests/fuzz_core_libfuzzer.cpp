@@ -79,13 +79,26 @@ uint64_t mpfr_dir_op(int op, mpfr_rnd_t rnd, double a, double b, double c) noexc
     mpfr_set_d(mc, c, MPFR_RNDN);
     int t = 0;
     switch (op) {
-        case 0: t = mpfr_add(mr, ma, mb, rnd); break;
-        case 1: t = mpfr_sub(mr, ma, mb, rnd); break;
-        case 2: t = mpfr_mul(mr, ma, mb, rnd); break;
-        case 3: t = mpfr_fma(mr, ma, mb, mc, rnd); break;
-        case 4: t = mpfr_div(mr, ma, mb, rnd); break;
-        case 5: t = mpfr_sqrt(mr, ma, rnd); break;
-        default: std::abort();
+        case 0:
+            t = mpfr_add(mr, ma, mb, rnd);
+            break;
+        case 1:
+            t = mpfr_sub(mr, ma, mb, rnd);
+            break;
+        case 2:
+            t = mpfr_mul(mr, ma, mb, rnd);
+            break;
+        case 3:
+            t = mpfr_fma(mr, ma, mb, mc, rnd);
+            break;
+        case 4:
+            t = mpfr_div(mr, ma, mb, rnd);
+            break;
+        case 5:
+            t = mpfr_sqrt(mr, ma, rnd);
+            break;
+        default:
+            std::abort();
     }
     t = mpfr_check_range(mr, t, rnd);
     t = mpfr_subnormalize(mr, t, rnd);
@@ -109,8 +122,9 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
 
     // 1. Exact double round-trip (NaN payload aside).
     if (!eq_ieee64(d_to_u64(static_cast<double>(ua)), ba)) {
-        std::fprintf(stderr, "from/to_double mismatch for 0x%016llx\n",
-                     static_cast<unsigned long long>(ba));
+        std::fprintf(
+            stderr, "from/to_double mismatch for 0x%016llx\n", static_cast<unsigned long long>(ba)
+        );
         std::abort();
     }
 
@@ -118,13 +132,15 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
     const float fa_got = static_cast<float>(ua);
     const float fa_ref = static_cast<float>(a);
     if (!eq_ieee32(std::bit_cast<uint32_t>(fa_got), std::bit_cast<uint32_t>(fa_ref))) {
-        std::fprintf(stderr, "to_float mismatch for 0x%016llx\n",
-                     static_cast<unsigned long long>(ba));
+        std::fprintf(
+            stderr, "to_float mismatch for 0x%016llx\n", static_cast<unsigned long long>(ba)
+        );
         std::abort();
     }
     const float f_in = std::bit_cast<float>(static_cast<uint32_t>(ba));
-    if (!eq_ieee64(d_to_u64(static_cast<double>(ufp64{f_in})),
-                   d_to_u64(static_cast<double>(f_in)))) {
+    if (!eq_ieee64(
+            d_to_u64(static_cast<double>(ufp64{f_in})), d_to_u64(static_cast<double>(f_in))
+        )) {
         std::fprintf(stderr, "from_float mismatch for 0x%08x\n", static_cast<uint32_t>(ba));
         std::abort();
     }
@@ -137,8 +153,8 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
     const ufp64 uu64{u64_in};
     const ufp64 ui32{i32_in};
     const ufp64 uu32{u32_in};
-    if ((ui64.m & 0xFFLL) != 0LL || (uu64.m & 0xFFLL) != 0LL ||
-        (ui32.m & 0xFFLL) != 0LL || (uu32.m & 0xFFLL) != 0LL) {
+    if ((ui64.m & 0xFFLL) != 0LL || (uu64.m & 0xFFLL) != 0LL || (ui32.m & 0xFFLL) != 0LL ||
+        (uu32.m & 0xFFLL) != 0LL) {
         std::fprintf(stderr, "from_int low-8-zero invariant violated\n");
         std::abort();
     }
@@ -146,8 +162,9 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
         d_to_u64(static_cast<double>(uu64)) != d_to_u64(static_cast<double>(u64_in)) ||
         d_to_u64(static_cast<double>(ui32)) != d_to_u64(static_cast<double>(i32_in)) ||
         d_to_u64(static_cast<double>(uu32)) != d_to_u64(static_cast<double>(u32_in))) {
-        std::fprintf(stderr, "from_int value mismatch for 0x%016llx\n",
-                     static_cast<unsigned long long>(ba));
+        std::fprintf(
+            stderr, "from_int value mismatch for 0x%016llx\n", static_cast<unsigned long long>(ba)
+        );
         std::abort();
     }
 
@@ -169,15 +186,17 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
     // 3. Comparisons including non-canonical |m| == 2^61 representation when |a| is a power of 2.
     ufp64 ua_test = ua;
     if ((mode & 1u) && std::isfinite(a) && a != 0.0 &&
-        (ua.m == detail::unpacked::kOne || ua.m == -detail::unpacked::kOne) &&
-        ua.exp > -1074.0f) {
+        (ua.m == detail::unpacked::kOne || ua.m == -detail::unpacked::kOne) && ua.exp > -1074.0f) {
         ua_test = ufp64::from_raw(ua.m * 2LL, ua.exp - 1.0f);
     }
-    if ((ua_test == ub) != (a == b) || (ua_test != ub) != (a != b) ||
-        (ua_test < ub) != (a < b) || (ua_test <= ub) != (a <= b) ||
-        (ua_test > ub) != (a > b) || (ua_test >= ub) != (a >= b)) {
-        std::fprintf(stderr, "cmp mismatch for a=0x%016llx b=0x%016llx\n",
-                     static_cast<unsigned long long>(ba), static_cast<unsigned long long>(bb));
+    if ((ua_test == ub) != (a == b) || (ua_test != ub) != (a != b) || (ua_test < ub) != (a < b) ||
+        (ua_test <= ub) != (a <= b) || (ua_test > ub) != (a > b) || (ua_test >= ub) != (a >= b)) {
+        std::fprintf(
+            stderr,
+            "cmp mismatch for a=0x%016llx b=0x%016llx\n",
+            static_cast<unsigned long long>(ba),
+            static_cast<unsigned long long>(bb)
+        );
         std::abort();
     }
 
@@ -188,14 +207,21 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
         !eq_ieee64(d_to_u64(static_cast<double>(round(ua))), d_to_u64(std::round(a))) ||
         !eq_ieee64(d_to_u64(static_cast<double>(rint(ua))), d_to_u64(std::rint(a))) ||
         !eq_ieee64(d_to_u64(static_cast<double>(fmod(ua, ub))), d_to_u64(std::fmod(a, b))) ||
-        !eq_ieee64(d_to_u64(static_cast<double>(remainder(ua, ub))),
-                   d_to_u64(std::remainder(a, b))) ||
-        !eq_ieee64(d_to_u64(static_cast<double>(copysign(ua, ub))),
-                   d_to_u64(std::copysign(a, b))) ||
-        !eq_ieee64(d_to_u64(static_cast<double>(nextafter(ua, ub))),
-                   d_to_u64(std::nextafter(a, b)))) {
-        std::fprintf(stderr, "round/rem mismatch for a=0x%016llx b=0x%016llx\n",
-                     static_cast<unsigned long long>(ba), static_cast<unsigned long long>(bb));
+        !eq_ieee64(
+            d_to_u64(static_cast<double>(remainder(ua, ub))), d_to_u64(std::remainder(a, b))
+        ) ||
+        !eq_ieee64(
+            d_to_u64(static_cast<double>(copysign(ua, ub))), d_to_u64(std::copysign(a, b))
+        ) ||
+        !eq_ieee64(
+            d_to_u64(static_cast<double>(nextafter(ua, ub))), d_to_u64(std::nextafter(a, b))
+        )) {
+        std::fprintf(
+            stderr,
+            "round/rem mismatch for a=0x%016llx b=0x%016llx\n",
+            static_cast<unsigned long long>(ba),
+            static_cast<unsigned long long>(bb)
+        );
         std::abort();
     }
 
@@ -237,7 +263,8 @@ void fuzz_ufp64_core(uint8_t mode, uint64_t ba, uint64_t bb, uint64_t bc) noexce
 }
 
 // Check dgemm_tc exactness certificate soundness against exact GMP rational dot product:
-// whenever exact_dd_certificate_ok returns true, its output MUST match RNE(sum a_k * b_k) bit-for-bit!
+// whenever exact_dd_certificate_ok returns true, its output MUST match RNE(sum a_k * b_k)
+// bit-for-bit!
 void fuzz_dgemm_certificate(const uint8_t* data, size_t size) noexcept {
     namespace tc = fp64_emu::dgemm_tc::detail;
     const size_t n_pairs = size / 16;
@@ -312,8 +339,7 @@ void fuzz_dgemm_certificate(const uint8_t* data, size_t size) noexcept {
         t = mpfr_check_range(mr, t, MPFR_RNDN);
         t = mpfr_subnormalize(mr, t, MPFR_RNDN);
         (void)t;
-        const uint64_t ref_bits =
-            mpfr_zero_p(mr) ? 0ULL : d_to_u64(mpfr_get_d(mr, MPFR_RNDN));
+        const uint64_t ref_bits = mpfr_zero_p(mr) ? 0ULL : d_to_u64(mpfr_get_d(mr, MPFR_RNDN));
         mpfr_clear(mr);
         if (d_to_u64(cert_out) != ref_bits) {
             std::fprintf(

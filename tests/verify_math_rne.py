@@ -17,19 +17,47 @@ import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import mpmath as mp
 
 FUNCS = [
-    (0, "exp", 1), (1, "exp2", 1), (2, "expm1", 1), (3, "log", 1),
-    (4, "log2", 1), (5, "log10", 1), (6, "log1p", 1), (7, "pow", 2),
-    (8, "sin", 1), (9, "cos", 1), (10, "tan", 1), (11, "sinpi", 1),
-    (12, "cospi", 1), (13, "atan", 1), (14, "atan2", 2), (15, "asin", 1),
-    (16, "acos", 1), (17, "hypot", 2), (18, "cbrt", 1), (19, "sinh", 1),
-    (20, "cosh", 1), (21, "tanh", 1), (22, "asinh", 1), (23, "acosh", 1),
-    (24, "atanh", 1), (25, "erf", 1), (26, "erfc", 1), (27, "normcdf", 1),
-    (28, "erfinv", 1), (29, "erfcinv", 1), (30, "lgamma", 1), (31, "tgamma", 1),
-    (32, "sincos_s", 1), (33, "sincos_c", 1), (34, "sincospi_s", 1), (35, "sincospi_c", 1),
+    (0, "exp", 1),
+    (1, "exp2", 1),
+    (2, "expm1", 1),
+    (3, "log", 1),
+    (4, "log2", 1),
+    (5, "log10", 1),
+    (6, "log1p", 1),
+    (7, "pow", 2),
+    (8, "sin", 1),
+    (9, "cos", 1),
+    (10, "tan", 1),
+    (11, "sinpi", 1),
+    (12, "cospi", 1),
+    (13, "atan", 1),
+    (14, "atan2", 2),
+    (15, "asin", 1),
+    (16, "acos", 1),
+    (17, "hypot", 2),
+    (18, "cbrt", 1),
+    (19, "sinh", 1),
+    (20, "cosh", 1),
+    (21, "tanh", 1),
+    (22, "asinh", 1),
+    (23, "acosh", 1),
+    (24, "atanh", 1),
+    (25, "erf", 1),
+    (26, "erfc", 1),
+    (27, "normcdf", 1),
+    (28, "erfinv", 1),
+    (29, "erfcinv", 1),
+    (30, "lgamma", 1),
+    (31, "tgamma", 1),
+    (32, "sincos_s", 1),
+    (33, "sincos_c", 1),
+    (34, "sincospi_s", 1),
+    (35, "sincospi_c", 1),
 ]
 FUNC_NAMES = {fid: name for fid, name, _ in FUNCS}
 
@@ -92,10 +120,12 @@ def u64_to_f64(u: int) -> float:
 
 
 def is_nan_bits(u: int) -> bool:
-    return ((u & 0x7FF0000000000000) == 0x7FF0000000000000) and ((u & 0xFFFFFFFFFFFFF) != 0)
+    return ((u & 0x7FF0000000000000) == 0x7FF0000000000000) and (
+        (u & 0xFFFFFFFFFFFFF) != 0
+    )
 
 
-def mp_to_f64_bits_rne(v: mp.mpf, neg_zero: bool = False) -> int:
+def mp_to_f64_bits_rne(v: Any, neg_zero: bool = False) -> int:
     if mp.isnan(v):
         return NAN_BITS
     if mp.isinf(v):
@@ -290,8 +320,19 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
     elif name == "pow":
         if y == 0.0 or (x == 1.0 and not nx):
             return f64_to_u64(1.0)
-        if x == 0.0 or math.isinf(x) or math.isinf(y) or (x < 0.0 and y != math.trunc(y)):
-            if x < 0.0 and not math.isinf(y) and y != math.trunc(y) and x != 0.0 and not math.isinf(x):
+        if (
+            x == 0.0
+            or math.isinf(x)
+            or math.isinf(y)
+            or (x < 0.0 and y != math.trunc(y))
+        ):
+            if (
+                x < 0.0
+                and not math.isinf(y)
+                and y != math.trunc(y)
+                and x != 0.0
+                and not math.isinf(x)
+            ):
                 return NAN_BITS
             try:
                 return f64_to_u64(math.pow(x, y))
@@ -405,7 +446,17 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
         vecs.append((fid, FUNC_NAMES[fid], bx, by))
 
     for fid, name, arity in FUNCS:
-        for sx in (0.0, -0.0, 1.0, -1.0, 0.5, -0.5, float("inf"), float("-inf"), float("nan")):
+        for sx in (
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            -0.5,
+            float("inf"),
+            float("-inf"),
+            float("nan"),
+        ):
             add(fid, name, sx, 1.37 if arity == 2 else 0.0)
         if name in ("exp", "expm1"):
             for x in (709.78, -745.0, -708.4, 56.0, 44.0, 1e-16, -1e-16, 2**-54):
@@ -420,7 +471,15 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
             for _ in range(per_func):
                 add(fid, name, rng.uniform(-50.0, 50.0))
         elif name in ("log", "log2", "log10"):
-            for x in (2**-1074, 2**-1022, 1.0 + 2**-52, 1.0 - 2**-53, 1e300, 10.0, 100.0):
+            for x in (
+                2**-1074,
+                2**-1022,
+                1.0 + 2**-52,
+                1.0 - 2**-53,
+                1e300,
+                10.0,
+                100.0,
+            ):
                 add(fid, name, x)
             for _ in range(per_func // 2):
                 add(fid, name, 2.0 ** rng.uniform(-50.0, 50.0))
@@ -434,7 +493,13 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
             for _ in range(per_func // 2):
                 add(fid, name, rng.uniform(-0.05, 0.05))
         elif name == "pow":
-            for x, y in ((3.0, 34.0), (9.0, 17.5), (1.0 + 2**-20, 2**20), (-2.0, 3.0), (2.0, -1074.0)):
+            for x, y in (
+                (3.0, 34.0),
+                (9.0, 17.5),
+                (1.0 + 2**-20, 2**20),
+                (-2.0, 3.0),
+                (2.0, -1074.0),
+            ):
                 add(fid, name, x, y)
             for _ in range(per_func // 2):
                 add(fid, name, rng.uniform(0.1, 20.0), rng.uniform(-20.0, 20.0))
@@ -444,7 +509,15 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
                 y = rng.uniform(-1050.0, 1010.0) / lx
                 add(fid, name, x, y)
         elif name in ("sin", "cos", "tan", "sincos_s", "sincos_c"):
-            for x in (math.pi, math.pi / 2, 1e6, 2.0**1000, 1e-9, 3.1883182199813547, 9.486828445867253):
+            for x in (
+                math.pi,
+                math.pi / 2,
+                1e6,
+                2.0**1000,
+                1e-9,
+                3.1883182199813547,
+                9.486828445867253,
+            ):
                 add(fid, name, x)
             for _ in range(per_func // 2):
                 add(fid, name, rng.uniform(-100.0, 100.0))
@@ -462,9 +535,19 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
             for _ in range(per_func // 2):
                 add(fid, name, rng.uniform(0.0, 3.0))
             for _ in range(per_func // 2):
-                add(fid, name, rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-30.0, 90.0)))
+                add(
+                    fid,
+                    name,
+                    rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-30.0, 90.0)),
+                )
         elif name == "atan2":
-            for y, x in ((0.0, -0.0), (-0.0, -0.0), (1e-300, 1e300), (1.0, 1.0), (-2.3, 1.7)):
+            for y, x in (
+                (0.0, -0.0),
+                (-0.0, -0.0),
+                (1e-300, 1e300),
+                (1.0, 1.0),
+                (-2.3, 1.7),
+            ):
                 add(fid, name, y, x)
             for _ in range(per_func):
                 add(fid, name, rng.uniform(-10.0, 10.0), rng.uniform(-10.0, 10.0))
@@ -498,7 +581,11 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
             for _ in range(per_func // 2):
                 add(fid, name, rng.uniform(-50.0, 50.0))
             for _ in range(per_func // 2):
-                add(fid, name, rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-10.0, 50.0)))
+                add(
+                    fid,
+                    name,
+                    rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-10.0, 50.0)),
+                )
         elif name == "acosh":
             for x in (1.0 + 2**-52, 1.01, 2.0, 1e10, 1e100):
                 add(fid, name, x)
@@ -510,7 +597,17 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
             for _ in range(per_func):
                 add(fid, name, rng.uniform(-0.999, 0.999))
         elif name in ("erf", "erfc"):
-            for x in (0.84375, 1.2454594477248189, 1.25, 2.5, 5.92, 6.0, 22.94866201256518, 27.0, -5.0):
+            for x in (
+                0.84375,
+                1.2454594477248189,
+                1.25,
+                2.5,
+                5.92,
+                6.0,
+                22.94866201256518,
+                27.0,
+                -5.0,
+            ):
                 add(fid, name, x)
             for _ in range(per_func):
                 add(fid, name, rng.uniform(-6.0, 26.0))
@@ -536,7 +633,11 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
                 add(fid, name, rng.uniform(-20.0, 50.0))
             for _ in range(per_func // 2):
                 k = rng.randint(1, 30)
-                add(fid, name, -k + rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-40.0, -4.0)))
+                add(
+                    fid,
+                    name,
+                    -k + rng.choice((-1.0, 1.0)) * (2.0 ** rng.uniform(-40.0, -4.0)),
+                )
         elif name == "tgamma":
             for x in (-10.970643559927456, -0.5, 0.5, 5.0, 12.0, 171.5):
                 add(fid, name, x)
@@ -560,7 +661,9 @@ def main() -> int:
             mpfr_cli = candidate
 
     # 1. Tier 1 fast-path hit-rate check (guards against silent perf regressions into mpf)
-    t1 = subprocess.run([str(exe), "--check-tier1"], text=True, capture_output=True)
+    t1 = subprocess.run(
+        [str(exe), "--check-tier1"], check=False, text=True, capture_output=True
+    )
     if t1.stderr:
         print(t1.stderr.strip())
     if t1.returncode != 0:
@@ -571,7 +674,9 @@ def main() -> int:
     per_func = 1024 if mpfr_cli is not None else 64
     vecs = generate_vectors(per_func)
     stdin_text = "".join(f"{fid} {bx:016x} {by:016x}\n" for fid, _, bx, by in vecs)
-    proc = subprocess.run([str(exe)], input=stdin_text, text=True, capture_output=True)
+    proc = subprocess.run(
+        [str(exe)], check=False, input=stdin_text, text=True, capture_output=True
+    )
     if proc.stderr:
         print(proc.stderr.strip())
     if proc.returncode != 0:
@@ -584,13 +689,25 @@ def main() -> int:
         return 1
 
     if mpfr_cli is not None:
-        ref_proc = subprocess.run([str(mpfr_cli)], input=stdin_text, text=True, capture_output=True)
+        ref_proc = subprocess.run(
+            [str(mpfr_cli)],
+            check=False,
+            input=stdin_text,
+            text=True,
+            capture_output=True,
+        )
         if ref_proc.returncode != 0:
-            print(f"FAIL: mpfr-oracle-cli exited {ref_proc.returncode}: {ref_proc.stderr}", file=sys.stderr)
+            print(
+                f"FAIL: mpfr-oracle-cli exited {ref_proc.returncode}: {ref_proc.stderr}",
+                file=sys.stderr,
+            )
             return 1
         ref_lines = ref_proc.stdout.strip().splitlines()
         if len(ref_lines) != len(vecs):
-            print(f"FAIL: mpfr-oracle-cli returned {len(ref_lines)} lines, expected {len(vecs)}", file=sys.stderr)
+            print(
+                f"FAIL: mpfr-oracle-cli returned {len(ref_lines)} lines, expected {len(vecs)}",
+                file=sys.stderr,
+            )
             return 1
         refs = [int(h, 16) for h in ref_lines]
         oracle_label = "MPFR"

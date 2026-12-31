@@ -50,7 +50,9 @@ foreach raw_arch : raw_cuda_archs
         continue
     endif
     if arch.to_int() < 80
-        error('fp64-emu requires compute capability sm_80 or newer, got sm_' + arch)
+        error(
+            'fp64-emu requires compute capability sm_80 or newer, got sm_' + arch,
+        )
     endif
     if arch not in cuda_archs
         cuda_archs += [arch]

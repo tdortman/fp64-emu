@@ -8,9 +8,7 @@
 #include <fp64_emu/detail/ufp64/directed.cuh>
 #include <fp64_emu/detail/ufp64/types.cuh>
 
-namespace fp64_emu {
-
-namespace detail::unpacked {
+namespace fp64_emu::detail::unpacked {
 
 FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64 pure_mul_fallback(ufp64 a, ufp64 b) noexcept {
     uint64_t ab = softfloat::from_double(static_cast<double>(a));
@@ -264,8 +262,6 @@ struct directed_fallback<ufp64_mode::pure> {
     }
 };
 
-}  // namespace detail::unpacked
-
-}  // namespace fp64_emu
+}  // namespace fp64_emu::detail::unpacked
 
 #endif  // FP64_EMU_DETAIL_UFP64_PURE_FALLBACK_CUH

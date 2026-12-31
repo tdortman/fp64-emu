@@ -131,8 +131,7 @@ FP64_EMU_HOST_DEVICE void mpf_copy(mpf_val& dst, const mpf_val& src) noexcept {
     dst.zero = src.zero;
 }
 
-FP64_EMU_HOST_DEVICE void
-mpf_from_u64(mpf_val& r, uint64_t v, int n, bool neg = false) noexcept {
+FP64_EMU_HOST_DEVICE void mpf_from_u64(mpf_val& r, uint64_t v, int n, bool neg = false) noexcept {
     if (v == 0ULL) {
         mpf_set_zero(r, n, neg);
         return;
@@ -157,7 +156,7 @@ FP64_EMU_HOST_DEVICE void mpf_from_i64(mpf_val& r, int64_t v, int n) noexcept {
 // Exact conversion from IEEE-754 binary64 bit pattern (zero FP64 SASS).
 FP64_EMU_HOST_DEVICE void mpf_from_bits(mpf_val& r, uint64_t bits, int n) noexcept {
     bool neg = (bits >> 63) != 0ULL;
-    uint32_t biased = static_cast<uint32_t>((bits >> 52) & 0x7FFu);
+    auto biased = static_cast<uint32_t>((bits >> 52) & 0x7FFu);
     uint64_t frac = bits & 0x000FFFFFFFFFFFFFULL;
     if (biased == 0u && frac == 0ULL) {
         mpf_set_zero(r, n, neg);
@@ -233,9 +232,13 @@ mpf_from_const512(mpf_val& r, const mpf_const::const512& c, int n) noexcept {
     }
 }
 
-FP64_EMU_HOST_DEVICE void mpf_neg_inplace(mpf_val& a) noexcept { a.neg = !a.neg; }
+FP64_EMU_HOST_DEVICE void mpf_neg_inplace(mpf_val& a) noexcept {
+    a.neg = !a.neg;
+}
 
-FP64_EMU_HOST_DEVICE void mpf_abs_inplace(mpf_val& a) noexcept { a.neg = false; }
+FP64_EMU_HOST_DEVICE void mpf_abs_inplace(mpf_val& a) noexcept {
+    a.neg = false;
+}
 
 FP64_EMU_HOST_DEVICE void mpf_ldexp_inplace(mpf_val& a, int32_t k) noexcept {
     if (!a.zero) a.exp += k;
@@ -485,7 +488,9 @@ mpf_mul(mpf_val& dst, const mpf_val& a, const mpf_val& b) noexcept {
     }
 }
 
-FP64_EMU_HOST_DEVICE void mpf_sqr(mpf_val& dst, const mpf_val& a) noexcept { mpf_mul(dst, a, a); }
+FP64_EMU_HOST_DEVICE void mpf_sqr(mpf_val& dst, const mpf_val& a) noexcept {
+    mpf_mul(dst, a, a);
+}
 
 // Fast O(n) multiplication by an unsigned 64-bit integer, aliasing-safe.
 FP64_EMU_HOST_DEVICE_NOINLINE void
@@ -549,7 +554,7 @@ mpf_div_u32(mpf_val& dst, const mpf_val& a, uint32_t d) noexcept {
     }
     uint64_t rem = 0ULL;
     uint64_t q[mpf_val::kMaxLimbs + 1];
-    const uint64_t d64 = static_cast<uint64_t>(d);
+    const auto d64 = static_cast<uint64_t>(d);
 
     auto div_word = [&](uint64_t w) -> uint64_t {
         uint64_t hi32 = (rem << 32) | (w >> 32);

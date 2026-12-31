@@ -6,9 +6,7 @@
 #include <fp64_emu/detail/ufp64/directed.cuh>
 #include <fp64_emu/detail/ufp64/types.cuh>
 
-namespace fp64_emu {
-
-namespace detail::unpacked {
+namespace fp64_emu::detail::unpacked {
 
 // Cold-path IEEE-754 fallbacks kept out of line so large loops stay compact in L1I.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE ufp64_native
@@ -115,8 +113,6 @@ struct directed_fallback<ufp64_mode::native_fallback> {
     }
 };
 
-}  // namespace detail::unpacked
-
-}  // namespace fp64_emu
+}  // namespace fp64_emu::detail::unpacked
 
 #endif  // FP64_EMU_EXPERIMENTAL_DETAIL_NATIVE_FALLBACK_CUH

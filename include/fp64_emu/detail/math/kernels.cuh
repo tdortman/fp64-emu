@@ -330,7 +330,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE ufp64_fast log_core_fast(ufp64_fast xf) noexc
     auto u_q62 =
         static_cast<int64_t>(((prod_hi << 4) | (prod_lo >> 60)) - static_cast<uint64_t>(kQ62One));
     int64_t p = eval_horner_q62(u_q62, kLogTailQ62);
-    int64_t v = static_cast<int64_t>(static_cast<uint64_t>(u_q62) << 6);
+    auto v = static_cast<int64_t>(static_cast<uint64_t>(u_q62) << 6);
     int64_t ln1p_u = u_q62 + (mul_q62(mul_q62(v, v), p) >> 12);
 
     if constexpr (Base == log_base::natural) {
@@ -607,7 +607,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction trig_reduce_fast(ufp64_fast xf
     if (FP64_EMU_LIKELY(xf.exp < 20.0f)) {
         int32_t k = __float2int_rn(static_cast<float>(xf) * 0.63661977236758138f);
         auto ki = static_cast<int64_t>(k);
-        int64_t r_q62 = static_cast<int64_t>(
+        auto r_q62 = static_cast<int64_t>(
             to_q62_unsigned(xf) - static_cast<uint64_t>(ki) * static_cast<uint64_t>(kHalfPiQ62) -
             static_cast<uint64_t>((ki * kHalfPiRem32) >> 32)
         );
@@ -742,9 +742,9 @@ FP64_EMU_DEVICE void mul_q62_q94(
     int64_t& out_lo
 ) noexcept {
     __int128 p = static_cast<__int128>(a_hi) * b_hi;
-    int64_t hi = static_cast<int64_t>(p >> 62);
-    int64_t lo = static_cast<int64_t>(static_cast<uint64_t>(p >> 30) & 0xFFFFFFFFULL);
-    int64_t cross = static_cast<int64_t>(
+    auto hi = static_cast<int64_t>(p >> 62);
+    auto lo = static_cast<int64_t>(static_cast<uint64_t>(p >> 30) & 0xFFFFFFFFULL);
+    auto cross = static_cast<int64_t>(
         (static_cast<__int128>(a_hi) * b_lo + static_cast<__int128>(a_lo) * b_hi) >> 62
     );
     lo += cross;
@@ -765,7 +765,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool try_finish_rne_q93(
     T& out
 ) noexcept {
     hi_q += (lo_q >> 32);
-    uint32_t lo32 = static_cast<uint32_t>(lo_q);
+    auto lo32 = static_cast<uint32_t>(lo_q);
     bool neg = (hi_q < 0LL);
     uint64_t mag_hi = 0ULL;
     if (neg) {
@@ -801,7 +801,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool try_finish_rne_q93(
     if (FP64_EMU_UNLIKELY(e <= -1021 || e >= 1022)) return false;
 
     uint64_t q53 = mag61 >> 8;
-    uint32_t f32 = static_cast<uint32_t>(((mag61 & 0xFFULL) << 24) | (rem32 >> 8));
+    auto f32 = static_cast<uint32_t>(((mag61 & 0xFFULL) << 24) | (rem32 >> 8));
     // Guard binade boundary q53 == 2^52 against lower-binade midpoint crossing.
     if (FP64_EMU_UNLIKELY(q53 == (1ULL << 52) && f32 < margin32)) return false;
     if (FP64_EMU_UNLIKELY(
@@ -817,7 +817,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool try_finish_rne_q93(
             if (FP64_EMU_UNLIKELY(e >= 1023)) return false;
         }
     }
-    int64_t m_out = static_cast<int64_t>(q53 << 8);
+    auto m_out = static_cast<int64_t>(q53 << 8);
     out = T::from_raw(neg ? -m_out : m_out, ptx::small_to_float(e));
     return true;
 }
@@ -874,7 +874,7 @@ exp_eval_q93(int64_t r_hi_q62, int64_t r_lo_q94, int32_t n) noexcept {
     int32_t k = n >> 6;
     auto j = static_cast<uint32_t>(n) & 63u;
     // Shift r left by 7 bits (|r| < 2^-7.52 -> |v| < 2^61.5, Q69) so v^2 * p is in Q76!
-    int64_t v = static_cast<int64_t>(
+    auto v = static_cast<int64_t>(
         (static_cast<uint64_t>(r_hi_q62) << 7) | ((static_cast<uint64_t>(r_lo_q94) >> 25) & 0x7FULL)
     );
     int64_t v2_q76 = mul_q62(v, v);
@@ -886,10 +886,10 @@ exp_eval_q93(int64_t r_hi_q62, int64_t r_lo_q94, int32_t n) noexcept {
     poly_lo = static_cast<int64_t>(static_cast<uint32_t>(poly_lo));
 
     int64_t tab_hi = kExp2TabQ61[j];
-    int64_t tab_lo = static_cast<int64_t>(kExp2TabLo32[j]);
+    auto tab_lo = static_cast<int64_t>(kExp2TabLo32[j]);
     __int128 tp = static_cast<__int128>(tab_hi) * poly_hi;
-    int64_t mul_hi = static_cast<int64_t>(tp >> 62);
-    int64_t mul_lo = static_cast<int64_t>(static_cast<uint64_t>(tp >> 30) & 0xFFFFFFFFULL);
+    auto mul_hi = static_cast<int64_t>(tp >> 62);
+    auto mul_lo = static_cast<int64_t>(static_cast<uint64_t>(tp >> 30) & 0xFFFFFFFFULL);
     mul_lo += static_cast<int64_t>(
         (static_cast<__int128>(tab_hi) * poly_lo + static_cast<__int128>(tab_lo) * poly_hi) >> 62
     );
@@ -912,7 +912,7 @@ exp_core_q93(ufp64_fast x, int32_t extra_k = 0) noexcept {
     int64_t r_hi =
         static_cast<int64_t>(x_hi - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)) +
         (diff_lo >> 32);
-    int64_t r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+    auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
     exp_parts_q93 out = exp_eval_q93(r_hi, r_lo, n);
     out.k += extra_k;
     return out;
@@ -932,7 +932,7 @@ exp_core_q93_dd(ufp64_fast x_hi, ufp64_fast x_lo, int32_t extra_k = 0) noexcept 
                        xh + yh - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)
                    ) +
                    (diff_lo >> 32);
-    int64_t r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+    auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
     exp_parts_q93 out = exp_eval_q93(r_hi, r_lo, n);
     out.k += extra_k;
     return out;
@@ -1055,21 +1055,21 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
     mul_q62_q94(u2_hi, u2_lo, u2_hi, u2_lo, u4_hi, u4_lo);
 
     int64_t h2_hi = u2_hi >> 1;
-    int64_t h2_lo = static_cast<int64_t>(
+    auto h2_lo = static_cast<int64_t>(
         ((static_cast<uint64_t>(u2_hi) & 1ULL) << 31) | (static_cast<uint64_t>(u2_lo) >> 1)
     );
     int64_t t3_hi = 0LL, t3_lo = 0LL;
     mul_q62_q94(u3_hi, u3_lo, 1537228672809129301LL, 1431655765LL, t3_hi, t3_lo);
     int64_t q4_hi = u4_hi >> 2;
-    int64_t q4_lo = static_cast<int64_t>(
+    auto q4_lo = static_cast<int64_t>(
         ((static_cast<uint64_t>(u4_hi) & 3ULL) << 30) | (static_cast<uint64_t>(u4_lo) >> 2)
     );
     // |u^3| <= 2^-21 (<<20 -> Q82), |u^2| <= 2^-14 (<<12 -> Q74) => mul_q62 gives u^5 in Q94
     // with <= 2^-94 error by folding u3_lo/u2_lo bits into the shifted operands.
-    int64_t u3_q82 = static_cast<int64_t>(
+    auto u3_q82 = static_cast<int64_t>(
         (static_cast<uint64_t>(u3_hi) << 20) | (static_cast<uint64_t>(u3_lo) >> 12)
     );
-    int64_t u2_q74 = static_cast<int64_t>(
+    auto u2_q74 = static_cast<int64_t>(
         (static_cast<uint64_t>(u2_hi) << 12) | (static_cast<uint64_t>(u2_lo) >> 20)
     );
     int64_t u5_q94 = mul_q62(u3_q82, u2_q74);
@@ -1089,14 +1089,14 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
         }
         __int128 e_prod = static_cast<__int128>(e) * kLn2Q62;
         int64_t hi_q50 = static_cast<int64_t>(e_prod >> 12) + (c_hi >> 12);
-        int64_t e_rem12 = static_cast<int64_t>(static_cast<uint64_t>(e_prod) & 0xFFFULL);
+        auto e_rem12 = static_cast<int64_t>(static_cast<uint64_t>(e_prod) & 0xFFFULL);
         int64_t lo_q94 = ((e_rem12 + (c_hi & 0xFFFLL)) << 32) + tot_lo;
         return {
             detail::unpacked::renorm(hi_q50, 0.0f, 13), detail::unpacked::renorm(lo_q94, -32.0f, 1)
         };
     } else if constexpr (Base == log_base::base2) {
         __int128 pr = static_cast<__int128>(ln_hi) * kInvLn2Q61;
-        int64_t l2_hi = static_cast<int64_t>(pr >> 61);
+        auto l2_hi = static_cast<int64_t>(pr >> 61);
         int64_t l2_lo = static_cast<int64_t>((static_cast<uint64_t>(pr) >> 29) & 0xFFFFFFFFULL) +
                         static_cast<int64_t>(
                             (static_cast<__int128>(ln_hi) * kInvLn2Lo32 +
@@ -1118,7 +1118,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
         };
     } else {
         __int128 pr = static_cast<__int128>(ln_hi) * kLog10EQ62;
-        int64_t l10_hi = static_cast<int64_t>(pr >> 62);
+        auto l10_hi = static_cast<int64_t>(pr >> 62);
         int64_t l10_lo = static_cast<int64_t>((static_cast<uint64_t>(pr) >> 30) & 0xFFFFFFFFULL) +
                          static_cast<int64_t>(
                              (static_cast<__int128>(ln_hi) * kLog10ELo32 +
@@ -1134,7 +1134,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair log_dd_fast(ufp64_fast xf)
         }
         __int128 e_prod = static_cast<__int128>(e) * kLog10_2Q62;
         int64_t hi_q50 = static_cast<int64_t>(e_prod >> 12) + (c_hi >> 12);
-        int64_t e_rem12 = static_cast<int64_t>(static_cast<uint64_t>(e_prod) & 0xFFFULL);
+        auto e_rem12 = static_cast<int64_t>(static_cast<uint64_t>(e_prod) & 0xFFFULL);
         int64_t lo_q94 = ((e_rem12 + (c_hi & 0xFFFLL)) << 32) + tot_lo;
         return {
             detail::unpacked::renorm(hi_q50, 0.0f, 13), detail::unpacked::renorm(lo_q94, -32.0f, 1)
@@ -1167,7 +1167,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
                            x_hi - static_cast<uint64_t>(ki) * static_cast<uint64_t>(kHalfPiQ62)
                        ) +
                        (diff_lo >> 32);
-        int64_t r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+        auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
         int64_t ar = (r_hi < 0LL) ? -r_hi : r_hi;
         if (FP64_EMU_LIKELY(ar >= (1LL << 56))) {
             return {r_hi, r_lo, {}, {}, static_cast<uint32_t>(k) & 3u, false, false, false};
@@ -1207,7 +1207,13 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
     int64_t sum_lo = static_cast<int64_t>(r_lo) + static_cast<int64_t>(y_lo);
     int64_t sum_hi = static_cast<int64_t>(r_hi) + static_cast<int64_t>(y_hi) + (sum_lo >> 32);
     return {
-        sum_hi, static_cast<int64_t>(static_cast<uint32_t>(sum_lo)), {}, {}, ph.q, false, neg_x,
+        sum_hi,
+        static_cast<int64_t>(static_cast<uint32_t>(sum_lo)),
+        {},
+        {},
+        ph.q,
+        false,
+        neg_x,
         false
     };
 }
@@ -1246,7 +1252,7 @@ eval_cos_q94(int64_t r_hi, int64_t r_lo, int64_t& out_hi, int64_t& out_lo) noexc
     mul_q62_q94(z_hi, z_lo, z_hi, z_lo, z2_hi, z2_lo);
 
     int64_t hz_hi = z_hi >> 1;
-    int64_t hz_lo = static_cast<int64_t>(
+    auto hz_lo = static_cast<int64_t>(
         ((static_cast<uint64_t>(z_hi) & 1ULL) << 31) | (static_cast<uint64_t>(z_lo) >> 1)
     );
 

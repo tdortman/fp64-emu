@@ -25,7 +25,8 @@ namespace fp64_emu::detail::math::cr {
 
 // Cancellation-free expm1(r) = exp(r) - 1 for |r| <= 0.5 via halvings + Taylor + doubling
 // identity y -> y * (y + 2).
-FP64_EMU_HOST_DEVICE_NOINLINE void mpf_expm1_reduced(mp::mpf_val& dst, const mp::mpf_val& r) noexcept {
+FP64_EMU_HOST_DEVICE_NOINLINE void
+mpf_expm1_reduced(mp::mpf_val& dst, const mp::mpf_val& r) noexcept {
     int n = r.n;
     if (r.zero) {
         mp::mpf_copy(dst, r);
@@ -124,8 +125,10 @@ FP64_EMU_HOST_DEVICE_NOINLINE void mpf_exp2_core(mp::mpf_val& dst, const mp::mpf
     mp::mpf_ldexp_inplace(dst, static_cast<int32_t>(k));
 }
 
-// Compute log(1 + d) for |d| < 0.04 directly via u = d / (2 + d), log(1 + d) = 2 * sum u^(2k+1)/(2k+1).
-FP64_EMU_HOST_DEVICE_NOINLINE void mpf_log1p_small(mp::mpf_val& dst, const mp::mpf_val& d) noexcept {
+// Compute log(1 + d) for |d| < 0.04 directly via u = d / (2 + d), log(1 + d) = 2 * sum
+// u^(2k+1)/(2k+1).
+FP64_EMU_HOST_DEVICE_NOINLINE void
+mpf_log1p_small(mp::mpf_val& dst, const mp::mpf_val& d) noexcept {
     int n = d.n;
     if (d.zero) {
         mp::mpf_copy(dst, d);
@@ -462,7 +465,7 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool u64_exact_isqrt(uint64_t v, uint64_
 
 FP64_EMU_HOST_DEVICE void
 classify_double_int(uint64_t abs_by, bool& is_int, bool& is_odd_int) noexcept {
-    uint32_t biased = static_cast<uint32_t>(abs_by >> 52);
+    auto biased = static_cast<uint32_t>(abs_by >> 52);
     int32_t e = static_cast<int32_t>(biased) - 1023;
     if (e < 0) {
         is_int = false;

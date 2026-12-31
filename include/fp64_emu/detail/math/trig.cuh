@@ -48,7 +48,8 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
                 int64_t cf_hi = swap ? sr_hi : cr_hi;
                 int64_t cf_lo = swap ? sr_lo : cr_lo;
                 // |r| >= 2^-6: eval_sin_q94 has abs err <= 4*2^-74 => rel <= 2^-66 (2^-13 ULP);
-                // eval_cos_q94 has abs err <= 4*2^-71 => rel <= 2^-68.5 (2^-15.5 ULP). Margin 1u<<20.
+                // eval_cos_q94 has abs err <= 4*2^-71 => rel <= 2^-68.5 (2^-15.5 ULP). Margin
+                // 1u<<20.
                 s_ok = detail::math::try_finish_rne_q93<T>(sf_hi, sf_lo, -2, 1u << 20, s_out);
                 c_ok = detail::math::try_finish_rne_q93<T>(cf_hi, cf_lo, -2, 1u << 20, c_out);
             } else {
@@ -147,7 +148,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
                 } else {
                     detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
                 }
-                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin 1u<<20.
+                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin
+                // 1u<<20.
                 ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
             } else {
                 auto dd = ((tr.q & 1u) == 0u)
@@ -211,7 +213,8 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
                 } else {
                     detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
                 }
-                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin 1u<<20.
+                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin
+                // 1u<<20.
                 ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
             } else {
                 auto dd = ((tr.q & 1u) == 0u)

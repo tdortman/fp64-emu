@@ -63,11 +63,11 @@ __global__ void k_fma_presplit_poison(
     ufp64 ua = maybe_carry(ufp64(in[i].a), (cm & 1u) != 0u);
     ufp64 ub = maybe_carry(ufp64(in[i].b), (cm & 2u) != 0u);
     ufp64 uc = maybe_carry(ufp64(in[i].c), (cm & 4u) != 0u);
-    int32_t a0 = static_cast<int32_t>(ua.m);
+    auto a0 = static_cast<int32_t>(ua.m);
     int32_t a1 = detail::ptx::balanced_hi(ua.m);
-    int32_t b0 = static_cast<int32_t>(ub.m);
+    auto b0 = static_cast<int32_t>(ub.m);
     int32_t b1 = detail::ptx::balanced_hi(ub.m);
-    ufp64 r = detail::unpacked::fma_presplit<ufp64, PoisonFmaFallback>(
+    auto r = detail::unpacked::fma_presplit<ufp64, PoisonFmaFallback>(
         a0, a1, __fadd_rn(ua.exp, 4.0f), b0, b1, ub.exp, uc
     );
     out[i] = static_cast<double>(r);
@@ -86,14 +86,14 @@ k_fma_and_presplit_specials(const double* vals, int nv, unsigned long long* mism
     double b = vals[(idx / nv) % nv];
     double c = vals[idx % nv];
     double ref = __fma_rn(a, b, c);
-    uint64_t ref_bits = static_cast<uint64_t>(__double_as_longlong(ref));
+    auto ref_bits = static_cast<uint64_t>(__double_as_longlong(ref));
     bool ref_nan = std::isnan(ref);
 
     ufp64 ua(a), ub(b), uc(c);
     double r1 = static_cast<double>(fma(ua, ub, uc));
-    int32_t a0 = static_cast<int32_t>(ua.m);
+    auto a0 = static_cast<int32_t>(ua.m);
     int32_t a1 = detail::ptx::balanced_hi(ua.m);
-    int32_t b0 = static_cast<int32_t>(ub.m);
+    auto b0 = static_cast<int32_t>(ub.m);
     int32_t b1 = detail::ptx::balanced_hi(ub.m);
     double r2 =
         static_cast<double>(fma_presplit(a0, a1, __fadd_rn(ua.exp, 4.0f), b0, b1, ub.exp, uc));

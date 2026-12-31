@@ -56,10 +56,10 @@ double exact_host_dot(
     for (int k = 0; k < K; ++k) {
         const double av = a_ptr[static_cast<std::ptrdiff_t>(k) * a_stride];
         const double bv = b_ptr[static_cast<std::ptrdiff_t>(k) * b_stride];
-        const uint64_t ab = std::bit_cast<uint64_t>(av);
-        const uint64_t bb = std::bit_cast<uint64_t>(bv);
-        const uint32_t ae = static_cast<uint32_t>((ab >> 52) & 0x7FFULL);
-        const uint32_t be = static_cast<uint32_t>((bb >> 52) & 0x7FFULL);
+        const auto ab = std::bit_cast<uint64_t>(av);
+        const auto bb = std::bit_cast<uint64_t>(bv);
+        const auto ae = static_cast<uint32_t>((ab >> 52) & 0x7FFULL);
+        const auto be = static_cast<uint32_t>((bb >> 52) & 0x7FFULL);
         const uint64_t af = ab & 0x000FFFFFFFFFFFFFULL;
         const uint64_t bf = bb & 0x000FFFFFFFFFFFFFULL;
         const bool az = (ae == 0u && af == 0ULL);
@@ -82,7 +82,7 @@ double exact_host_dot(
         if (az || bz) continue;
 
         auto decompose = [](uint64_t bits, int32_t& e_out, uint64_t& m_out) {
-            const uint32_t er = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
+            const auto er = static_cast<uint32_t>((bits >> 52) & 0x7FFULL);
             const uint64_t fr = bits & 0x000FFFFFFFFFFFFFULL;
             if (er == 0u) {
                 const int lz = std::countl_zero(fr);
@@ -100,8 +100,8 @@ double exact_host_dot(
         decompose(bb, eb, mb);
         const bool p_neg = (((ab ^ bb) >> 63) != 0ULL);
         const unsigned __int128 prod = static_cast<unsigned __int128>(ma) * mb;
-        const uint64_t p_lo = static_cast<uint64_t>(prod);
-        const uint64_t p_hi = static_cast<uint64_t>(prod >> 64);
+        const auto p_lo = static_cast<uint64_t>(prod);
+        const auto p_hi = static_cast<uint64_t>(prod >> 64);
 
         const int bit_pos = (ea + eb - 104) - kBitBase;
         const int idx = bit_pos >> 5;
@@ -135,9 +135,9 @@ double exact_host_dot(
     const bool neg = (carry < 0);
     if (neg) {
         uint64_t borrow = 0ULL;
-        for (int b = 0; b < kBuckets; ++b) {
-            const uint64_t diff = (0ULL - static_cast<uint64_t>(u[b])) - borrow;
-            u[b] = static_cast<uint32_t>(diff);
+        for (unsigned int& b : u) {
+            const uint64_t diff = (0ULL - static_cast<uint64_t>(b)) - borrow;
+            b = static_cast<uint32_t>(diff);
             borrow = (diff >> 63) & 1ULL;
         }
     }
@@ -415,7 +415,7 @@ void assert_grade_a(
 
 TEST(DgemmTc, NonMultipleOf16AlphaBetaBothTransposeModes) {
     constexpr int M = 73, N = 91, K = 137;
-    std::mt19937_64 rng(0x11223344ULL);
+    std::mt19937_64 rng(0x11223344ULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     std::vector<double> a(M * K), b_nt(K * N), b_t(N * K), c0(M * N);
     for (auto& x : a) x = u(rng);
@@ -436,7 +436,7 @@ TEST(DgemmTc, NonMultipleOf16AlphaBetaBothTransposeModes) {
 TEST(DgemmTc, ExtremeDiagScale600BitRange) {
     // Column scaling D_k spanning 2^-300 .. 2^+300 (10^-90 .. 10^+90).
     constexpr int M = 64, N = 64, K = 128;
-    std::mt19937_64 rng(0x55667788ULL);
+    std::mt19937_64 rng(0x55667788ULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     std::vector<double> a(M * K), b(K * N), c0(M * N, 0.0);
     for (int k = 0; k < K; ++k) {
@@ -457,7 +457,7 @@ TEST(DgemmTc, MultiBandIpmNormalEquationsTransB) {
     // M = (A*D)(A*D)^T where D_k spans 2^-32 .. 2^+32: forces multiple exponent bands along K
     // with TransB = true and Knuth TwoSum accumulation across bands.
     constexpr int M = 64, K = 192;
-    std::mt19937_64 rng(0x99AABBCCULL);
+    std::mt19937_64 rng(0x99AABBCCULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     std::vector<double> ad(M * K), c0(M * M, 0.0);
     for (int k = 0; k < K; ++k) {
@@ -478,7 +478,7 @@ TEST(DgemmTc, MultiBandIpmNormalEquationsTransB) {
 
 TEST(DgemmTc, OutliersZeroDoubleCountAndSubnormals) {
     constexpr int M = 48, N = 48, K = 64;
-    std::mt19937_64 rng(0xDEADBEEFULL);
+    std::mt19937_64 rng(0xDEADBEEFULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     std::vector<double> a(M * K), b(K * N), c0(M * N, 0.0);
     for (auto& x : a) x = u(rng);
@@ -557,7 +557,7 @@ TEST(DgemmTc, IeeeSpecialValuesInfNanZeroTimesInf) {
 
 TEST(DgemmTc, BitwiseDeterminismAndBitExactKOrderNonAligned) {
     constexpr int M = 97, N = 113, K = 71;
-    std::mt19937_64 rng(0xCAFEBABEULL);
+    std::mt19937_64 rng(0xCAFEBABEULL);  // NOLINT(cert-msc51-cpp)
     std::uniform_real_distribution<double> u(-1.0, 1.0);
     std::vector<double> a(M * K), b(K * N), c0(M * N, 0.0);
     for (auto& x : a) x = u(rng);
@@ -656,7 +656,7 @@ TEST(DgemmTc, RegressionF2ReproducibilityR6) {
             cuda::std::span<double>{out}
         );
         stream.sync();
-        const uint64_t bits = std::bit_cast<uint64_t>(out[0]);
+        const auto bits = std::bit_cast<uint64_t>(out[0]);
         if (iter == 0) {
             first_bits = bits;
         } else {
@@ -899,7 +899,7 @@ TEST(DgemmTc, RegressionOutlierCertificate) {
         b[0] = 0.0;
         a[K] = 0.0;
         for (int k = 1; k < K; ++k) {
-            a[k] = c.s * (k <= 1024 ? std::ldexp(1.0, 30)
+            a[k] = c.s * (k <= 1024   ? std::ldexp(1.0, 30)
                           : k <= 2048 ? std::ldexp(1.0, -13)
                           : k == 2049 ? std::ldexp(1.0, -13) - std::ldexp(1.0, -50)
                                       : std::ldexp(1.0, -57));

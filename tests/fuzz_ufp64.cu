@@ -1177,12 +1177,8 @@ k_fuzz_mesa_ops(uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFai
 
 // Kernel 9: Fuzz extended public ufp64 surface (fma_presplit_fast, directed rounding rz/rd/ru,
 // conversions, comparisons including |m|=2^61 carry states, and rounding/remainder ops).
-__global__ void k_fuzz_ufp64_extended(
-    uint64_t seed,
-    uint64_t round_idx,
-    int iters_per_thread,
-    FuzzFailure* fail
-) {
+__global__ void
+k_fuzz_ufp64_extended(uint64_t seed, uint64_t round_idx, int iters_per_thread, FuzzFailure* fail) {
     uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     int lane = static_cast<int>(threadIdx.x & 31u);
     uint32_t warp_id = tid >> 5;
@@ -1208,49 +1204,111 @@ __global__ void k_fuzz_ufp64_extended(
             double got = static_cast<double>(res);
             double ref = __fma_rn(a, b, c);
             if (inv != 0u) {
-                record_failure(fail, 1u, 0u, 200, strategy, tid, lane, it, a, b, c, got, ref, res, inv);
+                record_failure(
+                    fail, 1u, 0u, 200, strategy, tid, lane, it, a, b, c, got, ref, res, inv
+                );
             } else if (!bits_match_exact(got, ref)) {
-                record_failure(fail, 0u, 0u, 200, strategy, tid, lane, it, a, b, c, got, ref, res, 0u);
+                record_failure(
+                    fail, 0u, 0u, 200, strategy, tid, lane, it, a, b, c, got, ref, res, 0u
+                );
             }
         } else if (kind == 1) {
             // All 18 directed-rounding ops (add/sub/mul/fma/div/sqrt x rz/rd/ru).
             int sub_op = static_cast<int>(splitmix64(rng) % 18ULL);
-            int base_op = (sub_op / 3 == 0) ? kOpAdd
-                        : (sub_op / 3 == 1) ? kOpSub
-                        : (sub_op / 3 == 2) ? kOpMul
-                        : (sub_op / 3 == 3) ? kOpFma
-                        : (sub_op / 3 == 4) ? kOpDiv
-                                            : kOpSqrt;
+            int base_op = (sub_op / 3 == 0)   ? kOpAdd
+                          : (sub_op / 3 == 1) ? kOpSub
+                          : (sub_op / 3 == 2) ? kOpMul
+                          : (sub_op / 3 == 3) ? kOpFma
+                          : (sub_op / 3 == 4) ? kOpDiv
+                                              : kOpSqrt;
             synth_triple_for_strategy(strategy, base_op, rng, lane, a, b, c, dummy_cov);
             ufp64 ua(a), ub(b), uc(c);
             ufp64 res{};
             double ref = 0.0;
             switch (sub_op) {
-                case 0: res = add_rz(ua, ub); ref = __dadd_rz(a, b); break;
-                case 1: res = add_rd(ua, ub); ref = __dadd_rd(a, b); break;
-                case 2: res = add_ru(ua, ub); ref = __dadd_ru(a, b); break;
-                case 3: res = sub_rz(ua, ub); ref = __dsub_rz(a, b); break;
-                case 4: res = sub_rd(ua, ub); ref = __dsub_rd(a, b); break;
-                case 5: res = sub_ru(ua, ub); ref = __dsub_ru(a, b); break;
-                case 6: res = mul_rz(ua, ub); ref = __dmul_rz(a, b); break;
-                case 7: res = mul_rd(ua, ub); ref = __dmul_rd(a, b); break;
-                case 8: res = mul_ru(ua, ub); ref = __dmul_ru(a, b); break;
-                case 9: res = fma_rz(ua, ub, uc); ref = __fma_rz(a, b, c); break;
-                case 10: res = fma_rd(ua, ub, uc); ref = __fma_rd(a, b, c); break;
-                case 11: res = fma_ru(ua, ub, uc); ref = __fma_ru(a, b, c); break;
-                case 12: res = div_rz(ua, ub); ref = __ddiv_rz(a, b); break;
-                case 13: res = div_rd(ua, ub); ref = __ddiv_rd(a, b); break;
-                case 14: res = div_ru(ua, ub); ref = __ddiv_ru(a, b); break;
-                case 15: res = sqrt_rz(ua); ref = __dsqrt_rz(a); break;
-                case 16: res = sqrt_rd(ua); ref = __dsqrt_rd(a); break;
-                default: res = sqrt_ru(ua); ref = __dsqrt_ru(a); break;
+                case 0:
+                    res = add_rz(ua, ub);
+                    ref = __dadd_rz(a, b);
+                    break;
+                case 1:
+                    res = add_rd(ua, ub);
+                    ref = __dadd_rd(a, b);
+                    break;
+                case 2:
+                    res = add_ru(ua, ub);
+                    ref = __dadd_ru(a, b);
+                    break;
+                case 3:
+                    res = sub_rz(ua, ub);
+                    ref = __dsub_rz(a, b);
+                    break;
+                case 4:
+                    res = sub_rd(ua, ub);
+                    ref = __dsub_rd(a, b);
+                    break;
+                case 5:
+                    res = sub_ru(ua, ub);
+                    ref = __dsub_ru(a, b);
+                    break;
+                case 6:
+                    res = mul_rz(ua, ub);
+                    ref = __dmul_rz(a, b);
+                    break;
+                case 7:
+                    res = mul_rd(ua, ub);
+                    ref = __dmul_rd(a, b);
+                    break;
+                case 8:
+                    res = mul_ru(ua, ub);
+                    ref = __dmul_ru(a, b);
+                    break;
+                case 9:
+                    res = fma_rz(ua, ub, uc);
+                    ref = __fma_rz(a, b, c);
+                    break;
+                case 10:
+                    res = fma_rd(ua, ub, uc);
+                    ref = __fma_rd(a, b, c);
+                    break;
+                case 11:
+                    res = fma_ru(ua, ub, uc);
+                    ref = __fma_ru(a, b, c);
+                    break;
+                case 12:
+                    res = div_rz(ua, ub);
+                    ref = __ddiv_rz(a, b);
+                    break;
+                case 13:
+                    res = div_rd(ua, ub);
+                    ref = __ddiv_rd(a, b);
+                    break;
+                case 14:
+                    res = div_ru(ua, ub);
+                    ref = __ddiv_ru(a, b);
+                    break;
+                case 15:
+                    res = sqrt_rz(ua);
+                    ref = __dsqrt_rz(a);
+                    break;
+                case 16:
+                    res = sqrt_rd(ua);
+                    ref = __dsqrt_rd(a);
+                    break;
+                default:
+                    res = sqrt_ru(ua);
+                    ref = __dsqrt_ru(a);
+                    break;
             }
             uint32_t inv = check_ufp64_invariant(res);
             double got = static_cast<double>(res);
             if (inv != 0u) {
-                record_failure(fail, 1u, 0u, 201, strategy, tid, lane, it, a, b, c, got, ref, res, inv);
+                record_failure(
+                    fail, 1u, 0u, 201, strategy, tid, lane, it, a, b, c, got, ref, res, inv
+                );
             } else if (!bits_match_exact(got, ref)) {
-                record_failure(fail, 0u, 0u, 201, strategy, tid, lane, it, a, b, c, got, ref, res, 0u);
+                record_failure(
+                    fail, 0u, 0u, 201, strategy, tid, lane, it, a, b, c, got, ref, res, 0u
+                );
             }
         } else if (kind == 2) {
             // Conversions: float, int32, uint32, int64, uint64 (both directions).
@@ -1261,8 +1319,9 @@ __global__ void k_fuzz_ufp64_extended(
             float f_ref = __double2float_rn(a);
             uint32_t fg = __float_as_uint(f_got);
             uint32_t fr = __float_as_uint(f_ref);
-            bool f_ok = (((fr & 0x7FFFFFFFu) > 0x7F800000u) ? ((fg & 0x7FFFFFFFu) > 0x7F800000u)
-                                                            : (fg == fr));
+            bool f_ok =
+                (((fr & 0x7FFFFFFFu) > 0x7F800000u) ? ((fg & 0x7FFFFFFFu) > 0x7F800000u)
+                                                    : (fg == fr));
             float fin = __uint_as_float(static_cast<uint32_t>(r));
             ufp64 ufin(fin);
             bool fi_ok = bits_match_exact(static_cast<double>(ufin), static_cast<double>(fin)) &&
@@ -1272,11 +1331,12 @@ __global__ void k_fuzz_ufp64_extended(
             int32_t i32_in = static_cast<int32_t>(r);
             uint32_t u32_in = static_cast<uint32_t>(r >> 32);
             ufp64 ui64(i64_in), uu64(u64_in), ui32(i32_in), uu32(u32_in);
-            bool int_ok = bits_match_exact(static_cast<double>(ui64), __ll2double_rn(i64_in)) &&
-                          bits_match_exact(static_cast<double>(uu64), __ull2double_rn(u64_in)) &&
-                          bits_match_exact(static_cast<double>(ui32), static_cast<double>(i32_in)) &&
-                          bits_match_exact(static_cast<double>(uu32), static_cast<double>(u32_in)) &&
-                          check_ufp64_invariant(ui64) == 0u && check_ufp64_invariant(uu64) == 0u;
+            bool int_ok =
+                bits_match_exact(static_cast<double>(ui64), __ll2double_rn(i64_in)) &&
+                bits_match_exact(static_cast<double>(uu64), __ull2double_rn(u64_in)) &&
+                bits_match_exact(static_cast<double>(ui32), static_cast<double>(i32_in)) &&
+                bits_match_exact(static_cast<double>(uu32), static_cast<double>(u32_in)) &&
+                check_ufp64_invariant(ui64) == 0u && check_ufp64_invariant(uu64) == 0u;
             bool to_int_ok = true;
             if (isfinite(a)) {
                 if (a >= -2147483648.0 && a < 2147483648.0) {
@@ -1293,8 +1353,23 @@ __global__ void k_fuzz_ufp64_extended(
                 }
             }
             if (!(f_ok && fi_ok && int_ok && to_int_ok)) {
-                record_failure(fail, 0u, 0u, 202, strategy, tid, lane, it, a, b, c,
-                               static_cast<double>(f_got), static_cast<double>(f_ref), ua, 0u);
+                record_failure(
+                    fail,
+                    0u,
+                    0u,
+                    202,
+                    strategy,
+                    tid,
+                    lane,
+                    it,
+                    a,
+                    b,
+                    c,
+                    static_cast<double>(f_got),
+                    static_cast<double>(f_ref),
+                    ua,
+                    0u
+                );
             }
         } else if (kind == 3) {
             // Comparisons: ==, !=, <, <=, >, >= (including non-canonical |m| == 2^61 carry states).
@@ -1310,33 +1385,80 @@ __global__ void k_fuzz_ufp64_extended(
             int ref_mask = ((a == b) ? 1 : 0) | ((a != b) ? 2 : 0) | ((a < b) ? 4 : 0) |
                            ((a <= b) ? 8 : 0) | ((a > b) ? 16 : 0) | ((a >= b) ? 32 : 0);
             if (got_mask != ref_mask) {
-                record_failure(fail, 0u, 0u, 203, strategy, tid, lane, it, a, b, c,
-                               static_cast<double>(got_mask), static_cast<double>(ref_mask), ua, 0u);
+                record_failure(
+                    fail,
+                    0u,
+                    0u,
+                    203,
+                    strategy,
+                    tid,
+                    lane,
+                    it,
+                    a,
+                    b,
+                    c,
+                    static_cast<double>(got_mask),
+                    static_cast<double>(ref_mask),
+                    ua,
+                    0u
+                );
             }
         } else {
-            // Rounding & remainder ops: trunc, floor, ceil, round, rint, fmod, remainder, copysign, nextafter.
+            // Rounding & remainder ops: trunc, floor, ceil, round, rint, fmod, remainder, copysign,
+            // nextafter.
             synth_triple_for_strategy(strategy, kOpAdd, rng, lane, a, b, c, dummy_cov);
             ufp64 ua(a), ub(b);
             int sub_op = static_cast<int>(splitmix64(rng) % 9ULL);
             ufp64 res{};
             double ref = 0.0;
             switch (sub_op) {
-                case 0: res = trunc(ua); ref = trunc(a); break;
-                case 1: res = floor(ua); ref = floor(a); break;
-                case 2: res = ceil(ua); ref = ceil(a); break;
-                case 3: res = round(ua); ref = round(a); break;
-                case 4: res = rint(ua); ref = rint(a); break;
-                case 5: res = fmod(ua, ub); ref = fmod(a, b); break;
-                case 6: res = remainder(ua, ub); ref = remainder(a, b); break;
-                case 7: res = copysign(ua, ub); ref = copysign(a, b); break;
-                default: res = nextafter(ua, ub); ref = nextafter(a, b); break;
+                case 0:
+                    res = trunc(ua);
+                    ref = trunc(a);
+                    break;
+                case 1:
+                    res = floor(ua);
+                    ref = floor(a);
+                    break;
+                case 2:
+                    res = ceil(ua);
+                    ref = ceil(a);
+                    break;
+                case 3:
+                    res = round(ua);
+                    ref = round(a);
+                    break;
+                case 4:
+                    res = rint(ua);
+                    ref = rint(a);
+                    break;
+                case 5:
+                    res = fmod(ua, ub);
+                    ref = fmod(a, b);
+                    break;
+                case 6:
+                    res = remainder(ua, ub);
+                    ref = remainder(a, b);
+                    break;
+                case 7:
+                    res = copysign(ua, ub);
+                    ref = copysign(a, b);
+                    break;
+                default:
+                    res = nextafter(ua, ub);
+                    ref = nextafter(a, b);
+                    break;
             }
             uint32_t inv = check_ufp64_invariant(res);
             double got = static_cast<double>(res);
             if (inv != 0u) {
-                record_failure(fail, 1u, 0u, 204, strategy, tid, lane, it, a, b, c, got, ref, res, inv);
+                record_failure(
+                    fail, 1u, 0u, 204, strategy, tid, lane, it, a, b, c, got, ref, res, inv
+                );
             } else if (!bits_match_exact(got, ref)) {
-                record_failure(fail, 0u, 0u, 204, strategy, tid, lane, it, a, b, c, got, ref, res, 0u);
+                record_failure(
+                    fail, 0u, 0u, 204, strategy, tid, lane, it, a, b, c, got, ref, res, 0u
+                );
             }
         }
     }
@@ -1588,9 +1710,7 @@ int main(int argc, char** argv) {
                 stream, cfg, k_fuzz_ufp64_ops, seed, round, op_iters, d_fail.data(), d_cov.data()
             );
             ops_ufp64 += n_threads * static_cast<uint64_t>(op_iters);
-            cuda::launch(
-                stream, cfg, k_fuzz_ufp64_extended, seed, round, op_iters, d_fail.data()
-            );
+            cuda::launch(stream, cfg, k_fuzz_ufp64_extended, seed, round, op_iters, d_fail.data());
             ops_ufp64 += n_threads * static_cast<uint64_t>(op_iters);
             cuda::launch(
                 stream,
