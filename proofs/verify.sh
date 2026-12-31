@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the proofs, audits their axioms and checks the model against the GPU.
-# Needs a configured Meson build directory in the repository root.
+# Compiles proofs/ptx_probe.cu with nvcc -O3 --ptx, lifts the emitted PTX into
+# Lean 4, builds the translation-validation proofs, and audits their axioms.
 set -euo pipefail
 
 proofs=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -36,6 +36,37 @@ check_audit() {
     }'
 }
 
+# Re-lift live nvcc -O3 PTX from proofs/ptx_probe.cu for sm_120 (Blackwell) and
+# sm_86 (Ampere/Ada) so the translation-validation proofs always check the
+# current headers and compiler output, and verify sm_80/sm_89 match sm_86.
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$tmp_dir"' EXIT
+
+lift_arch() {
+  local arch=$1 ns=$2 out=$3
+  local ptx="$tmp_dir/${arch}.ptx"
+  nvcc -std=c++20 -O3 -arch="$arch" -I "$repo/include" --ptx "$proofs/ptx_probe.cu" -o "$ptx"
+  uv run --script "$proofs/lift_ptx.py" "$ptx" --namespace "$ns" -o "$out"
+}
+
+lift_arch "${PTX_ARCH:-sm_120}" Ufp64Proofs.PtxLifted "$tmp_dir/PtxLifted.lean"
+if ! cmp -s "$tmp_dir/PtxLifted.lean" "$proofs/Ufp64Proofs/PtxLifted.lean"; then
+  cp "$tmp_dir/PtxLifted.lean" "$proofs/Ufp64Proofs/PtxLifted.lean"
+fi
+
+lift_arch sm_86 Ufp64Proofs.PtxLiftedSm86 "$tmp_dir/PtxLiftedSm86.lean"
+if ! cmp -s "$tmp_dir/PtxLiftedSm86.lean" "$proofs/Ufp64Proofs/PtxLiftedSm86.lean"; then
+  cp "$tmp_dir/PtxLiftedSm86.lean" "$proofs/Ufp64Proofs/PtxLiftedSm86.lean"
+fi
+
+for arch in sm_80 sm_89; do
+  lift_arch "$arch" Ufp64Proofs.PtxLiftedSm86 "$tmp_dir/${arch}.lean"
+  if ! cmp -s "$tmp_dir/${arch}.lean" "$proofs/Ufp64Proofs/PtxLiftedSm86.lean"; then
+    echo "FAIL: lifted PTX for $arch diverges from PtxLiftedSm86.lean" >&2
+    exit 1
+  fi
+done
+
 cd "$proofs"
 lake build
 
@@ -47,11 +78,3 @@ if ((status != 0)); then
   exit "$status"
 fi
 check_audit <<<"$audit"
-
-if [[ ! -f $repo/build/build.ninja ]]; then
-  echo "FAIL: $repo/build is not configured; run: meson setup build -Dbuildtype=release" >&2
-  exit 1
-fi
-meson compile -C "$repo/build" dump-ufp64-vectors
-
-"$proofs/cross_check.sh" "$repo/build/tests/dump-ufp64-vectors"

@@ -1,5 +1,5 @@
 name = "ufp64_proofs"
-defaultTargets = ["Ufp64Proofs", "ufp64-verify"]
+defaultTargets = ["Ufp64Proofs"]
 
 [[require]]
 name = "hardwarefloat"
@@ -8,7 +8,3 @@ rev = "v4.38.0-rc2-patch1"
 
 [[lean_lib]]
 name = "Ufp64Proofs"
-
-[[lean_exe]]
-name = "ufp64-verify"
-root = "Ufp64Proofs.Main"

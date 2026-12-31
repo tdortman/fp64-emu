@@ -1,5 +1,4 @@
 import Ufp64Proofs.Mul
-import Ufp64Proofs.Round
 
 /-!
 # Bit-exactness proof for directed-rounding `ufp64` multiplication (`mul_rz`, `mul_rd`, `mul_ru`)
@@ -18,7 +17,66 @@ open IEEEFloat
 open Ufp64Proofs.Ptx
 open Ufp64Proofs.Spec
 open Ufp64Proofs.Mul
-open Ufp64Proofs.Round
+
+private theorem rat_floor_div_nat {m d : Nat} (hd : 0 < d) :
+    ((m : Rat) / (d : Rat)).floor = ((m / d : Nat) : Int) := by
+  have hd_r : (0 : Rat) < (d : Rat) := Rat.natCast_pos.mpr hd
+  have hle : (((m / d : Nat) : Int) : Rat) ≤ (m : Rat) / (d : Rat) := by
+    rw [Rat.intCast_natCast,
+        show ((m / d : Nat) : Rat) = ((m / d : Nat) : Rat) / ((1 : Nat) : Rat) by
+          rw [Rat.div_def]; simp [show (1 : Rat)⁻¹ = 1 from Rat.inv_eq_of_mul_eq_one (Rat.mul_one 1)],
+        RoundInterval.natCast_div_le_iff (by decide : 0 < 1) hd, Nat.mul_one]
+    exact Nat.div_mul_le_self m d
+  have hlt : (m : Rat) / (d : Rat) < (((m / d : Nat) : Int) : Rat) + 1 := by
+    rw [Rat.intCast_natCast,
+        show ((m / d : Nat) : Rat) + 1 = ((m / d + 1 : Nat) : Rat) / ((1 : Nat) : Rat) by
+          rw [Rat.natCast_add, Rat.div_def]; simp [show (1 : Rat)⁻¹ = 1 from Rat.inv_eq_of_mul_eq_one (Rat.mul_one 1)],
+        RoundInterval.natCast_div_lt_iff hd (by decide : 0 < 1),
+        Nat.mul_one, Nat.add_mul, Nat.one_mul]
+    have hdm := Nat.div_add_mod m d
+    have hrm := Nat.mod_lt m hd
+    rw [Nat.mul_comm d (m / d)] at hdm
+    omega
+  have h1 := Rat.le_floor_iff.mpr hle
+  have h2 := Rat.floor_le ((m : Rat) / (d : Rat))
+  have h3 : (((m : Rat) / (d : Rat)).floor : Rat) < (((m / d : Nat) : Int) + 1 : Int) := by
+    rw [Rat.intCast_add, Rat.intCast_one]; grind
+  have h4 : ((m : Rat) / (d : Rat)).floor < ((m / d : Nat) : Int) + 1 := by exact_mod_cast h3
+  omega
+
+private theorem rat_mul_lt_mul_right {a b c : Rat} (hab : a < b) (hc : 0 < c) : a * c < b * c := by
+  have h1 : 0 < (b - a) * c := Rat.mul_pos (by grind) hc
+  have h2 : (b - a) * c = b * c - a * c := by grind
+  rw [h2] at h1; grind
+
+private theorem rat_mul_le_mul_right {a b c : Rat} (hab : a ≤ b) (hc : 0 ≤ c) : a * c ≤ b * c := by
+  have h1 : 0 ≤ (b - a) * c := Rat.mul_nonneg (by grind) hc
+  have h2 : (b - a) * c = b * c - a * c := by grind
+  rw [h2] at h1; grind
+
+private theorem rat_div_mul_cancel_pos {a b : Rat} (hb : 0 < b) : (a / b) * b = a :=
+  Rat.div_mul_cancel (Rat.ne_of_gt hb)
+
+private theorem rat_mul_div_cancel_pos {a b : Rat} (hb : 0 < b) : (a * b) / b = a :=
+  Rat.mul_div_cancel (Rat.ne_of_gt hb)
+
+private theorem rat_div_lt_div_right {a b c : Rat} (hab : a < b) (hc : 0 < c) : a / c < b / c := by
+  rw [Rat.div_def, Rat.div_def]
+  exact rat_mul_lt_mul_right hab (Rat.inv_pos.mpr hc)
+
+private theorem rat_div_le_div_right {a b c : Rat} (hab : a ≤ b) (hc : 0 < c) : a / c ≤ b / c := by
+  rw [Rat.div_def, Rat.div_def]
+  exact rat_mul_le_mul_right hab (Rat.le_of_lt (Rat.inv_pos.mpr hc))
+
+private theorem rat_div_lt_iff {a b c : Rat} (hc : 0 < c) : a / c < b ↔ a < b * c := by
+  constructor
+  · intro h; have := rat_mul_lt_mul_right h hc; rwa [rat_div_mul_cancel_pos hc] at this
+  · intro h; have := rat_div_lt_div_right h hc; rwa [rat_mul_div_cancel_pos hc] at this
+
+private theorem rat_le_div_iff {a b c : Rat} (hc : 0 < c) : a ≤ b / c ↔ a * c ≤ b := by
+  constructor
+  · intro h; have := rat_mul_le_mul_right h (Rat.le_of_lt hc); rwa [rat_div_mul_cancel_pos hc] at this
+  · intro h; have := rat_div_le_div_right h hc; rwa [rat_mul_div_cancel_pos hc] at this
 
 /-- Directed IEEE-754 rounding modes supported by `detail/ufp64/directed.cuh`. -/
 def isDirectedRM (rm : RoundingMode) : Prop :=

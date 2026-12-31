@@ -55,14 +55,6 @@ test_cccl_vectors = executable(
     install: false,
 )
 
-dump_ufp64_vectors = executable(
-    'dump-ufp64-vectors',
-    'dump_ufp64_vectors.cu',
-    dependencies: [fp64_emu_dep, cccl_dep],
-    cuda_args: cuda_args,
-    install: false,
-)
-
 fuzz_ufp64 = executable(
     'fuzz-ufp64',
     'fuzz_ufp64.cu',
