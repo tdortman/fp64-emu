@@ -1,0 +1,33 @@
+Device: NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120) | SMs: 188 | Nominal Clock: 2.430 GHz | Grid: 3008 x 256 (770048 threads)
+
+Estimated boost clock (assuming 128 FFMA/SM/clk): 2.141 GHz
+
+Instruction / Pipe       |       Time |        Throughput | Rate / SM / clk
+--------------------------------------------------------------------------------
+FFMA (FP32 FMA)          |   0.490 ms |   51532.5 Ginst/s |  128.0 inst/SM/clk (@2.14GHz)
+HFMA2 (FP16x2 inst)      |   0.894 ms |   28223.5 Ginst/s |   70.1 inst/SM/clk (@2.14GHz)
+IMAD (INT32 32x32->32)   |   0.896 ms |   28163.8 Ginst/s |   70.0 inst/SM/clk (@2.14GHz)
+IMAD.HI (32x32->hi32)    |   1.830 ms |   13787.7 Ginst/s |   34.2 inst/SM/clk (@2.14GHz)
+IMAD.WIDE (non-hoist)    |   1.791 ms |   14085.2 Ginst/s |   35.0 inst/SM/clk (@2.14GHz)
+IADD.64 (INT64 add)      |   0.907 ms |   27829.4 Ginst/s |   69.1 inst/SM/clk (@2.14GHz)
+mul64hi (64x64->hi64)    |   3.060 ms |    2061.4 Ginst/s |    5.1 inst/SM/clk (@2.14GHz)
+IADD (INT32 add)         |   0.254 ms |   99529.1 Ginst/s |  247.2 inst/SM/clk (@2.14GHz)
+IADD3 (INT32 3-in add)   |   0.896 ms |   28163.1 Ginst/s |   70.0 inst/SM/clk (@2.14GHz)
+LOP3 (INT32 logic)       |   0.896 ms |   28154.1 Ginst/s |   69.9 inst/SM/clk (@2.14GHz)
+FLO (CLZ b32)            |   3.589 ms |    7030.6 Ginst/s |   17.5 inst/SM/clk (@2.14GHz)
+SHF.R (funnel shift)     |   0.896 ms |   28159.6 Ginst/s |   69.9 inst/SM/clk (@2.14GHz)
+DP4A (4x INT8 dot)       |   0.896 ms |   28146.9 Ginst/s |   69.9 inst/SM/clk (@2.14GHz)
+DFMA (native FP64)       |   2.145 ms |     735.3 Ginst/s |    1.8 inst/SM/clk (@2.14GHz)
+DDIV (native FP64 div)   |   4.005 ms |      98.4 Ginst/s |    0.2 inst/SM/clk (@2.14GHz)
+DSQRT (native FP64)      |   4.597 ms |      85.8 Ginst/s |    0.2 inst/SM/clk (@2.14GHz)
+MUFU.RCP64H (SFU)        |   0.897 ms |    7030.3 Ginst/s |   17.5 inst/SM/clk (@2.14GHz)
+MUFU.RSQ64H (SFU)        |   0.897 ms |    7030.9 Ginst/s |   17.5 inst/SM/clk (@2.14GHz)
+MMA.S8 (m16n8k32)        |   0.900 ms |     897.3 TOP/s   |   0.27 warp-MMA/SM/clk
+MMA.FP8 (m16n8k32)       |   0.907 ms |     890.5 TFLOP/s |   0.27 warp-MMA/SM/clk
+
+--- Concurrent Pipeline Overlap Probes ---
+IMAD(2x) + DFMA(1x)   : measured  1.798 ms | solo IMAD=1.792, solo DFMA=2.145 | sum=3.937, max=2.145
+FFMA(2x) + DFMA(1x)   : measured  2.214 ms | solo FFMA=0.979, solo DFMA=2.145 | sum=3.124, max=2.145
+IMAD(0.5x) + MMA(0.5x): measured  0.564 ms | solo IMAD=0.448, solo MMA =0.450 | sum=0.898, max=0.450
+IMAD(0.5x) + FFMA(.5x): measured  0.730 ms | solo IMAD=0.448, solo FFMA=0.245 | sum=0.693, max=0.448
+IMAD(0.5x) + RCP64H   : measured  0.453 ms | solo IMAD=0.448, solo RCP =0.449 | sum=0.897, max=0.449

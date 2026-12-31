@@ -4,8 +4,8 @@ Note: Total ms times the iterative solve loop (buffer setup, H2D copy, and warm-
 
 | Backend                 | Status      | Iters |   FinalMu | PrimalRes |   DualRes |  ObjRelErr |  DGEMM ms |  Total ms |  Speedup |
 |-------------------------|-------------|-------|-----------|-----------|-----------|------------|-----------|-----------|----------|
-| cuBLAS_Native_FP64      | CONVERGED   |    24 |  3.60e-12 |  9.24e-16 |  1.14e-16 |   2.52e-09 |   8391.27 |   8881.76 |    1.00x |
-| cuBLAS_FP64_Emu_Dynamic | CONVERGED   |    24 |  3.60e-12 |  8.92e-16 |  1.14e-16 |   2.52e-09 |   5269.94 |   5747.88 |    1.55x |
-| cuBLAS_FP64_Emu_Fixed55 | STALLED     |    39 |  1.39e-23 |  1.82e-01 |  1.14e-16 |   3.52e-05 |    733.45 |   1541.11 |        - |
-| DualPipe_BitExact       | CONVERGED   |    24 |  3.60e-12 |  8.95e-16 |  1.15e-16 |   2.52e-09 |   6724.37 |   7206.42 |    1.23x |
-| Exact_TC_uFP64          | CONVERGED   |    24 |  3.60e-12 |  9.01e-16 |  1.16e-16 |   2.52e-09 |    892.85 |   1371.75 |    6.47x |
+| cuBLAS_Native_FP64      | CONVERGED   |    24 |  3.60e-12 |  9.24e-16 |  1.14e-16 |   2.52e-09 |   8390.90 |   8879.24 |    1.00x |
+| cuBLAS_FP64_Emu_Dynamic | CONVERGED   |    24 |  3.60e-12 |  8.92e-16 |  1.14e-16 |   2.52e-09 |   5269.18 |   5743.60 |    1.55x |
+| cuBLAS_FP64_Emu_Fixed55 | STALLED     |    39 |  1.39e-23 |  1.82e-01 |  1.14e-16 |   3.52e-05 |    733.31 |   1535.96 |        - |
+| DualPipe_BitExact       | CONVERGED   |    24 |  3.60e-12 |  8.95e-16 |  1.15e-16 |   2.52e-09 |   5769.15 |   6248.17 |    1.42x |
+| Exact_TC_uFP64          | CONVERGED   |    24 |  3.60e-12 |  9.01e-16 |  1.16e-16 |   2.52e-09 |    891.14 |   1367.37 |    6.49x |

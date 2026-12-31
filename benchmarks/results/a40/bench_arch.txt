@@ -1,33 +1,33 @@
 Device: NVIDIA A40 (sm_86) | SMs: 84 | Nominal Clock: 1.740 GHz | Grid: 1344 x 256 (344064 threads)
 
-Estimated boost clock (assuming 128 FFMA/SM/clk): 1.660 GHz
+Estimated boost clock (assuming 128 FFMA/SM/clk): 1.659 GHz
 
 Instruction / Pipe       |       Time |        Throughput | Rate / SM / clk
 --------------------------------------------------------------------------------
-FFMA (FP32 FMA)          |   0.632 ms |   17849.9 Ginst/s |  128.0 inst/SM/clk (@1.66GHz)
-HFMA2 (FP16x2 inst)      |   1.208 ms |    9330.3 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
-IMAD (INT32 32x32->32)   |   1.208 ms |    9331.2 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
+FFMA (FP32 FMA)          |   0.632 ms |   17841.6 Ginst/s |  128.0 inst/SM/clk (@1.66GHz)
+HFMA2 (FP16x2 inst)      |   1.208 ms |    9329.8 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
+IMAD (INT32 32x32->32)   |   1.209 ms |    9326.6 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
 IMAD.HI (32x32->hi32)    |   2.425 ms |    4648.5 Ginst/s |   33.3 inst/SM/clk (@1.66GHz)
-IMAD.WIDE (non-hoist)    |   3.043 ms |    3705.1 Ginst/s |   26.6 inst/SM/clk (@1.66GHz)
-IADD.64 (INT64 add)      |   2.438 ms |    4624.1 Ginst/s |   33.2 inst/SM/clk (@1.66GHz)
+IMAD.WIDE (non-hoist)    |   3.043 ms |    3705.0 Ginst/s |   26.6 inst/SM/clk (@1.66GHz)
+IADD.64 (INT64 add)      |   2.438 ms |    4624.3 Ginst/s |   33.2 inst/SM/clk (@1.66GHz)
 mul64hi (64x64->hi64)    |   4.065 ms |     693.3 Ginst/s |    5.0 inst/SM/clk (@1.66GHz)
-IADD (INT32 add)         |   0.514 ms |   21937.8 Ginst/s |  157.3 inst/SM/clk (@1.66GHz)
-IADD3 (INT32 3-in add)   |   2.437 ms |    4627.2 Ginst/s |   33.2 inst/SM/clk (@1.66GHz)
-LOP3 (INT32 logic)       |   1.231 ms |    9160.1 Ginst/s |   65.7 inst/SM/clk (@1.66GHz)
-FLO (CLZ b32)            |   4.887 ms |    2307.1 Ginst/s |   16.5 inst/SM/clk (@1.66GHz)
-SHF.R (funnel shift)     |   1.231 ms |    9159.8 Ginst/s |   65.7 inst/SM/clk (@1.66GHz)
-DP4A (4x INT8 dot)       |   1.208 ms |    9331.3 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
+IADD (INT32 add)         |   0.514 ms |   21941.1 Ginst/s |  157.4 inst/SM/clk (@1.66GHz)
+IADD3 (INT32 3-in add)   |   2.425 ms |    4650.1 Ginst/s |   33.4 inst/SM/clk (@1.66GHz)
+LOP3 (INT32 logic)       |   1.231 ms |    9160.5 Ginst/s |   65.7 inst/SM/clk (@1.66GHz)
+FLO (CLZ b32)            |   4.887 ms |    2307.1 Ginst/s |   16.6 inst/SM/clk (@1.66GHz)
+SHF.R (funnel shift)     |   1.231 ms |    9160.5 Ginst/s |   65.7 inst/SM/clk (@1.66GHz)
+DP4A (4x INT8 dot)       |   1.208 ms |    9330.5 Ginst/s |   66.9 inst/SM/clk (@1.66GHz)
 DFMA (native FP64)       |   2.887 ms |     244.1 Ginst/s |    1.8 inst/SM/clk (@1.66GHz)
-DDIV (native FP64 div)   |   5.396 ms |      32.6 Ginst/s |    0.2 inst/SM/clk (@1.66GHz)
-DSQRT (native FP64)      |   6.191 ms |      28.5 Ginst/s |    0.2 inst/SM/clk (@1.66GHz)
-MUFU.RCP64H (SFU)        |   1.211 ms |    2328.4 Ginst/s |   16.7 inst/SM/clk (@1.66GHz)
-MUFU.RSQ64H (SFU)        |   1.209 ms |    2331.0 Ginst/s |   16.7 inst/SM/clk (@1.66GHz)
+DDIV (native FP64 div)   |   5.395 ms |      32.6 Ginst/s |    0.2 inst/SM/clk (@1.66GHz)
+DSQRT (native FP64)      |   6.190 ms |      28.5 Ginst/s |    0.2 inst/SM/clk (@1.66GHz)
+MUFU.RCP64H (SFU)        |   1.211 ms |    2328.3 Ginst/s |   16.7 inst/SM/clk (@1.66GHz)
+MUFU.RSQ64H (SFU)        |   1.209 ms |    2330.9 Ginst/s |   16.7 inst/SM/clk (@1.66GHz)
 MMA.S8 (m16n8k32)        |   1.208 ms |     298.7 TOP/s   |   0.26 warp-MMA/SM/clk
 MMA.FP8 (m16n8k32)       | skipped (requires sm_89+)
 
 --- Concurrent Pipeline Overlap Probes ---
-IMAD(2x) + DFMA(1x)   : measured  2.877 ms | solo IMAD=2.416, solo DFMA=2.887 | sum=5.303, max=2.887
-FFMA(2x) + DFMA(1x)   : measured  3.143 ms | solo FFMA=1.263, solo DFMA=2.887 | sum=4.150, max=2.887
+IMAD(2x) + DFMA(1x)   : measured  2.877 ms | solo IMAD=2.418, solo DFMA=2.887 | sum=5.304, max=2.887
+FFMA(2x) + DFMA(1x)   : measured  3.144 ms | solo FFMA=1.264, solo DFMA=2.887 | sum=4.150, max=2.887
 IMAD(0.5x) + MMA(0.5x): measured  0.734 ms | solo IMAD=0.604, solo MMA =0.604 | sum=1.208, max=0.604
-IMAD(0.5x) + FFMA(.5x): measured  0.736 ms | solo IMAD=0.604, solo FFMA=0.316 | sum=0.920, max=0.604
-IMAD(0.5x) + RCP64H   : measured  0.629 ms | solo IMAD=0.604, solo RCP =0.605 | sum=1.209, max=0.605
+IMAD(0.5x) + FFMA(.5x): measured  0.708 ms | solo IMAD=0.604, solo FFMA=0.316 | sum=0.920, max=0.604
+IMAD(0.5x) + RCP64H   : measured  0.629 ms | solo IMAD=0.604, solo RCP =0.605 | sum=1.210, max=0.605

@@ -67,3 +67,24 @@ bench-cccl-lib run3 bench_cccl_lib_npb_ep: (no Method axis)
 bench-cccl-lib run3 bench_cccl_lib_chaotic_ode: (no Method axis)
 bench-cccl-lib run3 bench_cccl_lib_stiff_ode: (no Method axis)
 bench-cccl-lib run3 bench_cccl_lib_orient2d: (no Method axis)
+bench-ablation run1 ablation_minimd: Native_FP64,uFP64,uFP64_Packed,CCCL_fp64emu_high,SoftFloat
+bench-ablation run1 ablation_burrau: Native_FP64,uFP64,uFP64_Packed,CCCL_fp64emu_high,SoftFloat_Inline
+bench-ablation run1 ablation_npb_ep: Native_FP64,uFP64,uFP64_Packed,CCCL_fp64emu_high,SoftFloat
+bench-ablation run1 ablation_stiff_ode: Native_FP64,uFP64,uFP64_AoS,uFP64_Packed,CCCL_fp64emu_high,SoftFloat
+bench-ablation run1 ablation_orient2d: Native_FP64,uFP64,uFP64_Packed,CCCL_fp64emu_high,SoftFloat
+bench-ablation run2 ablation_minimd: SoftFloat,CCCL_fp64emu_high,uFP64_Packed,uFP64,Native_FP64
+bench-ablation run2 ablation_burrau: SoftFloat_Inline,CCCL_fp64emu_high,uFP64_Packed,uFP64,Native_FP64
+bench-ablation run2 ablation_npb_ep: SoftFloat,CCCL_fp64emu_high,uFP64_Packed,uFP64,Native_FP64
+bench-ablation run2 ablation_stiff_ode: SoftFloat,CCCL_fp64emu_high,uFP64_Packed,uFP64_AoS,uFP64,Native_FP64
+bench-ablation run2 ablation_orient2d: SoftFloat,CCCL_fp64emu_high,uFP64_Packed,uFP64,Native_FP64
+bench-ablation run3 ablation_minimd: Native_FP64,uFP64,CCCL_fp64emu_high,SoftFloat,uFP64_Packed
+bench-ablation run3 ablation_burrau: CCCL_fp64emu_high,Native_FP64,SoftFloat_Inline,uFP64_Packed,uFP64
+bench-ablation run3 ablation_npb_ep: Native_FP64,uFP64_Packed,uFP64,CCCL_fp64emu_high,SoftFloat
+bench-ablation run3 ablation_stiff_ode: Native_FP64,uFP64_AoS,uFP64,uFP64_Packed,CCCL_fp64emu_high,SoftFloat
+bench-ablation run3 ablation_orient2d: SoftFloat,uFP64_Packed,CCCL_fp64emu_high,uFP64,Native_FP64
+bench-nn-verify run1 bench_nn_verify: Exact_TC_uFP64_Intv,GPUPoly_Scalar_FP64,Rump_cuBLAS_FP64,cuBLAS_FP64_Unsound
+bench-nn-verify run2 bench_nn_verify: cuBLAS_FP64_Unsound,Rump_cuBLAS_FP64,GPUPoly_Scalar_FP64,Exact_TC_uFP64_Intv
+bench-nn-verify run3 bench_nn_verify: GPUPoly_Scalar_FP64,Exact_TC_uFP64_Intv,Rump_cuBLAS_FP64,cuBLAS_FP64_Unsound
+bench-stiff-ode run1 bench_stiff_ode: Native_FP64,uFP64,uFP64_native,uFP64_DualPipe,SoftFloat,SoftFloat_Inline,uFP64_fast,DF64_48b,CCCL_fp32mp2_mid,CCCL_fp64emu_high,CCCL_fp64emu_unp_mid,CCCL_fp64emu_unp_high
+bench-stiff-ode run2 bench_stiff_ode: CCCL_fp64emu_unp_high,CCCL_fp64emu_unp_mid,CCCL_fp64emu_high,CCCL_fp32mp2_mid,DF64_48b,uFP64_fast,SoftFloat_Inline,SoftFloat,uFP64_DualPipe,uFP64_native,uFP64,Native_FP64
+bench-stiff-ode run3 bench_stiff_ode: uFP64,SoftFloat_Inline,uFP64_fast,Native_FP64,CCCL_fp64emu_unp_mid,uFP64_DualPipe,CCCL_fp64emu_high,CCCL_fp32mp2_mid,uFP64_native,CCCL_fp64emu_unp_high,SoftFloat,DF64_48b
