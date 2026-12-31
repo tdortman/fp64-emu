@@ -317,6 +317,107 @@ struct UnpackedCancellingNative : Unpacked<ufp64_native> {
     }
 };
 
+// Packed uFP64 ablation: stores IEEE-754 double everywhere and unpacks/repacks around every op.
+struct PackedUfp64 {
+    using value = double;
+    __device__ __forceinline__ static double lit(double x) {
+        return x;
+    }
+    __device__ __forceinline__ static double from_int(int k) {
+        return static_cast<double>(Unpacked<ufp64>::from_int(k));
+    }
+    __device__ __forceinline__ static double from_uniform(uint64_t s) {
+        return static_cast<double>(Unpacked<ufp64>::from_uniform(s));
+    }
+    __device__ __forceinline__ static int sign(double a) {
+        return Unpacked<ufp64>::sign(ufp64(a));
+    }
+    __device__ __forceinline__ static double to_double(double a) {
+        return a;
+    }
+    __device__ __forceinline__ static double add(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::add(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double sub(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::sub(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double mul(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::mul(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double sqr(double a) {
+        return static_cast<double>(Unpacked<ufp64>::sqr(ufp64(a)));
+    }
+    __device__ __forceinline__ static double fma(double a, double b, double c) {
+        return static_cast<double>(Unpacked<ufp64>::fma(ufp64(a), ufp64(b), ufp64(c)));
+    }
+    __device__ __forceinline__ static double div(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::div(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double sqrt(double a) {
+        return static_cast<double>(Unpacked<ufp64>::sqrt(ufp64(a)));
+    }
+    __device__ __forceinline__ static double rcp(double a) {
+        return static_cast<double>(Unpacked<ufp64>::rcp(ufp64(a)));
+    }
+    __device__ __forceinline__ static double neg(double a) {
+        return static_cast<double>(Unpacked<ufp64>::neg(ufp64(a)));
+    }
+    __device__ __forceinline__ static double abs(double a) {
+        return static_cast<double>(Unpacked<ufp64>::abs(ufp64(a)));
+    }
+    __device__ __forceinline__ static bool signbit(double a) {
+        return Unpacked<ufp64>::signbit(ufp64(a));
+    }
+    __device__ __forceinline__ static bool lt(double a, double b) {
+        return Unpacked<ufp64>::lt(ufp64(a), ufp64(b));
+    }
+    __device__ __forceinline__ static bool le(double a, double b) {
+        return Unpacked<ufp64>::le(ufp64(a), ufp64(b));
+    }
+    __device__ __forceinline__ static bool gt(double a, double b) {
+        return Unpacked<ufp64>::gt(ufp64(a), ufp64(b));
+    }
+    __device__ __forceinline__ static bool ge(double a, double b) {
+        return Unpacked<ufp64>::ge(ufp64(a), ufp64(b));
+    }
+    __device__ __forceinline__ static double min_val(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::min_val(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double max_val(double a, double b) {
+        return static_cast<double>(Unpacked<ufp64>::max_val(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static int to_int_trunc(double a) {
+        return Unpacked<ufp64>::to_int_trunc(ufp64(a));
+    }
+    __device__ __forceinline__ static bool is_finite(double a) {
+        return Unpacked<ufp64>::is_finite(ufp64(a));
+    }
+    __device__ __forceinline__ static double neg_twice(double a) {
+        return static_cast<double>(Unpacked<ufp64>::neg_twice(ufp64(a)));
+    }
+    __device__ __forceinline__ static bool at_most_one(double a) {
+        return Unpacked<ufp64>::at_most_one(ufp64(a));
+    }
+    __device__ __forceinline__ static int trunc_abs(double a) {
+        return Unpacked<ufp64>::trunc_abs(ufp64(a));
+    }
+    __device__ __forceinline__ static double split(double a, int& k) {
+        return static_cast<double>(Unpacked<ufp64>::split(ufp64(a), k));
+    }
+    __device__ __forceinline__ static double log(double a) {
+        return fdlibm_log<PackedUfp64>(a);
+    }
+};
+
+struct PackedUfp64Cancelling : PackedUfp64 {
+    __device__ __forceinline__ static double add(double a, double b) {
+        return static_cast<double>(UnpackedCancelling::add(ufp64(a), ufp64(b)));
+    }
+    __device__ __forceinline__ static double sub(double a, double b) {
+        return static_cast<double>(UnpackedCancelling::sub(ufp64(a), ufp64(b)));
+    }
+};
+
 // Berkeley SoftFloat 3e (zero hardware FP64 instructions), out-of-line calls to keep L1I compact.
 struct SoftFloat {
     using value = uint64_t;

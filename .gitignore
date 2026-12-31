@@ -12,3 +12,4 @@ build-*/
 /results/
 proofs/.lake/
 __pycache__
+benchmarks/data/vnncomp/

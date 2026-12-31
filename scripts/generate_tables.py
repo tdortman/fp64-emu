@@ -716,6 +716,205 @@ def main(
                 markdown,
             )
 
+    # 8) Data-layout, pack/unpack & register-pressure ablation
+    abl_secs, abl_runs = load_sections(results_dir, "bench_ablation")
+    if abl_secs:
+        for sec_name, sec_rows in abl_secs.items():
+            if not sec_rows:
+                continue
+            cols = list(sec_rows[0].keys())
+            group_cols = [c for c in ("Workload", "Problem") if c in cols]
+            ufp64_ms: dict[tuple[str, ...], float] = {}
+            for row in sec_rows:
+                if row.get("Method", "").strip("`") == "uFP64":
+                    gkey = tuple(row.get(c, "") for c in group_cols)
+                    ufp64_ms[gkey] = parse_time_ms(row.get("GPU Time", ""))
+            keep = [
+                col
+                for col in (
+                    "Workload",
+                    "Problem",
+                    "Method",
+                    "GPU Time",
+                    "Exact",
+                    "Sum Err",
+                    "Wrong",
+                    "Bit-Exact",
+                )
+                if col in cols
+            ]
+            if not keep:
+                continue
+            rows = []
+            for row in sec_rows:
+                gkey = tuple(row.get(c, "") for c in group_cols)
+                base = ufp64_ms.get(gkey, float("nan"))
+                cur = parse_time_ms(row.get("GPU Time", ""))
+                ratio = (
+                    f"{cur / base:.2f}x"
+                    if math.isfinite(base) and math.isfinite(cur) and base > 0.0
+                    else "-"
+                )
+                out_row = [
+                    fmt_code(row.get(col, ""), markdown)
+                    if col == "Method"
+                    else row.get(col, "")
+                    for col in keep
+                ]
+                out_row.insert(keep.index("GPU Time") + 1, ratio)
+                rows.append(out_row)
+            col_specs = [
+                (
+                    col,
+                    "right"
+                    if col in ("GPU Time", "Exact", "Sum Err", "Wrong")
+                    else "left",
+                )
+                for col in keep
+            ]
+            col_specs.insert(keep.index("GPU Time") + 1, ("vs uFP64", "right"))
+            emit_table(
+                console,
+                f"Ablation {sec_name} (from bench_ablation{run_suffix(abl_runs)})",
+                col_specs,
+                rows,
+                markdown,
+            )
+
+    res_path = results_dir / "ablation_resources.md"
+    if res_path.is_file():
+        res_secs = parse_markdown_tables(res_path)
+        res_rows = next(iter(res_secs.values()), [])
+        if res_rows:
+            cols = list(res_rows[0].keys())
+            right_cols = {
+                "Block",
+                "Regs",
+                "Stack (B)",
+                "Local (B)",
+                "SMEM (B)",
+                "CMEM[0] (B)",
+                "SASS Insn",
+                "FP64 Opc",
+                "Theo Occ (warps)",
+            }
+            emit_table(
+                console,
+                "Ablation kernel resources (from ablation_resources.md)",
+                [(c, "right" if c in right_cols else "left") for c in cols],
+                [
+                    [
+                        fmt_code(r.get(c, ""), markdown)
+                        if c == "Policy"
+                        else r.get(c, "")
+                        for c in cols
+                    ]
+                    for r in res_rows
+                ],
+                markdown,
+            )
+
+    # 9) Sound neural network verification (DeepPoly / GPUPoly back-substitution)
+    nnv_secs, nnv_runs = load_sections(results_dir, "bench_nn_verify")
+    nnv_rows = nnv_secs.get("bench_nn_verify", [])
+    if nnv_rows:
+        cols = list(nnv_rows[0].keys())
+        group_cols = [
+            c for c in ("Workload", "Width", "Queries", "Scenario") if c in cols
+        ]
+        gpupoly_ms: dict[tuple[str, ...], float] = {}
+        rump_ms: dict[tuple[str, ...], float] = {}
+        unsound_ms: dict[tuple[str, ...], float] = {}
+        for row in nnv_rows:
+            gkey = tuple(row.get(c, "") for c in group_cols)
+            ms = parse_time_ms(row.get("GPU Time", ""))
+            if row.get("Method") == "GPUPoly_Scalar_FP64":
+                gpupoly_ms[gkey] = ms
+            elif row.get("Method") == "Rump_cuBLAS_FP64":
+                rump_ms[gkey] = ms
+            elif row.get("Method") == "cuBLAS_FP64_Unsound":
+                unsound_ms[gkey] = ms
+        keep = [
+            c
+            for c in (
+                "Workload",
+                "Width",
+                "Queries",
+                "Scenario",
+                "Method",
+                "GPU Time",
+                "Verified",
+                "FalseVerif",
+                "SoundViol",
+                "MeanGap",
+            )
+            if c in cols
+        ]
+
+        def fmt_sp(
+            ref: dict[tuple[str, ...], float],
+            key: tuple[str, ...],
+            cur_ms: float,
+        ) -> str:
+            if (
+                key in ref
+                and math.isfinite(ref[key])
+                and math.isfinite(cur_ms)
+                and cur_ms > 0.0
+            ):
+                return f"{ref[key] / cur_ms:.2f}x"
+            return "-"
+
+        def fmt_ver(row: dict[str, str]) -> str:
+            v_str = row.get("Verified", "")
+            t_str = row.get("Total", "")
+            if v_str and t_str:
+                try:
+                    v_i = int(float(v_str))
+                    t_i = int(float(t_str))
+                    if t_i > 0:
+                        return f"{v_i}/{t_i} ({100.0 * v_i / t_i:.1f}%)"
+                except ValueError:
+                    pass
+            return v_str
+
+        out_rows: list[list[str]] = []
+        for row in nnv_rows:
+            gkey = tuple(row.get(c, "") for c in group_cols)
+            cur = parse_time_ms(row.get("GPU Time", ""))
+            out_row = [
+                fmt_code(row.get(c, ""), markdown)
+                if c == "Method"
+                else (fmt_ver(row) if c == "Verified" else row.get(c, ""))
+                for c in keep
+            ]
+            t_idx = keep.index("GPU Time") + 1
+            out_row.insert(t_idx, fmt_sp(gpupoly_ms, gkey, cur))
+            out_row.insert(t_idx + 1, fmt_sp(rump_ms, gkey, cur))
+            out_row.insert(t_idx + 2, fmt_sp(unsound_ms, gkey, cur))
+            out_rows.append(out_row)
+        right_cols = {
+            "Width",
+            "Queries",
+            "GPU Time",
+            "Verified",
+            "FalseVerif",
+            "SoundViol",
+            "MeanGap",
+        }
+        col_specs = [(c, "right" if c in right_cols else "left") for c in keep]
+        t_idx = keep.index("GPU Time") + 1
+        col_specs.insert(t_idx, ("vs GPUPoly", "right"))
+        col_specs.insert(t_idx + 1, ("vs Rump", "right"))
+        col_specs.insert(t_idx + 2, ("vs Unsound", "right"))
+        emit_table(
+            console,
+            f"Sound Neural Network Verification (from bench_nn_verify{run_suffix(nnv_runs)})",
+            col_specs,
+            out_rows,
+            markdown,
+        )
+
 
 if __name__ == "__main__":
     typer.run(main)

@@ -23,6 +23,7 @@ import typer
 
 NVBENCH_SUITES: tuple[tuple[str, str], ...] = (
     ("bench-dgemm", "bench_dgemm"),
+    ("bench-nn-verify", "bench_nn_verify"),
     ("bench-ops", "bench_ops"),
     ("bench-minimd", "bench_minimd"),
     ("bench-npb-ep", "bench_npb_ep"),
@@ -31,6 +32,7 @@ NVBENCH_SUITES: tuple[tuple[str, str], ...] = (
     ("bench-orient2d", "bench_orient2d"),
     ("bench-workloads", "bench_workloads"),
     ("bench-cccl-lib", "bench_cccl_lib"),
+    ("bench-ablation", "bench_ablation"),
 )
 
 
@@ -159,11 +161,17 @@ def _run_nvbench_repeats(
     device: str,
     out_dir: Path,
     order_file: Path,
+    *,
+    resume: bool = False,
 ) -> None:
     bin_path = build_dir / "benchmarks" / bin_name
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": device}
     for run_idx in range(1, repeats + 1):
         out_file = out_dir / "runs" / f"{stem}.run{run_idx}.md"
+        if resume and out_file.is_file() and out_file.stat().st_size > 0:
+            typer.echo(f"=== Skipping existing {out_file} ===")
+            continue
+        tmp_file = out_file.with_suffix(".md.tmp")
         axis_args = _build_nvbench_axis_args(bin_path, bin_name, run_idx, order_file)
         typer.echo(
             f"=== Running {bin_name} (run {run_idx}/{repeats}) -> {out_file} ==="
@@ -177,11 +185,12 @@ def _run_nvbench_repeats(
                 "entropy",
                 *axis_args,
                 "--md",
-                str(out_file),
+                str(tmp_file),
             ],
             env=env,
             check=True,
         )
+        tmp_file.replace(out_file)
 
 
 def main(
@@ -217,6 +226,20 @@ def main(
             help="Meson build directory containing compiled benchmark binaries."
         ),
     ] = Path("build"),
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume",
+            help="Skip already-completed non-empty run files and append telemetry.",
+        ),
+    ] = False,
+    only: Annotated[
+        str | None,
+        typer.Option(
+            "--only",
+            help="Comma-separated subset of benchmark binaries to run (e.g. bench-nn-verify,bench-ipm).",
+        ),
+    ] = None,
 ) -> None:
     """Run the full benchmark suite across repeated passes with 1 s GPU telemetry."""
     if not allow_dirty and _capture(["git", "status", "--porcelain"]).strip():
@@ -225,6 +248,18 @@ def main(
             err=True,
         )
         raise typer.Exit(1)
+
+    selected: set[str] | None = None
+    if only is not None:
+        selected = {s.strip() for s in only.split(",") if s.strip()}
+        valid = {b for b, _ in NVBENCH_SUITES} | {"bench-ipm", "bench-arch"}
+        unknown = selected - valid
+        if unknown:
+            typer.echo(
+                f"ERROR: unknown benchmark(s) in --only: {', '.join(sorted(unknown))}",
+                err=True,
+            )
+            raise typer.Exit(1)
 
     runs_dir = out_dir / "runs"
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -298,19 +333,23 @@ def main(
         ),
         encoding="utf-8",
     )
-    telemetry_path.write_text(
-        "\n".join(
-            [
-                "# Benchmark capture telemetry",
-                *header_lines,
-                nvcc_ver.rstrip("\n"),
-                smi_tel.rstrip("\n"),
-                "",
-            ]
-        ),
-        encoding="utf-8",
+    append_mode = resume or selected is not None
+    tel_header = "\n".join(
+        [
+            "# Benchmark capture telemetry" + (" (resumed)" if append_mode else ""),
+            *header_lines,
+            nvcc_ver.rstrip("\n"),
+            smi_tel.rstrip("\n"),
+            "",
+        ]
     )
-    order_path.write_text("", encoding="utf-8")
+    if append_mode and telemetry_path.is_file():
+        with telemetry_path.open("a", encoding="utf-8") as fh:
+            fh.write("\n" + tel_header)
+    else:
+        telemetry_path.write_text(tel_header, encoding="utf-8")
+    if not (append_mode and order_path.is_file()):
+        order_path.write_text("", encoding="utf-8")
 
     stop_event = threading.Event()
     sampler = threading.Thread(
@@ -321,36 +360,70 @@ def main(
     sampler.start()
     gpu_env = {**os.environ, "CUDA_VISIBLE_DEVICES": device}
     try:
-        typer.echo("=== Running bench-arch -> bench_arch.txt ===")
-        with (out_dir / "bench_arch.txt").open("w", encoding="utf-8") as fh:
-            subprocess.run(
-                [str(build_dir / "benchmarks/bench-arch")],
-                env=gpu_env,
-                stdout=fh,
-                check=True,
-            )
-
-        for bin_name, stem in NVBENCH_SUITES:
-            _run_nvbench_repeats(
-                build_dir, bin_name, stem, repeats, device, out_dir, order_path
-            )
-
-        ipm_bin = build_dir / "benchmarks/bench-ipm"
-        for run_idx in range(1, repeats + 1):
-            out_file = runs_dir / f"bench_ipm.run{run_idx}.md"
-            typer.echo(
-                f"=== Running bench-ipm (run {run_idx}/{repeats}) -> {out_file} ==="
-            )
-            with out_file.open("w", encoding="utf-8") as fh:
+        arch_path = out_dir / "bench_arch.txt"
+        if (selected is None or "bench-arch" in selected) and not (
+            resume and arch_path.is_file() and arch_path.stat().st_size > 0
+        ):
+            typer.echo("=== Running bench-arch -> bench_arch.txt ===")
+            with arch_path.open("w", encoding="utf-8") as fh:
                 subprocess.run(
-                    [str(ipm_bin), "--m", "4096", "--n", "16384"],
+                    [str(build_dir / "benchmarks/bench-arch")],
                     env=gpu_env,
                     stdout=fh,
                     check=True,
                 )
+
+        for bin_name, stem in NVBENCH_SUITES:
+            if selected is not None and bin_name not in selected:
+                continue
+            _run_nvbench_repeats(
+                build_dir,
+                bin_name,
+                stem,
+                repeats,
+                device,
+                out_dir,
+                order_path,
+                resume=resume,
+            )
+
+        if selected is None or "bench-ipm" in selected:
+            ipm_bin = build_dir / "benchmarks/bench-ipm"
+            for run_idx in range(1, repeats + 1):
+                out_file = runs_dir / f"bench_ipm.run{run_idx}.md"
+                if resume and out_file.is_file() and out_file.stat().st_size > 0:
+                    typer.echo(f"=== Skipping existing {out_file} ===")
+                    continue
+                tmp_file = out_file.with_suffix(".md.tmp")
+                typer.echo(
+                    f"=== Running bench-ipm (run {run_idx}/{repeats}) -> {out_file} ==="
+                )
+                with tmp_file.open("w", encoding="utf-8") as fh:
+                    subprocess.run(
+                        [str(ipm_bin), "--m", "4096", "--n", "16384"],
+                        env=gpu_env,
+                        stdout=fh,
+                        check=True,
+                    )
+                tmp_file.replace(out_file)
     finally:
         stop_event.set()
         sampler.join(timeout=5.0)
+
+    typer.echo("=== Collecting ablation kernel resources -> ablation_resources.md ===")
+    with (out_dir / "ablation_resources.md").open("w", encoding="utf-8") as fh:
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--script",
+                "scripts/collect_ablation_resources.py",
+                "--check-zero-fp64",
+                str(build_dir / "benchmarks/bench-ablation"),
+            ],
+            stdout=fh,
+            check=True,
+        )
 
     typer.echo("=== Generating tables ===")
     with (out_dir / "generated_tables.md").open("w", encoding="utf-8") as fh:

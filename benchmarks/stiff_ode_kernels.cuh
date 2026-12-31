@@ -332,12 +332,30 @@ __device__ __forceinline__ double rodas5p_c(int s, int j) {
     return kRodas5pCTbl[s][j];
 }
 
-template <typename P, typename Problem, int BlockSize>
+// Padded AoS shared-memory container (16 B/elem for ufp64) for layout ablation vs soa_array.
+template <typename T, std::size_t N>
+struct aos_array {
+    T v[N];
+
+    FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T load(std::size_t i) const noexcept {
+        return v[i];
+    }
+
+    FP64_EMU_HOST_DEVICE void store(std::size_t i, T x) noexcept {
+        v[i] = x;
+    }
+};
+
+template <
+    typename P,
+    typename Problem,
+    int BlockSize,
+    template <typename, std::size_t> class Array = soa_array>
 __device__ __forceinline__ void stiff_ode_cell(
     const StiffCellParams* params,
     StiffCellResult* out,
     int idx,
-    soa_array<typename P::value, BlockSize> k_sh[6][Problem::kDim],
+    Array<typename P::value, BlockSize> k_sh[6][Problem::kDim],
     int tid
 ) {
     using T = typename P::value;
@@ -523,15 +541,19 @@ inline int stiff_ode_grid_blocks(int n_cells) {
     return (n_cells + BlockSize - 1) / BlockSize;
 }
 
-template <typename P, typename Problem, int BlockSize = 32>
+template <
+    typename P,
+    typename Problem,
+    int BlockSize = 32,
+    template <typename, std::size_t> class Array = soa_array>
 __global__ void k_stiff_ode(const StiffCellParams* params, StiffCellResult* out, int n_cells) {
     using T = typename P::value;
     constexpr int N = Problem::kDim;
-    __shared__ soa_array<T, BlockSize> k_sh[6][N];
+    __shared__ Array<T, BlockSize> k_sh[6][N];
     const int tid = static_cast<int>(threadIdx.x);
     const int idx = static_cast<int>(blockIdx.x) * BlockSize + tid;
     if (idx >= n_cells) return;
-    stiff_ode_cell<P, Problem, BlockSize>(params, out, idx, k_sh, tid);
+    stiff_ode_cell<P, Problem, BlockSize, Array>(params, out, idx, k_sh, tid);
 }
 
 template <typename P, typename Problem, int BlockSize = 32, bool GridStride = true>

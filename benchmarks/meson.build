@@ -64,6 +64,14 @@ executable(
     install: false,
 )
 
+executable(
+    'bench-ablation',
+    'bench_ablation.cu',
+    dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
+    cuda_args: cuda_args + [minimd_data_arg],
+    install: false,
+)
+
 # Isolated -rdc=true build for CCCL fp64emu_high library mode (CCCL_FPEMU_LIB=1).
 # Default ABI beats nv_abi preserve_n_data(16) preserve_n_control(2) on sm_120 (up to 18% faster).
 cccl_fpemu_abi_args = ['-rdc=true']
@@ -127,6 +135,22 @@ if cublas_lib.found()
             nvbench_main,
         ],
         cuda_args: cuda_args,
+        install: false,
+    )
+    vnncomp_data_arg = '-DVNNCOMP_DATA_DIR="' + (
+        meson.current_source_dir() / 'data/vnncomp'
+    ) + '"'
+    executable(
+        'bench-nn-verify',
+        'bench_nn_verify.cu',
+        dependencies: [
+            fp64_emu_dep,
+            cccl_dep,
+            cublas_dep,
+            nvbench_dep,
+            nvbench_main,
+        ],
+        cuda_args: cuda_args + [vnncomp_data_arg],
         install: false,
     )
     executable(
