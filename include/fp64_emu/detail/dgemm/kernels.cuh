@@ -26,7 +26,7 @@ swizzled_tile_coords(int tile_id, int tiles_m, int tiles_n, int& tile_row, int& 
     const int tiles_per_group = kGroupM * tiles_n;
     const int group_id = tile_id / tiles_per_group;
     const int first_m = group_id * kGroupM;
-    const int group_size_m = min(tiles_m - first_m, kGroupM);
+    const int group_size_m = ::min(tiles_m - first_m, kGroupM);
     const int in_group = tile_id - group_id * tiles_per_group;
     tile_row = (first_m + (in_group % group_size_m)) * kTileM;
     tile_col = (in_group / group_size_m) * kTileN;
@@ -112,7 +112,7 @@ FP64_EMU_DEVICE_NOINLINE void dgemm_tile_native(
             issue_stage(next_stage, next_k0);
         }
 
-        const int k_lim = min(kTileKNative, K - k0);
+        const int k_lim = ::min(kTileKNative, K - k0);
         if (k_lim == kTileKNative) {
             FP64_EMU_UNROLL
             for (int kk = 0; kk < kTileKNative; ++kk) {
@@ -279,7 +279,7 @@ FP64_EMU_DEVICE void dgemm_tile_emu(
             issue_stage(next_stage, next_k0);
         }
 
-        const int k_lim = min(kTileKEmulated, K - k0);
+        const int k_lim = ::min(kTileKEmulated, K - k0);
         _Pragma("unroll 1")
         for (int kk = 0; kk < k_lim; ++kk) {
             const int4 b0 = shared_b[stage][kk][tx];

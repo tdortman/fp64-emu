@@ -278,6 +278,12 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T scalbn(T x, int n) noexcept {
 }
 
 template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T scalbln(T x, long n) noexcept {
+    int clamped = (n > 100000L) ? 100000 : ((n < -100000L) ? -100000 : static_cast<int>(n));
+    return ldexp(x, clamped);
+}
+
+template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T trunc(T x) noexcept {
     return detail::unpacked::round_int<detail::unpacked::round_dir::trunc>(x);
 }
@@ -324,6 +330,25 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long long llround(T x) noexcept {
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long lround(T x) noexcept {
     return static_cast<long>(llround(x));
+}
+
+template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long long llrint(T x) noexcept {
+    T r = rint(x);
+    if (isnan(r) || isinf(r)) return LLONG_MIN;
+    if (iszero(r)) return 0LL;
+    bool neg = false;
+    uint64_t mag = 0ULL;
+    int32_t e = 0;
+    detail::unpacked::normalize_60(r, neg, mag, e);
+    if (e >= 63) return LLONG_MIN;
+    uint64_t val = (e >= 60) ? (mag << (e - 60)) : (mag >> (60 - e));
+    return neg ? -static_cast<long long>(val) : static_cast<long long>(val);
+}
+
+template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE long lrint(T x) noexcept {
+    return static_cast<long>(llrint(x));
 }
 
 template <ufp64_like T>

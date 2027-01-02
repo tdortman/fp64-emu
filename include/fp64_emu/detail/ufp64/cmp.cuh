@@ -1,6 +1,7 @@
 #ifndef FP64_EMU_DETAIL_UFP64_CMP_CUH
 #define FP64_EMU_DETAIL_UFP64_CMP_CUH
 
+#include <cmath>
 #include <cstdint>
 
 #include <fp64_emu/detail/config.cuh>
@@ -209,6 +210,27 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isinf(T a) noexcept {
 template <ufp64_like T>
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isfinite(T a) noexcept {
     return detail::unpacked::isfinite(a);
+}
+
+template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool isnormal(T a) noexcept {
+    if (isnan(a) || isinf(a) || iszero(a)) return false;
+    auto mag = static_cast<uint64_t>(a.m < 0LL ? -a.m : a.m);
+    float ce = (mag == (1ULL << 61)) ? (a.exp + 1.0f) : a.exp;
+    return ce >= -1022.0f;
+}
+
+template <ufp64_like T>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE int fpclassify(T a) noexcept {
+    if (isnan(a)) return FP_NAN;
+    if (isinf(a)) return FP_INFINITE;
+    if (iszero(a)) return FP_ZERO;
+    return isnormal(a) ? FP_NORMAL : FP_SUBNORMAL;
+}
+
+template <ufp64_like T = ufp64>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T nan(const char* = "") noexcept {
+    return T::from_raw(detail::unpacked::kOne, detail::unpacked::kNaN);
 }
 
 template <ufp64_like T>

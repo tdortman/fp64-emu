@@ -28,6 +28,12 @@ template <typename T>
 concept ufp64_scalar =
     std::is_same_v<T, double> || std::is_same_v<T, float> || integral_not_bool<T>;
 
+template <typename U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fmin(U a, U b) noexcept;
+
+template <typename U>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE U fmax(U a, U b) noexcept;
+
 }  // namespace detail::unpacked
 
 // Unpacked binary64 representation: value = m * 2^(exp - 60), with |m| in [2^60, 2^61].
@@ -73,6 +79,17 @@ struct basic_ufp64 {
 
     template <detail::unpacked::integral_not_bool Int>
     FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE explicit operator Int() const noexcept;
+
+    // Hidden-friend ADL overloads match CUDA's min/max without shadowing ::min/::max for integers.
+    FP64_EMU_NODISCARD friend FP64_EMU_HOST_DEVICE basic_ufp64
+    min(basic_ufp64 a, basic_ufp64 b) noexcept {
+        return detail::unpacked::fmin(a, b);
+    }
+
+    FP64_EMU_NODISCARD friend FP64_EMU_HOST_DEVICE basic_ufp64
+    max(basic_ufp64 a, basic_ufp64 b) noexcept {
+        return detail::unpacked::fmax(a, b);
+    }
 
    private:
     FP64_EMU_HOST_DEVICE constexpr basic_ufp64(int64_t mantissa, float exponent) noexcept

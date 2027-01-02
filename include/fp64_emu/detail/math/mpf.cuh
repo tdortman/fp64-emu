@@ -805,4 +805,66 @@ mpf_to_nearest_i64(const mpf_val& x) noexcept {
 
 }  // namespace fp64_emu::detail::math::mp
 
+namespace fp64_emu::detail::math::cr {
+
+// Indirect-call barrier isolating cold multi-limb fallbacks from ptxas whole-program
+// register-union partitioning on the hot fast path.
+template <double (*Fn)(double) noexcept>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double call_cold(double x) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
+    auto* fn = Fn;
+    asm("" : "+l"(fn));
+    return fn(x);
+#else
+    return Fn(x);
+#endif
+}
+
+template <double (*Fn)(double, double) noexcept>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double call_cold2(double x, double y) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
+    auto* fn = Fn;
+    asm("" : "+l"(fn));
+    return fn(x, y);
+#else
+    return Fn(x, y);
+#endif
+}
+
+template <double (*Fn)(double, double, double) noexcept>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double call_cold3(double a, double b, double c) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
+    auto* fn = Fn;
+    asm("" : "+l"(fn));
+    return fn(a, b, c);
+#else
+    return Fn(a, b, c);
+#endif
+}
+
+template <double (*Fn)(double, double, double, double) noexcept>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double
+call_cold4(double a, double b, double c, double d) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
+    auto* fn = Fn;
+    asm("" : "+l"(fn));
+    return fn(a, b, c, d);
+#else
+    return Fn(a, b, c, d);
+#endif
+}
+
+template <double (*Fn)(int, double) noexcept>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE double call_cold_id(int n, double x) noexcept {
+#if FP64_EMU_IS_DEVICE_CODE
+    auto* fn = Fn;
+    asm("" : "+l"(fn));
+    return fn(n, x);
+#else
+    return Fn(n, x);
+#endif
+}
+
+}  // namespace fp64_emu::detail::math::cr
+
 #endif  // FP64_EMU_DETAIL_MATH_MPF_CUH

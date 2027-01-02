@@ -76,7 +76,7 @@ __global__ void column_scales_from_b_rows_kernel(
         if (e > local_eb) local_eb = e;
     }
     for (int off = 16; off > 0; off >>= 1) {
-        local_eb = max(local_eb, __shfl_down_sync(0xFFFFFFFFu, local_eb, off));
+        local_eb = ::max(local_eb, __shfl_down_sync(0xFFFFFFFFu, local_eb, off));
     }
     __shared__ int32_t s_eb[8];
     const int lane = static_cast<int>(threadIdx.x & 31);
@@ -125,7 +125,7 @@ __global__ void band_row_max_a_kernel(
         }
     }
     for (int off = 16; off > 0; off >>= 1) {
-        best = max(best, __shfl_down_sync(0xFFFFFFFFu, best, off));
+        best = ::max(best, __shfl_down_sync(0xFFFFFFFFu, best, off));
     }
     __shared__ int32_t s_best[8];
     const int lane = static_cast<int>(threadIdx.x & 31);
@@ -164,7 +164,7 @@ __global__ void band_col_max_b_transposed_kernel(
         }
     }
     for (int off = 16; off > 0; off >>= 1) {
-        best = max(best, __shfl_down_sync(0xFFFFFFFFu, best, off));
+        best = ::max(best, __shfl_down_sync(0xFFFFFFFFu, best, off));
     }
     __shared__ int32_t s_best[8];
     const int lane = static_cast<int>(threadIdx.x & 31);

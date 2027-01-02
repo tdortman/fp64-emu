@@ -756,7 +756,10 @@ FP64_EMU_DEVICE void mul_q62_q94(
 //   val = (hi_q + lo_q * 2^-32) * 2^(exp_bias - 60)
 // (so Q61 with scale 2^k passes exp_bias = k - 1; Q62 with scale 2^k passes exp_bias = k - 2).
 // `margin32` is in units of 2^-32 binary64 ULP (half-ULP = 0x80000000u).
-template <typename T>
+// When `AbsMargin == true`, `margin32` specifies the absolute Q94 error bound in f32 units at
+// `lz == 3` (`mag_hi in [2^60, 2^61)`), and is automatically shifted by `lz - 3` so near-unit
+// outputs avoid paying the worst-case small-argument Ziv margin.
+template <typename T, bool AbsMargin = false>
 FP64_EMU_NODISCARD FP64_EMU_DEVICE bool try_finish_rne_q93(
     int64_t hi_q,
     int64_t lo_q,
@@ -788,12 +791,19 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE bool try_finish_rne_q93(
         rem32 =
             static_cast<uint32_t>((mag_hi << (32 - rsh)) | (static_cast<uint64_t>(lo32) >> rsh));
         e += rsh;
+        if constexpr (AbsMargin) {
+            margin32 = (margin32 >> rsh) + 1u;
+        }
     } else if (lz > 3) {
         int lsh = lz - 3;
         if (lsh >= 32) return false;
         mag61 = (mag_hi << lsh) | (static_cast<uint64_t>(lo32) >> (32 - lsh));
         rem32 = lo32 << lsh;
         e -= lsh;
+        if constexpr (AbsMargin) {
+            if (lsh >= 19) return false;
+            margin32 <<= lsh;
+        }
     } else {
         mag61 = mag_hi;
         rem32 = lo32;
@@ -862,27 +872,322 @@ try_finish_rne_dd(ufp64_fast hi, ufp64_fast lo, uint32_t margin32, T& out) noexc
     return try_finish_rne_q93<T>(hi_s, lo_q32, e_h, margin32, out);
 }
 
+struct q93_result {
+    int64_t hi;
+    int64_t lo;
+    int32_t exp_bias;
+};
+
+FP64_EMU_NODISCARD FP64_EMU_DEVICE float rcp_approx_f32(float x) noexcept {
+    float r = 0.0f;
+    asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(r) : "f"(x));
+    return r;
+}
+
+// Arithmetic right shift of signed 96-bit (hi:64b, lo:32b) by d >= 0 bits.
+FP64_EMU_DEVICE void
+shift_right_q93(int64_t hi, int64_t lo, uint32_t d, int64_t& out_hi, int64_t& out_lo) noexcept {
+    hi += (lo >> 32);
+    auto lo32 = static_cast<uint32_t>(lo);
+    if (d == 0u) {
+        out_hi = hi;
+        out_lo = static_cast<int64_t>(lo32);
+    } else if (d < 32u) {
+        out_hi = ptx::shift_right_arith64(hi, d);
+        out_lo = static_cast<int64_t>(
+            static_cast<uint32_t>((static_cast<uint64_t>(hi) << (32u - d)) | (lo32 >> d))
+        );
+    } else if (d < 64u) {
+        out_hi = ptx::shift_right_arith64(hi, d);
+        out_lo = static_cast<int64_t>(static_cast<uint32_t>(ptx::shift_right_arith64(hi, d - 32u)));
+    } else if (d < 96u) {
+        out_hi = (hi < 0LL) ? -1LL : 0LL;
+        out_lo = static_cast<int64_t>(static_cast<uint32_t>(ptx::shift_right_arith64(hi, d - 32u)));
+    } else {
+        out_hi = (hi < 0LL) ? -1LL : 0LL;
+        out_lo = (hi < 0LL) ? 0xFFFFFFFFLL : 0LL;
+    }
+}
+
+// Convert q93_result (|val| < 2) to signed Q62+Q94 (hi, lo).
+FP64_EMU_DEVICE void q93_to_q94(q93_result r, int64_t& out_hi, int64_t& out_lo) noexcept {
+    r.hi += (r.lo >> 32);
+    auto lo32 = static_cast<uint32_t>(r.lo);
+    int32_t sh = r.exp_bias + 2;
+    if (sh > 0) {
+        auto u = static_cast<uint32_t>(sh);
+        out_hi = static_cast<int64_t>(
+            (static_cast<uint64_t>(r.hi) << u) | (static_cast<uint64_t>(lo32) >> (32u - u))
+        );
+        out_lo = static_cast<int64_t>(static_cast<uint32_t>(lo32 << u));
+    } else {
+        shift_right_q93(
+            r.hi, static_cast<int64_t>(lo32), static_cast<uint32_t>(-sh), out_hi, out_lo
+        );
+    }
+}
+
+// Fast ~91-bit integer division (a_hi + a_lo*2^-32) / (b_hi + b_lo*2^-32) for b > 0.
+// Returns q93_result directly compatible with try_finish_rne_q93 (Q60+Q92 scaled by 2^exp_bias).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE q93_result
+div_q94(int64_t a_hi, int64_t a_lo, int64_t b_hi, int64_t b_lo) noexcept {
+    a_hi += (a_lo >> 32);
+    auto a_lo32 = static_cast<uint32_t>(a_lo);
+    bool neg = (a_hi < 0LL);
+    uint64_t mag_a_hi = 0ULL;
+    uint32_t mag_a_lo = 0u;
+    if (neg) {
+        uint32_t nlo = 0u - a_lo32;
+        uint64_t borrow = (nlo != 0u) ? 1ULL : 0ULL;
+        mag_a_hi = (0ULL - static_cast<uint64_t>(a_hi)) - borrow;
+        mag_a_lo = nlo;
+    } else {
+        mag_a_hi = static_cast<uint64_t>(a_hi);
+        mag_a_lo = a_lo32;
+    }
+    b_hi += (b_lo >> 32);
+    auto mag_b_hi = static_cast<uint64_t>(b_hi);
+    auto mag_b_lo = static_cast<uint32_t>(b_lo);
+    int extra_a = 0;
+    if (FP64_EMU_UNLIKELY(mag_a_hi == 0ULL)) {
+        if (mag_a_lo == 0u) return {0LL, 0LL, 0};
+        mag_a_hi = static_cast<uint64_t>(mag_a_lo);
+        mag_a_lo = 0u;
+        extra_a = 32;
+    }
+    if (FP64_EMU_UNLIKELY(mag_b_hi == 0ULL)) return {0LL, 0LL, 0};
+
+    int lz_a = ptx::clz64(mag_a_hi);
+    int lz_b = ptx::clz64(mag_b_hi);
+    uint64_t an_hi = mag_a_hi;
+    uint32_t an_lo = mag_a_lo;
+    if (lz_a > 0) {
+        if (lz_a < 32) {
+            an_hi = (mag_a_hi << lz_a) | (static_cast<uint64_t>(mag_a_lo) >> (32 - lz_a));
+            an_lo = mag_a_lo << lz_a;
+        } else {
+            an_hi = (mag_a_hi << lz_a) | (static_cast<uint64_t>(mag_a_lo) << (lz_a - 32));
+            an_lo = 0u;
+        }
+    }
+    uint64_t bn_hi = mag_b_hi;
+    uint32_t bn_lo = mag_b_lo;
+    if (lz_b > 0) {
+        if (lz_b < 32) {
+            bn_hi = (mag_b_hi << lz_b) | (static_cast<uint64_t>(mag_b_lo) >> (32 - lz_b));
+            bn_lo = mag_b_lo << lz_b;
+        } else {
+            bn_hi = (mag_b_hi << lz_b) | (static_cast<uint64_t>(mag_b_lo) << (lz_b - 32));
+            bn_lo = 0u;
+        }
+    }
+
+    auto bn_top = static_cast<uint32_t>(bn_hi >> 40);
+    float rf = rcp_approx_f32(__uint2float_rn(bn_top));
+    uint64_t r = static_cast<uint64_t>(__float2uint_rn(rf * 0x1p+54f)) << 32;
+    if (r > (1ULL << 63)) r = (1ULL << 63);
+    uint64_t p1 = __umul64hi(bn_hi, r);
+    r = static_cast<uint64_t>((static_cast<__uint128_t>(r) * ((1ULL << 63) - p1)) >> 62);
+    uint64_t p2 = __umul64hi(bn_hi, r);
+    r = static_cast<uint64_t>((static_cast<__uint128_t>(r) * ((1ULL << 63) - p2)) >> 62);
+
+    uint64_t q0 = __umul64hi(an_hi, r) >> 2;
+    __int128 diff_hi = static_cast<__int128>(static_cast<__uint128_t>(an_hi) << 60) -
+                       static_cast<__int128>(static_cast<__uint128_t>(q0) * bn_hi);
+    __int128 diff_all = (diff_hi << 32) +
+                        static_cast<__int128>(static_cast<__uint128_t>(an_lo) << 60) -
+                        static_cast<__int128>(static_cast<__uint128_t>(q0) * bn_lo);
+    auto rem_s = static_cast<int64_t>(diff_all >> 36);
+    auto q_lo =
+        static_cast<int64_t>((static_cast<__int128>(rem_s) * static_cast<__int128>(r)) >> 90);
+    int64_t q_hi = static_cast<int64_t>(q0) + (q_lo >> 32);
+    auto q_lo32 = static_cast<uint32_t>(q_lo);
+    if (neg) {
+        uint32_t nlo = 0u - q_lo32;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        q_hi = -q_hi - borrow;
+        q_lo32 = nlo;
+    }
+    return {q_hi, static_cast<int64_t>(q_lo32), lz_b - (lz_a + extra_a)};
+}
+
+// Unified zero-divergence ~83-bit (e^|x| +- e^-|x|) / 2 in Q61+Q93 for 0 <= ax <= 710.48.
+// When sub_mode == false, computes cosh(ax) across all |x| (zero cancellation, rel <= 2^-83).
+// When sub_mode == true, computes sinh(ax) for ax >= 1.0 (rel <= 2^-82.6).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE_NOINLINE q93_result
+exp_pair_q93(ufp64_fast ax, bool sub_mode) noexcept {
+    int32_t n = __float2int_rn(static_cast<float>(ax) * 92.332482616893657f);
+    auto ni = static_cast<int64_t>(n);
+    uint64_t x_hi = 0ULL;
+    uint32_t x_lo = 0u;
+    to_q94_parts(ax, x_hi, x_lo);
+    int64_t diff_lo = static_cast<int64_t>(x_lo) - ni * kLn2_64Rem32 - ((ni * kLn2_64Rem64) >> 32);
+    int64_t r_hi =
+        static_cast<int64_t>(x_hi - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)) +
+        (diff_lo >> 32);
+    auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+
+    __int128 h2_q94 =
+        ((static_cast<__int128>(r_hi) * r_hi) >> 31) + ((static_cast<__int128>(r_hi) * r_lo) >> 62);
+    auto v = static_cast<int64_t>(
+        (static_cast<uint64_t>(r_hi) << 7) | ((static_cast<uint64_t>(r_lo) >> 25) & 0x7FULL)
+    );
+    int64_t v2_q76 = mul_q62(v, v);
+    int64_t v3_q83 = mul_q62(v2_q76, v);
+    int64_t v4_q90 = mul_q62(v2_q76, v2_q76);
+    int64_t z_q62 = v2_q76 >> 14;
+
+    // E_odd(r) = r + r^3 * (1/6 + z*(1/120 + z/5040)) (r^9/9! = 2^-86.2)
+    int64_t p_odd = mul_q62(kSinh32TailQ62[2], z_q62) + kSinh32TailQ62[1];
+    p_odd = mul_q62(p_odd, z_q62) + kSinh32TailQ62[0];
+    int64_t t_odd_q83 = mul_q62(v3_q83, p_odd);
+
+    // E_even(r) = r^2/2 + r^4 * (1/24 + z*(1/720 + z/40320)) (r^10/10! = 2^-97.1)
+    int64_t p_ev = mul_q62(kCosh32TailQ62[2], z_q62) + kCosh32TailQ62[1];
+    p_ev = mul_q62(p_ev, z_q62) + kCosh32TailQ62[0];
+    int64_t t_ev_q90 = mul_q62(v4_q90, p_ev);
+
+    __int128 ev_q94 = h2_q94 + (static_cast<__int128>(t_ev_q90) << 4);
+    __int128 odd_q94 = (static_cast<__int128>(r_hi) << 32) + static_cast<__int128>(r_lo) +
+                       (static_cast<__int128>(t_odd_q83) << 11);
+    __int128 pp = ev_q94 + odd_q94;
+    __int128 pm = ev_q94 - odd_q94;
+    auto pp_hi = static_cast<int64_t>(pp >> 32);
+    auto pp_lo = static_cast<int64_t>(static_cast<uint64_t>(pp) & 0xFFFFFFFFULL);
+    auto pm_hi = static_cast<int64_t>(pm >> 32);
+    auto pm_lo = static_cast<int64_t>(static_cast<uint64_t>(pm) & 0xFFFFFFFFULL);
+
+    int32_t kp = n >> 6;
+    auto jp = static_cast<uint32_t>(n) & 63u;
+    int32_t mn = -n;
+    int32_t kn = mn >> 6;
+    auto jn = static_cast<uint32_t>(mn) & 63u;
+
+    int64_t th_p = kExp2TabQ61[jp];
+    auto tl_p = static_cast<int64_t>(kExp2TabLo32[jp]);
+    __int128 tp = static_cast<__int128>(th_p) * pp_hi;
+    int64_t pos_lo =
+        tl_p + static_cast<int64_t>((static_cast<uint64_t>(tp) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(th_p) * pp_lo + static_cast<__int128>(tl_p) * pp_hi) >> 62
+        );
+    int64_t pos_hi = th_p + static_cast<int64_t>(tp >> 62) + (pos_lo >> 32);
+    pos_lo = static_cast<int64_t>(static_cast<uint32_t>(pos_lo));
+
+    int32_t d = kp - kn;
+    if (d >= 95) {
+        return {pos_hi, pos_lo, kp - 2};
+    }
+    int64_t th_n = kExp2TabQ61[jn];
+    auto tl_n = static_cast<int64_t>(kExp2TabLo32[jn]);
+    __int128 tn = static_cast<__int128>(th_n) * pm_hi;
+    int64_t neg_lo =
+        tl_n + static_cast<int64_t>((static_cast<uint64_t>(tn) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(th_n) * pm_lo + static_cast<__int128>(tl_n) * pm_hi) >> 62
+        );
+    int64_t neg_hi = th_n + static_cast<int64_t>(tn >> 62) + (neg_lo >> 32);
+    neg_lo = static_cast<int64_t>(static_cast<uint32_t>(neg_lo));
+
+    int64_t ns_hi = 0LL, ns_lo = 0LL;
+    shift_right_q93(neg_hi, neg_lo, static_cast<uint32_t>(d), ns_hi, ns_lo);
+    int64_t out_lo = sub_mode ? (pos_lo - ns_lo) : (pos_lo + ns_lo);
+    int64_t out_hi = (sub_mode ? (pos_hi - ns_hi) : (pos_hi + ns_hi)) + (out_lo >> 32);
+    out_lo = static_cast<int64_t>(static_cast<uint32_t>(out_lo));
+    // pos_hi is Q61 * 2^kp, representing e^|x|, so (e^|x| +- e^-|x|)/2 has scale 2^(kp - 1) in Q61
+    // => exp_bias = (kp - 1) - 1 = kp - 2.
+    return {out_hi, out_lo, kp - 2};
+}
+
+// Unified ~83-bit expm1(x) in Q61+Q93 for |x| >= 2^-14 (zero warp divergence across Wide domain).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE q93_result expm1_core_q93(ufp64_fast xf, bool& is_n0) noexcept {
+    int32_t n = __float2int_rn(static_cast<float>(xf) * 92.332482616893657f);
+    auto ni = static_cast<int64_t>(n);
+    uint64_t x_hi = 0ULL;
+    uint32_t x_lo = 0u;
+    to_q94_parts(xf, x_hi, x_lo);
+    int64_t diff_lo = static_cast<int64_t>(x_lo) - ni * kLn2_64Rem32 - ((ni * kLn2_64Rem64) >> 32);
+    int64_t r_hi =
+        static_cast<int64_t>(x_hi - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)) +
+        (diff_lo >> 32);
+    auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+
+    __int128 h2_q94 =
+        ((static_cast<__int128>(r_hi) * r_hi) >> 31) + ((static_cast<__int128>(r_hi) * r_lo) >> 62);
+    auto h2_hi = static_cast<int64_t>(h2_q94 >> 32);
+    auto h2_lo = static_cast<int64_t>(static_cast<uint64_t>(h2_q94) & 0xFFFFFFFFULL);
+
+    auto v = static_cast<int64_t>(
+        (static_cast<uint64_t>(r_hi) << 7) | ((static_cast<uint64_t>(r_lo) >> 25) & 0x7FULL)
+    );
+    int64_t v2_q76 = mul_q62(v, v);
+    int64_t v3_q84 = mul_q62(v2_q76, static_cast<int64_t>(static_cast<uint64_t>(v) << 1));
+    int64_t p3_q62 = eval_horner_q62(r_hi, kExpTailC3Q62);
+    int64_t t3_q84 = mul_q62(v3_q84, p3_q62);
+
+    int64_t poly_lo = r_lo + h2_lo + ((t3_q84 & 0x3FFFFFLL) << 10);
+    int64_t poly_hi = r_hi + h2_hi + (t3_q84 >> 22) + (poly_lo >> 32);
+    poly_lo = static_cast<int64_t>(static_cast<uint32_t>(poly_lo));
+
+    is_n0 = (n == 0);
+    if (is_n0) {
+        return {poly_hi, poly_lo, -2};
+    }
+    int32_t k = n >> 6;
+    auto j = static_cast<uint32_t>(n) & 63u;
+    int64_t tab_hi = kExp2TabQ61[j];
+    auto tab_lo = static_cast<int64_t>(kExp2TabLo32[j]);
+    __int128 tp = static_cast<__int128>(tab_hi) * poly_hi;
+    int64_t e_lo =
+        tab_lo + static_cast<int64_t>((static_cast<uint64_t>(tp) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(tab_hi) * poly_lo + static_cast<__int128>(tab_lo) * poly_hi) >>
+            62
+        );
+    int64_t e_hi = tab_hi + static_cast<int64_t>(tp >> 62) + (e_lo >> 32);
+    e_lo = static_cast<int64_t>(static_cast<uint32_t>(e_lo));
+    if (k >= 95) {
+        return {e_hi, e_lo, k - 1};
+    }
+    if (k >= 0) {
+        int64_t one_hi = 0LL, one_lo = 0LL;
+        shift_right_q93(kQ61One, 0LL, static_cast<uint32_t>(k), one_hi, one_lo);
+        int64_t out_lo = e_lo - one_lo;
+        int64_t out_hi = e_hi - one_hi + (out_lo >> 32);
+        return {out_hi, static_cast<int64_t>(static_cast<uint32_t>(out_lo)), k - 1};
+    }
+    int64_t es_hi = 0LL, es_lo = 0LL;
+    shift_right_q93(e_hi, e_lo, static_cast<uint32_t>(-k), es_hi, es_lo);
+    return {es_hi - kQ61One, es_lo, -1};
+}
+
 struct exp_parts_q93 {
     int64_t hi_q61;
     int64_t lo_q93;
     int32_t k;
 };
 
-// ~76-bit Q61+Q93 exp(r) * 2^k for |r| <= ln(2)/128 (23 guard bits -> <0.004% warp miss).
+// ~83-bit Q61+Q93 exp(r) * 2^k for |r| <= ln(2)/128 (30 guard bits -> <0.0001% warp miss).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE exp_parts_q93
 exp_eval_q93(int64_t r_hi_q62, int64_t r_lo_q94, int32_t n) noexcept {
     int32_t k = n >> 6;
     auto j = static_cast<uint32_t>(n) & 63u;
-    // Shift r left by 7 bits (|r| < 2^-7.52 -> |v| < 2^61.5, Q69) so v^2 * p is in Q76!
+    // Peel r^2 / 2 directly in Q94, then evaluate r^3 * (1/6 + r/24 + ...) in Q84 (~83b accuracy).
+    __int128 h2_q94 = ((static_cast<__int128>(r_hi_q62) * r_hi_q62) >> 31) +
+                      ((static_cast<__int128>(r_hi_q62) * r_lo_q94) >> 62);
+    auto h2_hi = static_cast<int64_t>(h2_q94 >> 32);
+    auto h2_lo = static_cast<int64_t>(static_cast<uint64_t>(h2_q94) & 0xFFFFFFFFULL);
+
     auto v = static_cast<int64_t>(
         (static_cast<uint64_t>(r_hi_q62) << 7) | ((static_cast<uint64_t>(r_lo_q94) >> 25) & 0x7FULL)
     );
     int64_t v2_q76 = mul_q62(v, v);
-    int64_t p_q62 = eval_horner_q62(r_hi_q62, kExpTail80Q62);
-    int64_t t_q76 = mul_q62(v2_q76, p_q62);
+    int64_t v3_q84 = mul_q62(v2_q76, static_cast<int64_t>(static_cast<uint64_t>(v) << 1));
+    int64_t p3_q62 = eval_horner_q62(r_hi_q62, kExpTailC3Q62);
+    int64_t t3_q84 = mul_q62(v3_q84, p3_q62);
 
-    int64_t poly_lo = r_lo_q94 + ((t_q76 & 0x3FFFLL) << 18);
-    int64_t poly_hi = r_hi_q62 + (t_q76 >> 14) + (poly_lo >> 32);
+    int64_t poly_lo = r_lo_q94 + h2_lo + ((t3_q84 & 0x3FFFFFLL) << 10);
+    int64_t poly_hi = r_hi_q62 + h2_hi + (t3_q84 >> 22) + (poly_lo >> 32);
     poly_lo = static_cast<int64_t>(static_cast<uint32_t>(poly_lo));
 
     int64_t tab_hi = kExp2TabQ61[j];
@@ -900,7 +1205,7 @@ exp_eval_q93(int64_t r_hi_q62, int64_t r_lo_q94, int32_t n) noexcept {
     return {out_hi, out_lo, k};
 }
 
-// ~76-bit Q61+Q93 exp(x) * 2^extra_k for finite normal x in [-745, 710].
+// ~83-bit Q61+Q93 exp(x) * 2^extra_k for finite normal x in [-745, 710].
 FP64_EMU_NODISCARD FP64_EMU_DEVICE exp_parts_q93
 exp_core_q93(ufp64_fast x, int32_t extra_k = 0) noexcept {
     int32_t n = __float2int_rn(static_cast<float>(x) * 92.332482616893657f);
@@ -908,7 +1213,7 @@ exp_core_q93(ufp64_fast x, int32_t extra_k = 0) noexcept {
     uint64_t x_hi = 0ULL;
     uint32_t x_lo = 0u;
     to_q94_parts(x, x_hi, x_lo);
-    int64_t diff_lo = static_cast<int64_t>(x_lo) - ni * kLn2_64Rem32;
+    int64_t diff_lo = static_cast<int64_t>(x_lo) - ni * kLn2_64Rem32 - ((ni * kLn2_64Rem64) >> 32);
     int64_t r_hi =
         static_cast<int64_t>(x_hi - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)) +
         (diff_lo >> 32);
@@ -918,7 +1223,7 @@ exp_core_q93(ufp64_fast x, int32_t extra_k = 0) noexcept {
     return out;
 }
 
-// ~78-bit Q61+Q93 exp(x_hi + x_lo) * 2^extra_k for double-double argument (|x_hi| <= 745).
+// ~83-bit Q61+Q93 exp(x_hi + x_lo) * 2^extra_k for double-double argument (|x_hi| <= 745).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE exp_parts_q93
 exp_core_q93_dd(ufp64_fast x_hi, ufp64_fast x_lo, int32_t extra_k = 0) noexcept {
     int32_t n = __float2int_rn(static_cast<float>(x_hi) * 92.332482616893657f);
@@ -927,7 +1232,8 @@ exp_core_q93_dd(ufp64_fast x_hi, ufp64_fast x_lo, int32_t extra_k = 0) noexcept 
     uint32_t xl = 0u, yl = 0u;
     to_q94_parts(x_hi, xh, xl);
     to_q94_parts(x_lo, yh, yl);
-    int64_t diff_lo = static_cast<int64_t>(xl) + static_cast<int64_t>(yl) - ni * kLn2_64Rem32;
+    int64_t diff_lo = static_cast<int64_t>(xl) + static_cast<int64_t>(yl) - ni * kLn2_64Rem32 -
+                      ((ni * kLn2_64Rem64) >> 32);
     int64_t r_hi = static_cast<int64_t>(
                        xh + yh - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)
                    ) +
@@ -1153,29 +1459,35 @@ struct trig_reduction_q94 {
     bool fallback;
 };
 
-// ~78-bit range reduction for sin/cos/sincos/tan (|x| < 2^20 fast path + Payne-Hanek for |x| >=
-// 2^20).
+// ~78-bit range reduction for sin/cos/sincos/tan (|x| < 2^30 Cody-Waite fast path + Payne-Hanek
+// for |x| >= 2^30).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast xf) noexcept {
-    if (FP64_EMU_LIKELY(xf.exp < 20.0f)) {
-        int32_t k = __float2int_rn(static_cast<float>(xf) * 0.63661977236758138f);
+    if (FP64_EMU_LIKELY(xf.exp < 30.0f)) {
+        int32_t k = 0;
+        if (xf.exp >= -1.0f) {
+            auto e = static_cast<int32_t>(xf.exp);
+            auto hi = static_cast<int64_t>((static_cast<__int128>(xf.m) * kTwoOverPiQ62) >> 62);
+            auto s = static_cast<uint32_t>(60 - e);
+            k = static_cast<int32_t>(ptx::shift_right_arith64(hi + (1LL << (s - 1u)), s));
+        }
         auto ki = static_cast<int64_t>(k);
         uint64_t x_hi = 0ULL;
         uint32_t x_lo = 0u;
         to_q94_parts(xf, x_hi, x_lo);
-        int64_t diff_lo = static_cast<int64_t>(x_lo) - ki * kHalfPiRem32;
+        int64_t diff_lo =
+            static_cast<int64_t>(x_lo) - ki * kHalfPiRem32 - ((ki * kHalfPiRem64) >> 32);
         int64_t r_hi = static_cast<int64_t>(
                            x_hi - static_cast<uint64_t>(ki) * static_cast<uint64_t>(kHalfPiQ62)
                        ) +
                        (diff_lo >> 32);
         auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
         int64_t ar = (r_hi < 0LL) ? -r_hi : r_hi;
-        if (FP64_EMU_LIKELY(ar >= (1LL << 56))) {
+        if (FP64_EMU_LIKELY(ar >= (1LL << 52))) {
             return {r_hi, r_lo, {}, {}, static_cast<uint32_t>(k) & 3u, false, false, false};
         }
-        // Near k*pi/2 cancellation (|r| < 2^-6): exact 4-part Cody-Waite via bit-exact ufp64
-        // products (each p1..p3 has <= 24 bits and |k| < 2^20 so k*p1..p3 are exact) chained with
-        // exact two_sum_fast. Residual truncation of p4 is <= |k|*2^-125 < 2^-105; for |r| >= 2^-25
-        // relative error <= 2^-80 (2^-27 ULP), and |r| < 2^-25 falls back to 512-bit mpf.
+        // Near k*pi/2 cancellation (|r| < 2^-10): exact 4-part Cody-Waite via bit-exact ufp64
+        // products (p1..p3 have <= 23 bits and |k| < 2^30 so k*p1..p3 are exact) chained with
+        // exact two_sum_fast. Residual truncation of p4 is <= |k|*2^-125 (< 2^-95 for |k|<2^30).
         ufp64 ku{k};
         ufp64_fast t1 = to_fast(::fp64_emu::mul(ku, ufp64{-0x1.921fb40000000p+0}));
         ufp64_fast t2 = to_fast(::fp64_emu::mul(ku, ufp64{-0x1.4442d00000000p-24}));
@@ -1188,7 +1500,7 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
         two_sum_fast(s2, t3, s3, e3);
         two_sum_fast(s3, t4_hi, r, e4);
         ufp64_fast y = fast_add(fast_add(e1, e2), fast_add(fast_add(e3, e4), t4_lo));
-        bool fb = (r.exp < -25.0f);
+        bool fb = (r.exp < -25.0f) || (xf.exp >= 20.0f && r.exp < -15.0f);
         return {0LL, 0LL, r, y, static_cast<uint32_t>(k) & 3u, true, false, fb};
     }
     trig_reduction ph = payne_hanek(abs(xf));
@@ -1218,55 +1530,275 @@ FP64_EMU_NODISCARD FP64_EMU_DEVICE trig_reduction_q94 trig_reduce_q94(ufp64_fast
     };
 }
 
-// ~78-bit Q62+Q94 sin(r) for |r| <= pi/4.
-FP64_EMU_DEVICE void
-eval_sin_q94(int64_t r_hi, int64_t r_lo, int64_t& out_hi, int64_t& out_lo) noexcept {
-    int64_t z_hi = 0LL, z_lo = 0LL;
-    mul_q62_q94(r_hi, r_lo, r_hi, r_lo, z_hi, z_lo);
-    int64_t r3_hi = 0LL, r3_lo = 0LL;
-    mul_q62_q94(r_hi, r_lo, z_hi, z_lo, r3_hi, r3_lo);
-    int64_t r5_hi = 0LL, r5_lo = 0LL;
-    mul_q62_q94(r3_hi, r3_lo, z_hi, z_lo, r5_hi, r5_lo);
+// Unified zero-divergence ~70-74-bit Q62+Q94 sin(r) / cos(r) for 2^-10 <= |r| <= pi/4 via
+// 65-entry sin/cos(m*pi/256) table (zero mul_q62_q94 calls, max rel err <= 2^-69.76 sin /
+// <= 2^-73.70 cos). Evaluates sin(r) when !want_cos and cos(r) when want_cos in lockstep.
+FP64_EMU_DEVICE void eval_trig_q94(
+    int64_t r_hi,
+    int64_t r_lo,
+    bool want_cos,
+    int64_t& out_hi,
+    int64_t& out_lo
+) noexcept {
+    r_hi += (r_lo >> 32);
+    auto lo32 = static_cast<uint32_t>(r_lo);
+    bool neg_r = (r_hi < 0LL);
+    int64_t ar_hi = r_hi;
+    auto ar_lo = static_cast<int64_t>(lo32);
+    if (neg_r) {
+        uint32_t nlo = 0u - lo32;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        ar_hi = -r_hi - borrow;
+        ar_lo = static_cast<int64_t>(nlo);
+    }
+    int32_t m = __float2int_rn(__int2float_rn(static_cast<int32_t>(ar_hi >> 32)) * 7.58909908e-8f);
+    if (m < 0) m = 0;
+    if (m > 64) m = 64;
+    auto mi = static_cast<int64_t>(m);
+    int64_t dlo = ar_lo - mi * kPi256Rem32;
+    int64_t r2_hi = ar_hi - mi * kPi256Q62 + (dlo >> 32);
+    auto r2_lo = static_cast<int64_t>(static_cast<uint32_t>(dlo));
 
-    int64_t t3_hi = 0LL, t3_lo = 0LL;
-    mul_q62_q94(r3_hi, r3_lo, kSinTailQ62[0], kSinC3Lo32, t3_hi, t3_lo);
-    int64_t t5_hi = 0LL, t5_lo = 0LL;
-    mul_q62_q94(r5_hi, r5_lo, kSinTailQ62[1], kSinC5Lo32, t5_hi, t5_lo);
+    // |r2| <= pi/512 < 2^-7.35: evaluate sr_tail in Q83 (2 Horner steps) and cr_tail in Q77 (1).
+    auto r_q69 = static_cast<int64_t>(
+        (static_cast<uint64_t>(r2_hi) << 7) | ((static_cast<uint64_t>(r2_lo) >> 25) & 0x7FULL)
+    );
+    int64_t z_q76 = mul_q62(r_q69, r_q69);
+    int64_t r3_q83 = mul_q62(r_q69, z_q76);
+    int64_t z_q62 = z_q76 >> 14;
+    int64_t ps = mul_q62(kSin64TailQ62[2], z_q62) + kSin64TailQ62[1];
+    ps = mul_q62(ps, z_q62) + kSin64TailQ62[0];
+    int64_t sr_tail_q83 = mul_q62(r3_q83, ps);
+    int64_t z2_q90 = mul_q62(z_q76, z_q76);
+    int64_t pc = mul_q62(kCos64TailQ62[2], z_q62) + kCos64TailQ62[1];
+    pc = mul_q62(pc, z_q62) + kCos64TailQ62[0];
+    int64_t cr_tail_q77 = -z_q76 + (mul_q62(z2_q90, pc) >> 13);
 
-    int64_t acc = eval_horner_q62(z_hi, kSinTailQ74);
-    int64_t r7_hi = mul_q62(r5_hi, z_hi);
-    int64_t t7_q74 = mul_q62(r7_hi, acc);
+    int64_t sm_hi = kSin64HiQ62[m];
+    auto sm_lo = static_cast<int64_t>(kSin64Lo32[m]);
+    int64_t cm_hi = kCos64HiQ62[m];
+    auto cm_lo = static_cast<int64_t>(kCos64Lo32[m]);
+    int64_t ah = want_cos ? cm_hi : sm_hi;
+    int64_t al = want_cos ? cm_lo : sm_lo;
+    int64_t bh = want_cos ? -sm_hi : cm_hi;
+    int64_t bl = want_cos ? -sm_lo : cm_lo;
 
-    int64_t lo = r_lo + t3_lo + t5_lo + ((t7_q74 & 0xFFFLL) << 20);
-    int64_t hi = r_hi + t3_hi + t5_hi + (t7_q74 >> 12) + (lo >> 32);
+    int64_t a_cr_q77 = mul_q62(ah, cr_tail_q77);
+    int64_t b_sr_q83 = mul_q62(bh, sr_tail_q83);
+    __int128 p = static_cast<__int128>(bh) * r2_hi;
+    auto br_hi = static_cast<int64_t>(p >> 62);
+    int64_t br_lo =
+        static_cast<int64_t>((static_cast<uint64_t>(p) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(bh) * r2_lo + static_cast<__int128>(bl) * r2_hi) >> 62
+        );
+    int64_t lo = al + br_lo + ((a_cr_q77 & 0x7FFFLL) << 17) + ((b_sr_q83 & 0x1FFFFFLL) << 11);
+    int64_t hi = ah + br_hi + (a_cr_q77 >> 15) + (b_sr_q83 >> 21) + (lo >> 32);
+    auto olo = static_cast<uint32_t>(lo);
+    if (!want_cos && neg_r) {
+        uint32_t nlo = 0u - olo;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        hi = -hi - borrow;
+        olo = nlo;
+    }
     out_hi = hi;
-    out_lo = static_cast<int64_t>(static_cast<uint32_t>(lo));
+    out_lo = static_cast<int64_t>(olo);
 }
 
-// ~75-bit Q62+Q94 cos(r) for |r| <= pi/4.
+FP64_EMU_DEVICE void
+eval_sin_q94(int64_t r_hi, int64_t r_lo, int64_t& out_hi, int64_t& out_lo) noexcept {
+    eval_trig_q94(r_hi, r_lo, false, out_hi, out_lo);
+}
+
 FP64_EMU_DEVICE void
 eval_cos_q94(int64_t r_hi, int64_t r_lo, int64_t& out_hi, int64_t& out_lo) noexcept {
-    int64_t z_hi = 0LL, z_lo = 0LL;
-    mul_q62_q94(r_hi, r_lo, r_hi, r_lo, z_hi, z_lo);
-    int64_t z2_hi = 0LL, z2_lo = 0LL;
-    mul_q62_q94(z_hi, z_lo, z_hi, z_lo, z2_hi, z2_lo);
+    eval_trig_q94(r_hi, r_lo, true, out_hi, out_lo);
+}
 
-    int64_t hz_hi = z_hi >> 1;
-    auto hz_lo = static_cast<int64_t>(
-        ((static_cast<uint64_t>(z_hi) & 1ULL) << 31) | (static_cast<uint64_t>(z_lo) >> 1)
+// Fused ~70-74-bit Q62+Q94 sin(r) and cos(r) for 2^-10 <= |r| <= pi/4 sharing 65-entry table.
+FP64_EMU_DEVICE void eval_sincos_q94(
+    int64_t r_hi,
+    int64_t r_lo,
+    int64_t& sin_hi,
+    int64_t& sin_lo,
+    int64_t& cos_hi,
+    int64_t& cos_lo
+) noexcept {
+    r_hi += (r_lo >> 32);
+    auto lo32 = static_cast<uint32_t>(r_lo);
+    bool neg_r = (r_hi < 0LL);
+    int64_t ar_hi = r_hi;
+    auto ar_lo = static_cast<int64_t>(lo32);
+    if (neg_r) {
+        uint32_t nlo = 0u - lo32;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        ar_hi = -r_hi - borrow;
+        ar_lo = static_cast<int64_t>(nlo);
+    }
+    int32_t m = __float2int_rn(__int2float_rn(static_cast<int32_t>(ar_hi >> 32)) * 7.58909908e-8f);
+    if (m < 0) m = 0;
+    if (m > 64) m = 64;
+    auto mi = static_cast<int64_t>(m);
+    int64_t dlo = ar_lo - mi * kPi256Rem32;
+    int64_t r2_hi = ar_hi - mi * kPi256Q62 + (dlo >> 32);
+    auto r2_lo = static_cast<int64_t>(static_cast<uint32_t>(dlo));
+
+    auto r_q69 = static_cast<int64_t>(
+        (static_cast<uint64_t>(r2_hi) << 7) | ((static_cast<uint64_t>(r2_lo) >> 25) & 0x7FULL)
     );
+    int64_t z_q76 = mul_q62(r_q69, r_q69);
+    int64_t r3_q83 = mul_q62(r_q69, z_q76);
+    int64_t z_q62 = z_q76 >> 14;
+    int64_t ps = mul_q62(kSin64TailQ62[2], z_q62) + kSin64TailQ62[1];
+    ps = mul_q62(ps, z_q62) + kSin64TailQ62[0];
+    int64_t sr_tail_q83 = mul_q62(r3_q83, ps);
+    int64_t z2_q90 = mul_q62(z_q76, z_q76);
+    int64_t pc = mul_q62(kCos64TailQ62[2], z_q62) + kCos64TailQ62[1];
+    pc = mul_q62(pc, z_q62) + kCos64TailQ62[0];
+    int64_t cr_tail_q77 = -z_q76 + (mul_q62(z2_q90, pc) >> 13);
 
-    int64_t t4_hi = 0LL, t4_lo = 0LL;
-    mul_q62_q94(z2_hi, z2_lo, kCosTailQ62[0], kCosC4Lo32, t4_hi, t4_lo);
+    int64_t sm_hi = kSin64HiQ62[m];
+    auto sm_lo = static_cast<int64_t>(kSin64Lo32[m]);
+    int64_t cm_hi = kCos64HiQ62[m];
+    auto cm_lo = static_cast<int64_t>(kCos64Lo32[m]);
 
-    int64_t acc = eval_horner_q62(z_hi, kCosTailQ71);
-    int64_t z3_hi = mul_q62(z2_hi, z_hi);
-    int64_t t6_q71 = mul_q62(z3_hi, acc);
+    // sin(ar) = sm + sm*cr_tail + cm*r2 + cm*sr_tail
+    int64_t s_cr = mul_q62(sm_hi, cr_tail_q77);
+    int64_t c_sr = mul_q62(cm_hi, sr_tail_q83);
+    __int128 p_cr = static_cast<__int128>(cm_hi) * r2_hi;
+    auto cr_hi = static_cast<int64_t>(p_cr >> 62);
+    int64_t cr_lo =
+        static_cast<int64_t>((static_cast<uint64_t>(p_cr) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(cm_hi) * r2_lo + static_cast<__int128>(cm_lo) * r2_hi) >> 62
+        );
+    int64_t slo = sm_lo + cr_lo + ((s_cr & 0x7FFFLL) << 17) + ((c_sr & 0x1FFFFFLL) << 11);
+    int64_t shi = sm_hi + cr_hi + (s_cr >> 15) + (c_sr >> 21) + (slo >> 32);
+    auto solo = static_cast<uint32_t>(slo);
+    if (neg_r) {
+        uint32_t nlo = 0u - solo;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        shi = -shi - borrow;
+        solo = nlo;
+    }
+    sin_hi = shi;
+    sin_lo = static_cast<int64_t>(solo);
 
-    int64_t lo = -hz_lo + t4_lo + ((t6_q71 & 0x1FFLL) << 23);
-    int64_t hi = kQ62One - hz_hi + t4_hi + (t6_q71 >> 9) + (lo >> 32);
-    out_hi = hi;
-    out_lo = static_cast<int64_t>(static_cast<uint32_t>(lo));
+    // cos(ar) = cm + cm*cr_tail - sm*r2 - sm*sr_tail
+    int64_t c_cr = mul_q62(cm_hi, cr_tail_q77);
+    int64_t s_sr = mul_q62(sm_hi, sr_tail_q83);
+    __int128 p_sr = static_cast<__int128>(sm_hi) * r2_hi;
+    auto sr_hi = static_cast<int64_t>(p_sr >> 62);
+    int64_t sr_lo =
+        static_cast<int64_t>((static_cast<uint64_t>(p_sr) >> 30) & 0xFFFFFFFFULL) +
+        static_cast<int64_t>(
+            (static_cast<__int128>(sm_hi) * r2_lo + static_cast<__int128>(sm_lo) * r2_hi) >> 62
+        );
+    int64_t clo = cm_lo - sr_lo + ((c_cr & 0x7FFFLL) << 17) - ((s_sr & 0x1FFFFFLL) << 11);
+    cos_hi = cm_hi - sr_hi + (c_cr >> 15) - (s_sr >> 21) + (clo >> 32);
+    cos_lo = static_cast<int64_t>(static_cast<uint32_t>(clo));
+}
+
+// ~70-75-bit Q62+Q94 tan/cot evaluator for 2^-10 <= |r| <= pi/4 via 33-entry tan(m*pi/128) table
+// and single convergent div_q94 (max rel err <= 2^-69.77 down to 2^-10).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE q93_result
+eval_tan_q94(int64_t r_hi, int64_t r_lo, bool odd_q, bool& neg_out) noexcept {
+    r_hi += (r_lo >> 32);
+    auto lo32 = static_cast<uint32_t>(r_lo);
+    bool neg_r = (r_hi < 0LL);
+    int64_t ar_hi = r_hi;
+    auto ar_lo = static_cast<int64_t>(lo32);
+    if (neg_r) {
+        uint32_t nlo = 0u - lo32;
+        int64_t borrow = (nlo != 0u) ? 1LL : 0LL;
+        ar_hi = -r_hi - borrow;
+        ar_lo = static_cast<int64_t>(nlo);
+    }
+    int32_t m = __float2int_rn(__int2float_rn(static_cast<int32_t>(ar_hi >> 32)) * 3.79458821e-8f);
+    if (m < 0) m = 0;
+    if (m > 32) m = 32;
+    auto mi = static_cast<int64_t>(m);
+    int64_t dlo = ar_lo - mi * kPi128Rem32;
+    int64_t r2_hi = ar_hi - mi * kPi128Q62 + (dlo >> 32);
+    auto r2_lo = static_cast<int64_t>(static_cast<uint32_t>(dlo));
+
+    // |r2| <= pi/256 < 2^-6.34: evaluate tan(r2) - r2 in Q80 via 5-term Q62 Horner
+    // (|r2^3 * 2^80| < 0.25 * 2^63, 4x overflow headroom, max rel err <= 2^-69.77 down to 2^-10).
+    auto r_q68 = static_cast<int64_t>(
+        (static_cast<uint64_t>(r2_hi) << 6) | ((static_cast<uint64_t>(r2_lo) >> 26) & 0x3FULL)
+    );
+    int64_t z_q74 = mul_q62(r_q68, r_q68);
+    int64_t r3_q80 = mul_q62(r_q68, z_q74);
+    int64_t z_q62 = z_q74 >> 12;
+    int64_t t_q80 = mul_q62(r3_q80, eval_horner_q62(z_q62, kTanSmallQ62));
+
+    int64_t tr_lo = r2_lo + ((t_q80 & 0x3FFFFLL) << 14);
+    int64_t tr_hi = r2_hi + (t_q80 >> 18) + (tr_lo >> 32);
+    tr_lo = static_cast<int64_t>(static_cast<uint32_t>(tr_lo));
+
+    int64_t th = kTan32HiQ62[m];
+    auto tl = static_cast<int64_t>(kTan32Lo32[m]);
+    int64_t num_lo = tl + tr_lo;
+    int64_t num_hi = th + tr_hi + (num_lo >> 32);
+    num_lo = static_cast<int64_t>(static_cast<uint32_t>(num_lo));
+
+    int64_t prod_hi = 0LL, prod_lo = 0LL;
+    mul_q62_q94(th, tl, tr_hi, tr_lo, prod_hi, prod_lo);
+    int64_t den_lo = -prod_lo;
+    int64_t den_hi = kQ62One - prod_hi + (den_lo >> 32);
+    den_lo = static_cast<int64_t>(static_cast<uint32_t>(den_lo));
+
+    neg_out = odd_q ? !neg_r : neg_r;
+    // Select operands before a single div_q94 call to avoid 2x warp serialization across odd/even.
+    int64_t a_hi = odd_q ? den_hi : num_hi;
+    int64_t a_lo = odd_q ? den_lo : num_lo;
+    int64_t b_hi = odd_q ? num_hi : den_hi;
+    int64_t b_lo = odd_q ? num_lo : den_lo;
+    return div_q94(a_hi, a_lo, b_hi, b_lo);
+}
+
+// Table-free unsigned Q64+Q128 sinh(x) for 2^-7 <= x < 1.0 (exact 53-bit x_q64 = x * 2^64):
+// sinh(x) = x + x^3 * (1/6 + z/120 + z^2 * R(z)), R(z) degree-6 Chebyshev minimax in unsigned Q76.
+// Uses __umul64hi (zero signed-shift fixups, zero memory loads; max rel err <= 2^-75.27).
+FP64_EMU_DEVICE void eval_sinh_unit_q94(uint64_t x_q64, int64_t& out_hi, int64_t& out_lo) noexcept {
+    constexpr uint64_t kC6Hi = 3074457345618258602ULL;
+    constexpr uint64_t kC6Lo = 12297829382473034411ULL;
+    constexpr uint64_t kC120Hi = 153722867280912930ULL;
+    constexpr uint64_t kC120Lo = 2459565876494606882ULL;
+
+    unsigned __int128 x2 = static_cast<unsigned __int128>(x_q64) * x_q64;
+    auto z_hi = static_cast<uint64_t>(x2 >> 64);
+    auto z_lo = static_cast<uint64_t>(x2);
+
+    unsigned __int128 x3 = static_cast<unsigned __int128>(x_q64) * z_hi + __umul64hi(x_q64, z_lo);
+    auto x3_hi = static_cast<uint64_t>(x3 >> 64);
+    auto x3_lo = static_cast<uint64_t>(x3);
+
+    uint64_t z2 = __umul64hi(z_hi, z_hi);
+    uint64_t z32 = z_hi >> 32;
+    uint64_t r = 212420547ULL + ((626332ULL * z32) >> 32);
+    r = 57780340397ULL + ((r * z32) >> 32);
+    r = 12133870456201ULL + __umul64hi(r, z_hi);
+    r = 1892883791434326ULL + __umul64hi(r, z_hi);
+    r = 208217217057744480ULL + __umul64hi(r, z_hi);
+    r = 14991639628157603856ULL + __umul64hi(r, z_hi);
+    uint64_t z2r_q76 = __umul64hi(z2, r);
+
+    unsigned __int128 zp = static_cast<unsigned __int128>(z_hi) * kC120Hi +
+                           __umul64hi(z_hi, kC120Lo) + __umul64hi(z_lo, kC120Hi);
+    unsigned __int128 p128 = ((static_cast<unsigned __int128>(kC6Hi) << 64) | kC6Lo) + zp +
+                             (static_cast<unsigned __int128>(z2r_q76) << 52);
+    auto p_hi = static_cast<uint64_t>(p128 >> 64);
+    auto p_lo = static_cast<uint64_t>(p128);
+
+    unsigned __int128 t = static_cast<unsigned __int128>(x3_hi) * p_hi + __umul64hi(x3_hi, p_lo) +
+                          __umul64hi(x3_lo, p_hi);
+    auto t_hi = static_cast<uint64_t>(t >> 64);
+    auto t_lo = static_cast<uint64_t>(t);
+    uint64_t sum_hi = x_q64 + t_hi;
+    uint64_t carry = (sum_hi < x_q64) ? 1ULL : 0ULL;
+    out_hi = static_cast<int64_t>((carry << 62) | (sum_hi >> 2));
+    out_lo = static_cast<int64_t>(static_cast<uint32_t>(((sum_hi & 3ULL) << 30) | (t_lo >> 34)));
 }
 
 // ~76-bit DD sin(r + y) for small |r| < 1/16.
@@ -1346,7 +1878,7 @@ dd_sqrt(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
 // ~78-bit DD log(1 + u_hi + u_lo) for positive finite (u_hi + u_lo).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair
 log1p_dd_pos(ufp64_fast u_hi, ufp64_fast u_lo) noexcept {
-    if (u_hi.exp < -7.0f) {
+    if (u_hi.exp < -9.0f) {
         ufp64_fast u2_hi{};
         ufp64_fast u2_lo{};
         exact_mul_pair(u_hi, u_hi, u2_hi, u2_lo);
@@ -1418,20 +1950,23 @@ dd_to_q94(ufp64_fast hi_f, ufp64_fast lo_f, int64_t& out_hi, int64_t& out_lo) no
     out_lo = static_cast<int64_t>(static_cast<uint32_t>(lo));
 }
 
-// ~80-bit DD erf(u_hi + u_lo) for |u_hi| <= 0.84375.
+// ~74-bit DD erf(u_hi + u_lo) for |u_hi| <= 0.84375 via unified 20-segment Chebyshev table.
 FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair
 erf_small_dd(ufp64_fast u_hi, ufp64_fast u_lo) noexcept {
     ufp64_fast z_hi{}, z_lo{};
     exact_mul_pair(u_hi, u_hi, z_hi, z_lo);
     z_lo = fast_fma(fast_ldexp(u_hi, 1), u_lo, z_lo);
+    int seg = (z_hi < ufp64_fast{0.25}) ? 0 : ((z_hi < ufp64_fast{0.5}) ? 1 : 2);
+    ufp64_fast center =
+        (seg == 0) ? ufp64_fast{-0.125} : ((seg == 1) ? ufp64_fast{-0.375} : ufp64_fast{-0.625});
     ufp64_fast d_hi{}, d_e{};
-    two_sum_fast(z_hi, ufp64_fast{-0.375}, d_hi, d_e);
-    ufp64_fast t_hi_f = fast_ldexp(d_hi, 1);
-    ufp64_fast t_lo_f = fast_ldexp(fast_add(d_e, z_lo), 1);
+    two_sum_fast(z_hi, center, d_hi, d_e);
     int64_t t_hi = 0LL, t_lo = 0LL;
-    dd_to_q94(t_hi_f, t_lo_f, t_hi, t_lo);
+    dd_to_q94(fast_ldexp(d_hi, 3), fast_ldexp(fast_add(d_e, z_lo), 3), t_hi, t_lo);
     int64_t p_hi = 0LL, p_lo = 0LL;
-    eval_cheb_q94<kErf0QTail>(t_hi, t_lo, kErf0HiQ62, kErf0Lo32, kErf0Tail, p_hi, p_lo);
+    eval_cheb_q94<kErfcUniQTail>(
+        t_hi, t_lo, kErfcUniHiQ62[seg], kErfcUniLo32[seg], kErfcUniTailQ76[seg], p_hi, p_lo
+    );
     auto p_dd = q94_to_dd(p_hi, p_lo);
     ufp64_fast r_hi{}, r_lo{};
     exact_mul_pair(u_hi, p_dd.hi, r_hi, r_lo);
@@ -1441,7 +1976,127 @@ erf_small_dd(ufp64_fast u_hi, ufp64_fast u_lo) noexcept {
     return {out_hi, out_lo};
 }
 
-// ~78-bit DD erfc(u_hi + u_lo) for positive u_hi in (0, 39], given precomputed neg_u2 = -(u^2).
+// Unified convergent ~72-bit Q61+Q93 erfc(x) for -6 < x < 28 (single 20-segment eval_cheb_q94
+// and single Stage-3 mul_q62_q94 shared by all warp lanes, direct 128-bit integer square for
+// exp(-af^2), max rel err <= 2^-71.53).
+FP64_EMU_NODISCARD FP64_EMU_DEVICE q93_result erfc_exact_q93(ufp64_fast af, bool neg_x) noexcept {
+    int seg = 0;
+    int64_t t_hi = 0LL, t_lo = 0LL;
+    int64_t fac_hi = kQ62One, fac_lo = 0LL;
+    int kind = 0;  // 0: u <= 0.84375, 1: (0.84375, 1.25], 2: u > 1.25
+    if (af <= ufp64_fast{0.84375}) {
+        uint64_t uh = 0ULL;
+        uint32_t ul = 0u;
+        to_q94_parts(af, uh, ul);
+        fac_hi = static_cast<int64_t>(uh);
+        fac_lo = static_cast<int64_t>(ul);
+        int64_t z_hi = 0LL, z_lo = 0LL;
+        mul_q62_q94(fac_hi, fac_lo, fac_hi, fac_lo, z_hi, z_lo);
+        // seg 0: [0, 0.25) c=0.125; seg 1: [0.25, 0.5) c=0.375; seg 2: [0.5, 0.75) c=0.625
+        seg = (z_hi < (1LL << 60)) ? 0 : ((z_hi < (1LL << 61)) ? 1 : 2);
+        int64_t c_q62 = static_cast<int64_t>(2 * seg + 1) << 59;
+        int64_t d_hi = z_hi - c_q62;
+        t_hi = static_cast<int64_t>(
+            (static_cast<uint64_t>(d_hi) << 3) | ((static_cast<uint64_t>(z_lo) >> 29) & 7ULL)
+        );
+        t_lo = static_cast<int64_t>((static_cast<uint64_t>(z_lo) << 3) & 0xFFFFFFFFULL);
+    } else if (af <= ufp64_fast{1.25}) {
+        kind = 1;
+        uint64_t uh = 0ULL;
+        uint32_t ul = 0u;
+        to_q94_parts(af, uh, ul);
+        auto u_hi = static_cast<int64_t>(uh);
+        auto u_lo = static_cast<int64_t>(ul);
+        int64_t c_num = 154LL;
+        if (af <= ufp64_fast{0.953125}) {
+            seg = 3;
+            c_num = 115LL;
+        } else if (af <= ufp64_fast{1.046875}) {
+            seg = 4;
+            c_num = 128LL;
+        } else if (af <= ufp64_fast{1.15625}) {
+            seg = 5;
+            c_num = 141LL;
+        } else {
+            seg = 6;
+        }
+        int64_t d_hi = u_hi - (c_num << 55);
+        t_hi = static_cast<int64_t>(
+            (static_cast<uint64_t>(d_hi) << 4) | ((static_cast<uint64_t>(u_lo) >> 28) & 0xFULL)
+        );
+        t_lo = static_cast<int64_t>((static_cast<uint64_t>(u_lo) << 4) & 0xFFFFFFFFULL);
+    } else {
+        kind = 2;
+        auto e = static_cast<int32_t>(af.exp);
+        auto rq = div_q94(1LL << (60 - e), 0LL, af.m, 0LL);
+        q93_to_q94(rq, fac_hi, fac_lo);
+        int32_t j =
+            __float2int_rn(__int2float_rn(static_cast<int32_t>(fac_hi >> 32)) * 1.49011612e-8f);
+        if (j < 1) j = 1;
+        if (j > 13) j = 13;
+        seg = 6 + j;
+        int64_t d_hi = fac_hi - (static_cast<int64_t>(j) << 58);
+        t_hi = static_cast<int64_t>(
+            (static_cast<uint64_t>(d_hi) << 5) | ((static_cast<uint64_t>(fac_lo) >> 27) & 0x1FULL)
+        );
+        t_lo = static_cast<int64_t>((static_cast<uint64_t>(fac_lo) << 5) & 0xFFFFFFFFULL);
+    }
+
+    // Convergent across all warp lanes: Chebyshev evaluation + unified factor multiply.
+    int64_t p_hi = 0LL, p_lo = 0LL;
+    eval_cheb_q94<kErfcUniQTail>(
+        t_hi, t_lo, kErfcUniHiQ62[seg], kErfcUniLo32[seg], kErfcUniTailQ76[seg], p_hi, p_lo
+    );
+    int64_t pf_hi = 0LL, pf_lo = 0LL;
+    mul_q62_q94(p_hi, p_lo, fac_hi, fac_lo, pf_hi, pf_lo);
+
+    if (kind == 0) {
+        if (neg_x) {
+            return {kQ62One + pf_hi, pf_lo, -2};
+        }
+        int64_t lo = -pf_lo;
+        return {kQ62One - pf_hi + (lo >> 32), static_cast<int64_t>(static_cast<uint32_t>(lo)), -2};
+    }
+    if (kind == 1) {
+        if (!neg_x) {
+            return {pf_hi, pf_lo, -2};
+        }
+        int64_t ph_hi = 0LL, ph_lo = 0LL;
+        shift_right_q93(pf_hi, pf_lo, 1u, ph_hi, ph_lo);
+        int64_t lo = -ph_lo;
+        return {kQ62One - ph_hi + (lo >> 32), static_cast<int64_t>(static_cast<uint32_t>(lo)), -1};
+    }
+    // Direct 128-bit integer square for -af^2 in Q62+Q94 (1.25 < af < 28 => e in [0, 4]):
+    // af^2 * 2^94 = (af.m * af.m) >> (26 - 2*e), avoiding exact_mul_pair and 2x to_q94_parts.
+    auto e = static_cast<int32_t>(af.exp);
+    __uint128_t u2_94 = (static_cast<__uint128_t>(af.m) * static_cast<__uint128_t>(af.m)) >>
+                        static_cast<uint32_t>(26 - 2 * e);
+    __uint128_t neg_u2 = static_cast<__uint128_t>(0) - u2_94;
+    auto x_lo = static_cast<uint32_t>(neg_u2);
+    auto x_hi = static_cast<uint64_t>(neg_u2 >> 32);
+    auto af_f = static_cast<float>(af);
+    int32_t n = __float2int_rn(-(af_f * af_f) * 92.332482616893657f);
+    auto ni = static_cast<int64_t>(n);
+    int64_t diff_lo = static_cast<int64_t>(x_lo) - ni * kLn2_64Rem32 - ((ni * kLn2_64Rem64) >> 32);
+    int64_t r_hi =
+        static_cast<int64_t>(x_hi - static_cast<uint64_t>(ni) * static_cast<uint64_t>(kLn2_64Q62)) +
+        (diff_lo >> 32);
+    auto r_lo = static_cast<int64_t>(static_cast<uint32_t>(diff_lo));
+    auto ep = exp_eval_q93(r_hi, r_lo, n);
+
+    int64_t v_hi = 0LL, v_lo = 0LL;
+    mul_q62_q94(pf_hi, pf_lo, ep.hi_q61, ep.lo_q93, v_hi, v_lo);
+    if (!neg_x) {
+        return {v_hi, v_lo, ep.k - 1};
+    }
+    int64_t vs_hi = 0LL, vs_lo = 0LL;
+    shift_right_q93(v_hi, v_lo, static_cast<uint32_t>(-ep.k), vs_hi, vs_lo);
+    int64_t lo = -vs_lo;
+    return {kQ62One - vs_hi + (lo >> 32), static_cast<int64_t>(static_cast<uint32_t>(lo)), -1};
+}
+
+// ~72-bit DD erfc(u_hi + u_lo) for positive u_hi in (0, 32], given precomputed neg_u2 = -(u^2).
+// Used by erf() and normcdf() (and verify_math_rne Tier-1 probe).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair
 erfc_pos_dd(ufp64_fast u_hi, ufp64_fast u_lo, ufp64_fast neg_u2_hi, ufp64_fast neg_u2_lo) noexcept {
     if (u_hi <= ufp64_fast{0.84375}) {
@@ -1450,49 +2105,43 @@ erfc_pos_dd(ufp64_fast u_hi, ufp64_fast u_lo, ufp64_fast neg_u2_hi, ufp64_fast n
         two_sum_fast(ufp64_fast{1.0}, -e.hi, s_hi, s_e);
         return {s_hi, fast_sub(s_e, e.lo)};
     }
-    if (u_hi <= ufp64_fast{1.25}) {
+    int seg = 0;
+    int64_t t_hi = 0LL, t_lo = 0LL;
+    double_double_pair inv_u{};
+    bool gt125 = (u_hi > ufp64_fast{1.25});
+    if (!gt125) {
+        ufp64_fast neg_c = ufp64_fast{-1.203125};
+        if (u_hi <= ufp64_fast{0.953125}) {
+            seg = 3;
+            neg_c = ufp64_fast{-0.8984375};
+        } else if (u_hi <= ufp64_fast{1.046875}) {
+            seg = 4;
+            neg_c = ufp64_fast{-1.0};
+        } else if (u_hi <= ufp64_fast{1.15625}) {
+            seg = 5;
+            neg_c = ufp64_fast{-1.1015625};
+        } else {
+            seg = 6;
+        }
         ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(u_hi, ufp64_fast{-1.046875}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 2), fast_ldexp(fast_add(d_e, u_lo), 2), t_hi, t_lo);
-        int64_t r_hi = 0LL, r_lo = 0LL;
-        eval_cheb_q94<kErfc2QTail>(t_hi, t_lo, kErfc2HiQ62, kErfc2Lo32, kErfc2Tail, r_hi, r_lo);
-        return q94_to_dd(r_hi, r_lo);
-    }
-    auto inv_u = dd_rcp(u_hi, u_lo);
-    int64_t g_hi = 0LL, g_lo = 0LL;
-    if (inv_u.hi > ufp64_fast{0.5625}) {
-        ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(inv_u.hi, ufp64_fast{-0.6875}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 3), fast_ldexp(fast_add(d_e, inv_u.lo), 3), t_hi, t_lo);
-        eval_cheb_q94<kErfcx3QTail>(t_hi, t_lo, kErfcx3HiQ62, kErfcx3Lo32, kErfcx3Tail, g_hi, g_lo);
-    } else if (inv_u.hi > ufp64_fast{0.375}) {
-        ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(inv_u.hi, ufp64_fast{-0.46875}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 3), fast_ldexp(fast_add(d_e, inv_u.lo), 3), t_hi, t_lo);
-        eval_cheb_q94<kErfcx4QTail>(t_hi, t_lo, kErfcx4HiQ62, kErfcx4Lo32, kErfcx4Tail, g_hi, g_lo);
-    } else if (inv_u.hi > ufp64_fast{0.25}) {
-        ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(inv_u.hi, ufp64_fast{-0.3125}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 4), fast_ldexp(fast_add(d_e, inv_u.lo), 4), t_hi, t_lo);
-        eval_cheb_q94<kErfcx5QTail>(t_hi, t_lo, kErfcx5HiQ62, kErfcx5Lo32, kErfcx5Tail, g_hi, g_lo);
-    } else if (inv_u.hi > ufp64_fast{0.125}) {
-        ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(inv_u.hi, ufp64_fast{-0.1875}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 4), fast_ldexp(fast_add(d_e, inv_u.lo), 4), t_hi, t_lo);
-        eval_cheb_q94<kErfcx6QTail>(t_hi, t_lo, kErfcx6HiQ62, kErfcx6Lo32, kErfcx6Tail, g_hi, g_lo);
+        two_sum_fast(u_hi, neg_c, d_hi, d_e);
+        dd_to_q94(fast_ldexp(d_hi, 4), fast_ldexp(fast_add(d_e, u_lo), 4), t_hi, t_lo);
     } else {
+        inv_u = dd_rcp(u_hi, u_lo);
+        int32_t j = __float2int_rn(static_cast<float>(inv_u.hi) * 16.0f);
+        if (j < 1) j = 1;
+        if (j > 13) j = 13;
+        seg = 6 + j;
         ufp64_fast d_hi{}, d_e{};
-        two_sum_fast(inv_u.hi, ufp64_fast{-0.0625}, d_hi, d_e);
-        int64_t t_hi = 0LL, t_lo = 0LL;
-        dd_to_q94(fast_ldexp(d_hi, 4), fast_ldexp(fast_add(d_e, inv_u.lo), 4), t_hi, t_lo);
-        eval_cheb_q94<kErfcx7QTail>(t_hi, t_lo, kErfcx7HiQ62, kErfcx7Lo32, kErfcx7Tail, g_hi, g_lo);
+        two_sum_fast(inv_u.hi, fast_ldexp(ufp64_fast{-j}, -4), d_hi, d_e);
+        dd_to_q94(fast_ldexp(d_hi, 5), fast_ldexp(fast_add(d_e, inv_u.lo), 5), t_hi, t_lo);
     }
+    int64_t g_hi = 0LL, g_lo = 0LL;
+    eval_cheb_q94<kErfcUniQTail>(
+        t_hi, t_lo, kErfcUniHiQ62[seg], kErfcUniLo32[seg], kErfcUniTailQ76[seg], g_hi, g_lo
+    );
     auto g_dd = q94_to_dd(g_hi, g_lo);
+    if (!gt125) return g_dd;
     ufp64_fast ex_hi{}, ex_lo{};
     exact_mul_pair(g_dd.hi, inv_u.hi, ex_hi, ex_lo);
     ex_lo = fast_fma(g_dd.hi, inv_u.lo, fast_fma(g_dd.lo, inv_u.hi, ex_lo));
@@ -1505,10 +2154,81 @@ erfc_pos_dd(ufp64_fast u_hi, ufp64_fast u_lo, ufp64_fast neg_u2_hi, ufp64_fast n
     return {fast_ldexp(v_hi, ep.k), fast_ldexp(v_lo, ep.k)};
 }
 
-// ~85-bit DD atan(a_hi + a_lo) for positive finite (a_hi + a_lo) using 17-anchor table (|t|<=1/32).
+// Single-division ~76-bit Q62+Q94 atan(lo / hi) for positive finite 0 < lo <= hi (d_e <= 60).
+// Eliminates redundant divisions and Q94<->DD round-trips for both atan() and atan2().
+FP64_EMU_NODISCARD FP64_EMU_DEVICE q93_result
+atan_ratio_q94(ufp64_fast lo, ufp64_fast hi, bool& is_small_ratio) noexcept {
+    int32_t d_e = static_cast<int32_t>(hi.exp) - static_cast<int32_t>(lo.exp);
+    if (FP64_EMU_LIKELY(d_e <= 7)) {
+        int64_t H = hi.m;
+        int64_t L = (d_e == 0) ? lo.m : ptx::shift_right_arith64(lo.m, static_cast<uint32_t>(d_e));
+        uint32_t L_lo = (d_e == 0)
+                            ? 0u
+                            : static_cast<uint32_t>(
+                                  static_cast<uint64_t>(lo.m) << static_cast<uint32_t>(32 - d_e)
+                              );
+        float r_f = __int2float_rn(static_cast<int32_t>(L >> 32)) *
+                    rcp_approx_f32(__int2float_rn(static_cast<int32_t>(H >> 32)));
+        int32_t j = __float2int_rn(r_f * 64.0f);
+        if (j < 0) j = 0;
+        if (j > 64) j = 64;
+        if (FP64_EMU_LIKELY(j >= 1)) {
+            is_small_ratio = false;
+            __int128 num128 = (static_cast<__int128>(L) << 6) - static_cast<__int128>(H) * j;
+            __uint128_t den128 = (static_cast<__uint128_t>(H) << 6) +
+                                 static_cast<__uint128_t>(L) * static_cast<uint32_t>(j);
+            auto num_hi = static_cast<int64_t>(num128 >> 6);
+            int64_t num_lo = static_cast<int64_t>((static_cast<uint64_t>(num128) & 0x3FULL) << 26) +
+                             static_cast<int64_t>(L_lo);
+            auto den_hi = static_cast<int64_t>(den128 >> 6);
+            int64_t den_lo =
+                static_cast<int64_t>((static_cast<uint64_t>(den128) & 0x3FULL) << 26) +
+                static_cast<int64_t>((static_cast<uint64_t>(L_lo) * static_cast<uint32_t>(j)) >> 6);
+            if (FP64_EMU_UNLIKELY(num_hi == 0LL && num_lo == 0LL)) {
+                return {kAtan64HiQ62[j], static_cast<int64_t>(kAtan64Lo32[j]), -2};
+            }
+            auto t_q = div_q94(num_hi, num_lo, den_hi, den_lo);
+            int64_t t_hi = 0LL, t_lo = 0LL;
+            q93_to_q94(t_q, t_hi, t_lo);
+
+            // |t| <= 1/128: evaluate atan(t) - t in Q83 via 5-term Q62 Horner (0 mul_q62_q94s).
+            auto t_q69 = static_cast<int64_t>(
+                (static_cast<uint64_t>(t_hi) << 7) | ((static_cast<uint64_t>(t_lo) >> 25) & 0x7FULL)
+            );
+            int64_t z_q76 = mul_q62(t_q69, t_q69);
+            int64_t t3_q83 = mul_q62(t_q69, z_q76);
+            int64_t z_q62 = z_q76 >> 14;
+            int64_t tail_q83 = mul_q62(t3_q83, eval_horner_q62(z_q62, kAtan64TailQ62));
+
+            int64_t sum_lo =
+                static_cast<int64_t>(kAtan64Lo32[j]) + t_lo + ((tail_q83 & 0x1FFFFFLL) << 11);
+            int64_t sum_hi = kAtan64HiQ62[j] + t_hi + (tail_q83 >> 21) + (sum_lo >> 32);
+            return {sum_hi, static_cast<int64_t>(static_cast<uint32_t>(sum_lo)), -2};
+        }
+    }
+    // Small ratio lo/hi < 1/128: single div_q94 + scaled odd series (rel err <= 2^-71).
+    is_small_ratio = true;
+    auto u_q = div_q94(lo.m, 0LL, hi.m, 0LL);
+    u_q.exp_bias -= d_e;
+    if (u_q.exp_bias <= -48) return u_q;
+    auto u_q62 = static_cast<int64_t>(static_cast<uint64_t>(u_q.hi) << 1);
+    int64_t z_norm = mul_q62(u_q62, u_q62);
+    auto z_rsh = static_cast<uint32_t>(-2 * u_q.exp_bias - 2);
+    int64_t z_q62 = (z_rsh < 63u) ? (z_norm >> z_rsh) : 0LL;
+    int64_t uz_norm = mul_q62(u_q62, z_norm);
+    int64_t tail_norm = mul_q62(uz_norm, eval_horner_q62(z_q62, kAtan64TailQ62));
+    auto rsh = static_cast<uint32_t>(-2 * u_q.exp_bias - 1);
+    int64_t th = 0LL, tl = 0LL;
+    shift_right_q93(tail_norm, 0LL, rsh, th, tl);
+    int64_t out_lo = u_q.lo + tl;
+    int64_t out_hi = u_q.hi + th + (out_lo >> 32);
+    return {out_hi, static_cast<int64_t>(static_cast<uint32_t>(out_lo)), u_q.exp_bias};
+}
+
+// ~76-bit DD atan(a_hi + a_lo) for positive finite (a_hi + a_lo) using 65-anchor table
+// (|t|<=1/128). Used by asin()/acos() (and verify_math_rne Tier-1 probe).
 FP64_EMU_NODISCARD FP64_EMU_DEVICE double_double_pair
 atan_pos_dd(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
-    // For a >= 2^85, |pi/2 - atan(a)| < 1/a <= 2^-85 (< 2^-32 ULP of pi/2).
     if (a_hi.exp >= 85.0f) {
         return q94_to_dd(kAtanAnchorQ62[3], kAtanAnchorLo32[3]);
     }
@@ -1520,15 +2240,15 @@ atan_pos_dd(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
         u_hi = r.hi;
         u_lo = r.lo;
     }
-    int32_t j = __float2int_rn(static_cast<float>(u_hi) * 16.0f);
+    int32_t j = __float2int_rn(static_cast<float>(u_hi) * 64.0f);
     if (j < 0) j = 0;
-    if (j > 16) j = 16;
+    if (j > 64) j = 64;
 
     double_double_pair t{};
     if (j == 0) {
         t = {u_hi, u_lo};
     } else {
-        ufp64_fast cj = fast_ldexp(ufp64_fast{j}, -4);
+        ufp64_fast cj = fast_ldexp(ufp64_fast{j}, -6);
         ufp64_fast num_hi{};
         ufp64_fast num_e{};
         two_sum_fast(u_hi, -cj, num_hi, num_e);
@@ -1544,59 +2264,41 @@ atan_pos_dd(ufp64_fast a_hi, ufp64_fast a_lo) noexcept {
         t = dd_div(num_hi, num_lo, den_hi, den_lo);
     }
 
-    // |t| < 2^-7: t^3/3 <= 2^-15.6 * |t|, so fast_mul error <= 4 * 2^-71.6 = 2^-69.6 (2^-16.6 ULP).
-    ufp64_fast res_hi{};
-    ufp64_fast res_lo{};
-    if (j == 0 && t.hi.exp < -7.0f) {
+    if (j == 0) {
         ufp64_fast z = fast_sqr(t.hi);
-        int64_t p = eval_horner_q62(to_q62_unit(z), kAtan16TailQ62);
+        int64_t p = eval_horner_q62(to_q62_unit(z), kAtan64TailQ62);
         ufp64_fast tail = fast_fma(fast_mul(t.hi, z), from_q62(p), t.lo);
+        ufp64_fast res_hi{}, res_lo{};
         two_sum_fast(t.hi, tail, res_hi, res_lo);
-    } else {
-        uint64_t th_u = 0ULL;
-        uint32_t tl_u = 0u;
-        uint64_t yh_u = 0ULL;
-        uint32_t yl_u = 0u;
-        to_q94_parts(t.hi, th_u, tl_u);
-        to_q94_parts(t.lo, yh_u, yl_u);
-        int64_t t_lo = static_cast<int64_t>(tl_u) + static_cast<int64_t>(yl_u);
-        int64_t t_hi = static_cast<int64_t>(th_u) + static_cast<int64_t>(yh_u) + (t_lo >> 32);
-        t_lo = static_cast<int64_t>(static_cast<uint32_t>(t_lo));
-
-        int64_t z_hi = 0LL, z_lo = 0LL;
-        mul_q62_q94(t_hi, t_lo, t_hi, t_lo, z_hi, z_lo);
-        int64_t t3_hi = 0LL, t3_lo = 0LL;
-        mul_q62_q94(t_hi, t_lo, z_hi, z_lo, t3_hi, t3_lo);
-        int64_t c3_hi = 0LL, c3_lo = 0LL;
-        mul_q62_q94(t3_hi, t3_lo, kAtan16TailQ62[0], kAtanC3Lo32, c3_hi, c3_lo);
-
-        // t^5 * (1/5 - z/7 + z^2/9 - z^3/11 + z^4/13 - z^5/15) scaled << 20 in Q82!
-        int64_t acc = kAtan16TailQ62[6];
-        for (int i = 5; i >= 1; --i) acc = mul_q62(acc, z_hi) + kAtan16TailQ62[i];
-        int64_t t5_q82 = mul_q62(t3_hi << 10, z_hi << 10);
-        int64_t tail_q82 = mul_q62(t5_q82, acc);
-
-        int64_t sum_lo =
-            static_cast<int64_t>(kAtan16Lo32[j]) + t_lo + c3_lo + ((tail_q82 & 0xFFFFFLL) << 12);
-        int64_t sum_hi = kAtan16HiQ62[j] + t_hi + c3_hi + (tail_q82 >> 20) + (sum_lo >> 32);
-        sum_lo = static_cast<int64_t>(static_cast<uint32_t>(sum_lo));
         if (recip) {
-            int64_t d_lo = static_cast<int64_t>(kAtanAnchorLo32[3]) - sum_lo;
-            int64_t d_hi = kAtanAnchorQ62[3] - sum_hi + (d_lo >> 32);
-            sum_hi = d_hi;
-            sum_lo = static_cast<int64_t>(static_cast<uint32_t>(d_lo));
+            auto pio2 = q94_to_dd(kAtanAnchorQ62[3], kAtanAnchorLo32[3]);
+            ufp64_fast d_hi{}, d_e{};
+            two_sum_fast(pio2.hi, -res_hi, d_hi, d_e);
+            return {d_hi, fast_add(d_e, fast_sub(pio2.lo, res_lo))};
         }
-        return q94_to_dd(sum_hi, sum_lo);
+        return {res_hi, res_lo};
     }
 
+    int64_t t_hi = 0LL, t_lo = 0LL;
+    dd_to_q94(t.hi, t.lo, t_hi, t_lo);
+    auto t_q69 = static_cast<int64_t>(
+        (static_cast<uint64_t>(t_hi) << 7) | ((static_cast<uint64_t>(t_lo) >> 25) & 0x7FULL)
+    );
+    int64_t z_q76 = mul_q62(t_q69, t_q69);
+    int64_t t3_q83 = mul_q62(t_q69, z_q76);
+    int64_t z_q62 = z_q76 >> 14;
+    int64_t tail_q83 = mul_q62(t3_q83, eval_horner_q62(z_q62, kAtan64TailQ62));
+
+    int64_t sum_lo = static_cast<int64_t>(kAtan64Lo32[j]) + t_lo + ((tail_q83 & 0x1FFFFFLL) << 11);
+    int64_t sum_hi = kAtan64HiQ62[j] + t_hi + (tail_q83 >> 21) + (sum_lo >> 32);
+    sum_lo = static_cast<int64_t>(static_cast<uint32_t>(sum_lo));
     if (recip) {
-        auto pio2 = q94_to_dd(kAtanAnchorQ62[3], kAtanAnchorLo32[3]);
-        ufp64_fast d_hi{};
-        ufp64_fast d_e{};
-        two_sum_fast(pio2.hi, -res_hi, d_hi, d_e);
-        return {d_hi, fast_add(d_e, fast_sub(pio2.lo, res_lo))};
+        int64_t d_lo = static_cast<int64_t>(kAtanAnchorLo32[3]) - sum_lo;
+        int64_t d_hi = kAtanAnchorQ62[3] - sum_hi + (d_lo >> 32);
+        sum_hi = d_hi;
+        sum_lo = static_cast<int64_t>(static_cast<uint32_t>(d_lo));
     }
-    return {res_hi, res_lo};
+    return q94_to_dd(sum_hi, sum_lo);
 }
 
 }  // namespace fp64_emu::detail::math

@@ -292,49 +292,85 @@ mpf_erf_series_pos(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
 }
 
 FP64_EMU_HOST_DEVICE_NOINLINE void
-mpf_erfc_cf_pos(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
+mpf_erfcx_cf_pos(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
+    // Even-contracted continued fraction for sqrt(pi) * x * erfcx(x):
+    //   z / (z + 1 - 1*2 / (z + 5 - 3*4 / (z + 9 - ...))), z = 2 * x^2.
+    // Pointer-swapped 3-term recurrence: zero divisions in the loop, zero struct copies.
     int n = x.n;
+    mp::mpf_val z{};
+    mp::mpf_sqr(z, x);
+    mp::mpf_ldexp_inplace(z, 1);  // z = 2 * x^2
+
+    mp::mpf_val p_buf0{}, p_buf1{}, q_buf0{}, q_buf1{}, t1{}, t2{};
+    mp::mpf_val* p_m2 = &p_buf0;
+    mp::mpf_val* p_m1 = &p_buf1;
+    mp::mpf_val* q_m2 = &q_buf0;
+    mp::mpf_val* q_m1 = &q_buf1;
+    mp::mpf_set_zero(*p_m2, n, false);
+    mp::mpf_copy(*p_m1, z);
+    mp::mpf_set_one(*q_m2, n, false);
+    mp::mpf_add(*q_m1, z, *q_m2);
+
+    // Upper bound on log2(det): D_k = z * prod_{j=1}^k (2j-1)*(2j), using exact bit width (0
+    // calls).
+    int64_t det_bits = static_cast<int64_t>(z.exp) + 1LL;
+    const int64_t stop_bits = 64LL * static_cast<int64_t>(n) + 16LL;
+    for (uint32_t k = 1u; k < 400u; ++k) {
+        mp::mpf_from_u64(t2, 4ULL * static_cast<uint64_t>(k) + 1ULL, n);
+        mp::mpf_add(t1, z, t2);  // t1 = b_k = z + 4k + 1
+        uint64_t ak = (2ULL * static_cast<uint64_t>(k) - 1ULL) * (2ULL * static_cast<uint64_t>(k));
+
+        // p_next = b_k * p_m1 - a_k * p_m2 into *p_m2, then swap pointers.
+        mp::mpf_mul_u64(t2, *p_m2, ak);
+        mp::mpf_mul(*p_m2, t1, *p_m1);
+        mp::mpf_sub(*p_m2, *p_m2, t2);
+        mp::mpf_val* tmp_p = p_m1;
+        p_m1 = p_m2;
+        p_m2 = tmp_p;
+
+        // q_next = b_k * q_m1 - a_k * q_m2 into *q_m2, then swap pointers.
+        mp::mpf_mul_u64(t2, *q_m2, ak);
+        mp::mpf_mul(*q_m2, t1, *q_m1);
+        mp::mpf_sub(*q_m2, *q_m2, t2);
+        mp::mpf_val* tmp_q = q_m1;
+        q_m1 = q_m2;
+        q_m2 = tmp_q;
+
+        // Conservative integer ceil(log2(ak)) (zero FP/libm calls):
+        int32_t ab = 0;
+        for (uint64_t v = ak; v != 0ULL; v >>= 1) ++ab;
+        det_bits += static_cast<int64_t>(ab);
+
+        if (q_m1->exp > 1000000 || q_m1->exp < -1000000) {
+            int32_t sh = q_m1->exp;
+            mp::mpf_ldexp_inplace(*p_m2, -sh);
+            mp::mpf_ldexp_inplace(*q_m2, -sh);
+            mp::mpf_ldexp_inplace(*p_m1, -sh);
+            mp::mpf_ldexp_inplace(*q_m1, -sh);
+            det_bits -= 2LL * static_cast<int64_t>(sh);
+        }
+
+        if (det_bits <
+            static_cast<int64_t>(q_m1->exp) + static_cast<int64_t>(q_m2->exp) - stop_bits) {
+            break;
+        }
+    }
+    // f = p_m1 / q_m1 = sqrt(pi) * x * erfcx(x)  =>  erfcx(x) = f / (sqrt(pi) * x).
+    mp::mpf_from_const(t1, mpf_const::kOneOverSqrtPi, n);
+    mp::mpf_mul(t2, t1, *p_m1);
+    mp::mpf_mul(t1, x, *q_m1);
+    mp::mpf_div(dst, t2, t1);
+}
+
+FP64_EMU_HOST_DEVICE_NOINLINE void
+mpf_erfc_cf_pos(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
+    mpf_erfcx_cf_pos(dst, x);
     mp::mpf_val x2{};
     mp::mpf_sqr(x2, x);
-    mp::mpf_val inv_z{};
-    mp::mpf_copy(inv_z, x2);
-    mp::mpf_ldexp_inplace(inv_z, 1);
-    mp::mpf_rcp(inv_z, inv_z);
-    mp::mpf_val one{};
-    mp::mpf_set_one(one, n, false);
-    mp::mpf_val f{};
-    mp::mpf_copy(f, one);
-    mp::mpf_val C{};
-    mp::mpf_copy(C, one);
-    mp::mpf_val D{};
-    mp::mpf_set_zero(D, n, false);
-    mp::mpf_val a{};
-    mp::mpf_val tmp{};
-    mp::mpf_val delta{};
-    mp::mpf_val diff{};
-    const int32_t stop_exp = -(64 * n + 4);
-    for (uint32_t k = 1u; k < 700u; ++k) {
-        mp::mpf_mul_u64(a, inv_z, static_cast<uint64_t>(k));
-        mp::mpf_mul(tmp, a, D);
-        mp::mpf_add(tmp, one, tmp);
-        mp::mpf_rcp(D, tmp);
-        mp::mpf_div(tmp, a, C);
-        mp::mpf_add(C, one, tmp);
-        mp::mpf_mul(delta, C, D);
-        mp::mpf_mul(f, f, delta);
-        mp::mpf_sub(diff, delta, one);
-        if (diff.zero || diff.exp < stop_exp) break;
-    }
     mp::mpf_neg_inplace(x2);
     mp::mpf_val ex{};
     mpf_exp_core(ex, x2);
-    mp::mpf_val c{};
-    mp::mpf_from_const(c, mpf_const::kOneOverSqrtPi, n);
-    mp::mpf_val num{};
-    mp::mpf_mul(num, c, ex);
-    mp::mpf_val den{};
-    mp::mpf_mul(den, x, f);
-    mp::mpf_div(dst, num, den);
+    mp::mpf_mul(dst, dst, ex);
 }
 
 FP64_EMU_HOST_DEVICE_NOINLINE void mpf_erfc_core(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
@@ -678,6 +714,181 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfcinv_exact_rne(double
     return erfcinv_pos_small_rne(p);
 }
 
+FP64_EMU_HOST_DEVICE_NOINLINE void mpf_erfcx_eval(mp::mpf_val& dst, double x, int n) noexcept {
+    mp::mpf_val mx{};
+    mp::mpf_from_double(mx, x, n);
+    if (mx.zero) {
+        mp::mpf_set_one(dst, n, false);
+        return;
+    }
+    bool x_neg = mx.neg;
+    mp::mpf_val ax{};
+    mp::mpf_copy(ax, mx);
+    mp::mpf_abs_inplace(ax);
+    uint64_t kThresh = (n <= 2) ? 4ULL : (n <= 4) ? 6ULL : 8ULL;
+    mp::mpf_val thresh{};
+    mp::mpf_from_u64(thresh, kThresh, n);
+    if (!x_neg) {
+        if (mp::mpf_cmp_abs(ax, thresh) >= 0) {
+            mpf_erfcx_cf_pos(dst, ax);
+            return;
+        }
+        mp::mpf_val ef{};
+        mpf_erfc_core(ef, ax);
+        mp::mpf_val x2{};
+        mp::mpf_sqr(x2, ax);
+        mp::mpf_val ex{};
+        mpf_exp_core(ex, x2);
+        mp::mpf_mul(dst, ef, ex);
+        return;
+    }
+    // Negative x: erfcx(-ax) = 2*exp(ax^2) - erfcx(ax).
+    mp::mpf_val x2{};
+    mp::mpf_sqr(x2, ax);
+    mp::mpf_val two_ex{};
+    mpf_exp_core(two_ex, x2);
+    mp::mpf_ldexp_inplace(two_ex, 1);
+    mp::mpf_val pos_val{};
+    if (mp::mpf_cmp_abs(ax, thresh) >= 0) {
+        mpf_erfcx_cf_pos(pos_val, ax);
+    } else {
+        mp::mpf_val ef{};
+        mpf_erfc_core(ef, ax);
+        mp::mpf_val ex{};
+        mp::mpf_copy(ex, two_ex);
+        mp::mpf_ldexp_inplace(ex, -1);
+        mp::mpf_mul(pos_val, ef, ex);
+    }
+    mp::mpf_sub(dst, two_ex, pos_val);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double erfcx_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
+    uint64_t bx = mp::f64_to_bits(x);
+    uint64_t ax = bx & 0x7FFFFFFFFFFFFFFFULL;
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
+    if (ax > kInf) return mp::bits_to_f64(kQNaN);
+    if (ax == 0ULL) return 1.0;
+    if (ax == kInf) return (bx >> 63) ? mp::bits_to_f64(kInf) : 0.0;
+    // x <= -27.5 overflows binary64 (2 * exp(27.5^2) > 2^1090).
+    if ((bx >> 63) != 0ULL && ax >= 0x403B800000000000ULL) return mp::bits_to_f64(kInf);
+
+    mp::mpf_val y{};
+    double out = 0.0;
+    for (int n = 2; n <= 8; n <<= 1) {
+        mpf_erfcx_eval(y, x, n);
+        if (n == 8) return mp::mpf_to_double_rne(y);
+        if (mp::mpf_try_round_rne(y, 1ULL << 26, out)) return out;
+    }
+    return out;
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE bool
+normcdfinv_check_mid(uint64_t lo_bits, double p, int n, int& dir) noexcept {
+    // Check erfc(mid / sqrt(2)) <=> 2 * p (since normcdf(-mid) = 0.5 * erfc(mid / sqrt(2))).
+    mp::mpf_val mid{};
+    mpf_exact_midpoint_pos(mid, lo_bits, n);
+    mp::mpf_val inv_s2{};
+    mp::mpf_from_const(inv_s2, mpf_const::kInvSqrt2, n);
+    mp::mpf_val arg{};
+    mp::mpf_mul(arg, mid, inv_s2);
+    mp::mpf_val f_mid{};
+    mpf_erfc_core(f_mid, arg);
+    mp::mpf_val mp_2p{};
+    mp::mpf_from_double(mp_2p, p, n);
+    mp::mpf_ldexp_inplace(mp_2p, 1);
+    mp::mpf_val diff{};
+    mp::mpf_sub(diff, f_mid, mp_2p);
+    int32_t err_exp = f_mid.exp - 64 * n + 32;
+    if (diff.zero || diff.exp <= err_exp) return false;
+    // erfc(mid / sqrt(2)) > 2*p => true y > mid => round magnitude UP (dir > 0).
+    dir = diff.neg ? -1 : 1;
+    return true;
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double normcdfinv_pos_mag_rne(double p) noexcept {
+    // Returns positive magnitude y = -normcdfinv(p) = sqrt(2) * erfcinv(2*p) for 0 < p < 0.5.
+    // Uses globally convergent log-domain Newton: f(z) = ln(erfc(z)) - ln(2*p), y = sqrt(2)*z.
+    mp::mpf_val mp_2p{};
+    mp::mpf_from_double(mp_2p, p, 2);
+    mp::mpf_ldexp_inplace(mp_2p, 1);
+    mp::mpf_val log_2p{};
+    mpf_log_core(log_2p, mp_2p);
+    mp::mpf_val neg_log_2p{};
+    mp::mpf_copy(neg_log_2p, log_2p);
+    mp::mpf_neg_inplace(neg_log_2p);
+    mp::mpf_val z{};
+    mp::mpf_sqrt(z, neg_log_2p);
+    mp::mpf_val two_over_sqrt_pi{};
+    mp::mpf_from_const(two_over_sqrt_pi, mpf_const::kTwoOverSqrtPi, 2);
+
+    mp::mpf_val ez{};
+    mp::mpf_val g{};
+    mp::mpf_val tmp{};
+    mp::mpf_val ex{};
+    mp::mpf_val deriv{};
+    mp::mpf_val step{};
+    for (int it = 0; it < 12; ++it) {
+        mpf_erfc_core(ez, z);
+        mpf_log_core(g, ez);
+        mp::mpf_sub(g, g, log_2p);
+        mp::mpf_sqr(tmp, z);
+        mp::mpf_neg_inplace(tmp);
+        mpf_exp_core(ex, tmp);
+        mp::mpf_mul(deriv, two_over_sqrt_pi, ex);
+        mp::mpf_div(deriv, deriv, ez);
+        mp::mpf_div(step, g, deriv);
+        mp::mpf_add(z, z, step);
+        if (step.zero || step.exp < z.exp - 104) break;
+    }
+
+    mp::mpf_val s2{};
+    mp::mpf_from_const(s2, mpf_const::kSqrt2, 2);
+    mp::mpf_val y{};
+    mp::mpf_mul(y, z, s2);
+
+    double out = 0.0;
+    if (FP64_EMU_LIKELY(mp::mpf_try_round_rne(y, 1ULL << 28, out))) return out;
+
+    uint64_t cand = mp::mpf_to_double_bits_rne(y);
+    uint64_t lo_bits = cand;
+    uint64_t hi_bits = cand;
+    mp::mpf_val cand_mpf{};
+    mp::mpf_from_bits(cand_mpf, cand, 2);
+    if (mp::mpf_cmp(y, cand_mpf) >= 0) {
+        hi_bits = cand + 1ULL;
+    } else {
+        lo_bits = (cand > 0ULL) ? (cand - 1ULL) : 0ULL;
+    }
+    int dir = 0;
+    if (!normcdfinv_check_mid(lo_bits, p, 4, dir)) {
+        (void)normcdfinv_check_mid(lo_bits, p, 8, dir);
+    }
+    return mp::bits_to_f64((dir > 0) ? hi_bits : lo_bits);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double normcdfinv_exact_rne(double p) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
+    uint64_t bp = mp::f64_to_bits(p);
+    constexpr uint64_t kHalf = 0x3FE0000000000000ULL;
+    constexpr uint64_t kOne = 0x3FF0000000000000ULL;
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
+    if ((bp & 0x7FFFFFFFFFFFFFFFULL) > kInf) return mp::bits_to_f64(kQNaN);
+    if ((bp & 0x7FFFFFFFFFFFFFFFULL) == 0ULL) return mp::bits_to_f64((1ULL << 63) | kInf);
+    if ((bp >> 63) != 0ULL) return mp::bits_to_f64(kQNaN);
+    if (bp > kOne) return mp::bits_to_f64(kQNaN);
+    if (bp == kOne) return mp::bits_to_f64(kInf);
+    if (bp == kHalf) return 0.0;
+    if (bp > kHalf) {
+        // 1 - p is exact for p in (0.5, 1) by Sterbenz's lemma.
+        double q = mp::bits_to_f64(mp::f64_sub_bits(kOne, bp));
+        return normcdfinv_pos_mag_rne(q);
+    }
+    return mp::f64_neg(normcdfinv_pos_mag_rne(p));
+}
+
 // ============================================================================
 // Gamma Functions: lgamma, tgamma
 // ============================================================================
@@ -723,7 +934,7 @@ mpf_lgamma_stirling(mp::mpf_val& dst, const mp::mpf_val& z) noexcept {
 FP64_EMU_HOST_DEVICE_NOINLINE void
 mpf_lgamma_pos(mp::mpf_val& dst, const mp::mpf_val& x, int32_t& max_term_exp) noexcept {
     int n = x.n;
-    int kThresh = (n <= 2) ? 28 : (n <= 4) ? 55 : 130;
+    int kThresh = (n <= 2) ? 24 : (n <= 4) ? 55 : 130;
     mp::mpf_val thresh{};
     mp::mpf_from_u64(thresh, static_cast<uint64_t>(kThresh), n);
     if (mp::mpf_cmp_abs(x, thresh) >= 0) {
@@ -753,7 +964,7 @@ mpf_lgamma_pos(mp::mpf_val& dst, const mp::mpf_val& x, int32_t& max_term_exp) no
 
 FP64_EMU_HOST_DEVICE_NOINLINE void mpf_tgamma_pos(mp::mpf_val& dst, const mp::mpf_val& x) noexcept {
     int n = x.n;
-    int kThresh = (n <= 2) ? 28 : (n <= 4) ? 55 : 130;
+    int kThresh = (n <= 2) ? 24 : (n <= 4) ? 55 : 130;
     mp::mpf_val thresh{};
     mp::mpf_from_u64(thresh, static_cast<uint64_t>(kThresh), n);
     mp::mpf_val lg{};
@@ -849,25 +1060,31 @@ lgamma_try_level(double x, uint64_t ax, bool neg, int n, double& out) noexcept {
         mp::mpf_from_bits(mx, ax, n);
         mp::mpf_val one{};
         mp::mpf_set_one(one, n, false);
-        mp::mpf_val one_minus_x{};
-        mp::mpf_add(one_minus_x, one, mx);
-        int32_t lg_max = 0;
-        mp::mpf_val lg1mx{};
-        mpf_lgamma_pos(lg1mx, one_minus_x, lg_max);
+        mp::mpf_val cur{};
+        mp::mpf_add(cur, one, mx);
+        // Combine ln(pi) - ln|sin(pi*x)| - (lgamma(cur) - ln(prod)) into ONE mpf_log_core:
+        //   lgamma(x) = ln(pi * prod / |sin(pi*x)|) - lgamma_stirling(cur).
+        int kThresh = (n <= 2) ? 24 : (n <= 4) ? 55 : 130;
+        mp::mpf_val thresh{};
+        mp::mpf_from_u64(thresh, static_cast<uint64_t>(kThresh), n);
+        mp::mpf_val prod{};
+        mp::mpf_from_const(prod, mpf_const::kPi, n);
+        for (int step = 0; step < kThresh + 2; ++step) {
+            if (mp::mpf_cmp_abs(cur, thresh) >= 0) break;
+            mp::mpf_mul(prod, prod, cur);
+            mp::mpf_add(cur, cur, one);
+        }
+        mp::mpf_val lg_shift{};
+        mpf_lgamma_stirling(lg_shift, cur);
         mp::mpf_val abs_sin{};
         bool sin_neg = false;
         mpf_sinpi_for_reflection(ax, n, abs_sin, sin_neg);
-        mp::mpf_val pi{};
-        mp::mpf_from_const(pi, mpf_const::kPi, n);
-        mp::mpf_val lpi{};
-        mpf_log_core(lpi, pi);
-        mp::mpf_val lsin{};
-        mpf_log_core(lsin, abs_sin);
-        mp::mpf_sub(res, lpi, lsin);
-        mp::mpf_sub(res, res, lg1mx);
-        max_exp = lg_max;
-        if (!lsin.zero && lsin.exp > max_exp) max_exp = lsin.exp;
-        if (!lpi.zero && lpi.exp > max_exp) max_exp = lpi.exp;
+        mp::mpf_div(prod, prod, abs_sin);
+        mp::mpf_val lnum{};
+        mpf_log_core(lnum, prod);
+        mp::mpf_sub(res, lnum, lg_shift);
+        max_exp = lg_shift.exp;
+        if (!lnum.zero && lnum.exp > max_exp) max_exp = lnum.exp;
     }
     // 8 limbs (512 bits) exceeds binary64 worst-case Table Maker's Dilemma (~160 bits for 1-arg
     // elementary/special functions, Lefevre-Muller) with >300 bits headroom after cancellation.

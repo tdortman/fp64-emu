@@ -40,18 +40,16 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
             if (FP64_EMU_LIKELY(!tr.is_small)) {
                 int64_t sr_hi = 0LL, sr_lo = 0LL;
                 int64_t cr_hi = 0LL, cr_lo = 0LL;
-                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
-                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
+                detail::math::eval_sincos_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo, cr_hi, cr_lo);
                 bool swap = (tr.q & 1u) != 0u;
                 int64_t sf_hi = swap ? cr_hi : sr_hi;
                 int64_t sf_lo = swap ? cr_lo : sr_lo;
                 int64_t cf_hi = swap ? sr_hi : cr_hi;
                 int64_t cf_lo = swap ? sr_lo : cr_lo;
-                // |r| >= 2^-6: eval_sin_q94 has abs err <= 4*2^-74 => rel <= 2^-66 (2^-13 ULP);
-                // eval_cos_q94 has abs err <= 4*2^-71 => rel <= 2^-68.5 (2^-15.5 ULP). Margin
-                // 1u<<20.
-                s_ok = detail::math::try_finish_rne_q93<T>(sf_hi, sf_lo, -2, 1u << 20, s_out);
-                c_ok = detail::math::try_finish_rne_q93<T>(cf_hi, cf_lo, -2, 1u << 20, c_out);
+                // |r| >= 2^-10: 65-entry eval_sincos_q94 max_abs <= 2^-75.66 (<= 1299 f32 units at
+                // lz=3). AbsMargin=true with 1u<<12 (4096) scales by lz-3 with >3.1x headroom.
+                s_ok = detail::math::try_finish_rne_q93<T, true>(sf_hi, sf_lo, -2, 1u << 12, s_out);
+                c_ok = detail::math::try_finish_rne_q93<T, true>(cf_hi, cf_lo, -2, 1u << 12, c_out);
             } else {
                 auto sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
                 auto cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
@@ -67,9 +65,13 @@ FP64_EMU_HOST_DEVICE void sincos(T x, T& s, T& c) noexcept {
         bool neg_s = ((tr.q & 2u) != 0u) ^ tr.neg_x;
         bool neg_c = (tr.q == 1u || tr.q == 2u);
         s = FP64_EMU_LIKELY(s_ok) ? (neg_s ? -s_out : s_out)
-                                  : T{detail::math::cr::sin_exact_rne(static_cast<double>(x))};
+                                  : T{detail::math::cr::call_cold<detail::math::cr::sin_exact_rne>(
+                                        static_cast<double>(x)
+                                    )};
         c = FP64_EMU_LIKELY(c_ok) ? (neg_c ? -c_out : c_out)
-                                  : T{detail::math::cr::cos_exact_rne(static_cast<double>(x))};
+                                  : T{detail::math::cr::call_cold<detail::math::cr::cos_exact_rne>(
+                                        static_cast<double>(x)
+                                    )};
         return;
     }
 
@@ -143,14 +145,11 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
         if (FP64_EMU_LIKELY(!tr.fallback)) {
             if (FP64_EMU_LIKELY(!tr.is_small)) {
                 int64_t hi = 0LL, lo = 0LL;
-                if ((tr.q & 1u) == 0u) {
-                    detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
-                } else {
-                    detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
-                }
-                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin
-                // 1u<<20.
-                ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
+                bool want_cos = (tr.q & 1u) != 0u;
+                detail::math::eval_trig_q94(tr.r_hi, tr.r_lo, want_cos, hi, lo);
+                // |r| >= 2^-10: 65-entry eval_trig_q94 max_abs <= 2^-75.66 (<= 1299 f32 units at
+                // lz=3). AbsMargin=true with 1u<<12 (4096) scales by lz-3 with >3.1x headroom.
+                ok = detail::math::try_finish_rne_q93<T, true>(hi, lo, -2, 1u << 12, out);
             } else {
                 auto dd = ((tr.q & 1u) == 0u)
                               ? detail::math::eval_sin_small_dd(tr.r_small, tr.y_small)
@@ -163,7 +162,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T sin(T x) noexcept {
             bool neg = ((tr.q & 2u) != 0u) ^ tr.neg_x;
             return neg ? -out : out;
         }
-        return T{detail::math::cr::sin_exact_rne(static_cast<double>(x))};
+        return T{
+            detail::math::cr::call_cold<detail::math::cr::sin_exact_rne>(static_cast<double>(x))
+        };
     }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
@@ -208,14 +209,11 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
         if (FP64_EMU_LIKELY(!tr.fallback)) {
             if (FP64_EMU_LIKELY(!tr.is_small)) {
                 int64_t hi = 0LL, lo = 0LL;
-                if ((tr.q & 1u) == 0u) {
-                    detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, hi, lo);
-                } else {
-                    detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, hi, lo);
-                }
-                // |r| >= 2^-6: eval_sin_q94 / eval_cos_q94 rel err <= 2^-66 (2^-13 ULP). Margin
-                // 1u<<20.
-                ok = detail::math::try_finish_rne_q93<T>(hi, lo, -2, 1u << 20, out);
+                bool want_cos = (tr.q & 1u) == 0u;
+                detail::math::eval_trig_q94(tr.r_hi, tr.r_lo, want_cos, hi, lo);
+                // |r| >= 2^-10: 65-entry eval_trig_q94 max_abs <= 2^-75.66 (<= 1299 f32 units at
+                // lz=3). AbsMargin=true with 1u<<12 (4096) scales by lz-3 with >3.1x headroom.
+                ok = detail::math::try_finish_rne_q93<T, true>(hi, lo, -2, 1u << 12, out);
             } else {
                 auto dd = ((tr.q & 1u) == 0u)
                               ? detail::math::eval_cos_small_dd(tr.r_small, tr.y_small)
@@ -228,7 +226,9 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T cos(T x) noexcept {
             bool neg = (tr.q == 1u || tr.q == 2u);
             return neg ? -out : out;
         }
-        return T{detail::math::cr::cos_exact_rne(static_cast<double>(x))};
+        return T{
+            detail::math::cr::call_cold<detail::math::cr::cos_exact_rne>(static_cast<double>(x))
+        };
     }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
@@ -268,32 +268,36 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T tan(T x) noexcept {
     if constexpr (detail::unpacked::is_exact_v<T>) {
         auto tr = detail::math::trig_reduce_q94(detail::math::to_fast(x));
         if (FP64_EMU_LIKELY(!tr.fallback)) {
-            detail::math::double_double_pair sr_dd{};
-            detail::math::double_double_pair cr_dd{};
-            if (FP64_EMU_LIKELY(!tr.is_small)) {
-                int64_t sr_hi = 0LL, sr_lo = 0LL;
-                int64_t cr_hi = 0LL, cr_lo = 0LL;
-                detail::math::eval_sin_q94(tr.r_hi, tr.r_lo, sr_hi, sr_lo);
-                detail::math::eval_cos_q94(tr.r_hi, tr.r_lo, cr_hi, cr_lo);
-                sr_dd = detail::math::q94_to_dd(sr_hi, sr_lo);
-                cr_dd = detail::math::q94_to_dd(cr_hi, cr_lo);
-            } else {
-                sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
-                cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
-            }
-            auto q_dd = ((tr.q & 1u) == 0u)
-                            ? detail::math::dd_div(sr_dd.hi, sr_dd.lo, cr_dd.hi, cr_dd.lo)
-                            : detail::math::dd_div(-cr_dd.hi, -cr_dd.lo, sr_dd.hi, sr_dd.lo);
-            // |r| >= 2^-6: sin/cos rel err <= 2^-66 + 2^-68.5 => tan rel err <= 2^-65 (2^-12 ULP).
-            // Margin 1u<<21 (2^-11 ULP).
             T out{};
-            if (FP64_EMU_LIKELY(
-                    detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 21, out)
-                )) {
-                return tr.neg_x ? -out : out;
+            if (FP64_EMU_LIKELY(!tr.is_small)) {
+                bool neg_res = false;
+                auto q = detail::math::eval_tan_q94(tr.r_hi, tr.r_lo, (tr.q & 1u) != 0u, neg_res);
+                // 33-entry tan(m*pi/128) + div_q94: abs err <= 2^-79.5 on num => rel err <= 2^-77
+                // when |r| >= 0.245 (|tan| or |cot| in [1/4, 4], exp_bias in [-2, 1]), and
+                // <= 2^-69.77 down to |r|=2^-10.
+                uint32_t tan_margin =
+                    (q.exp_bias >= -2 && q.exp_bias <= 1) ? (1u << 12) : (1u << 17);
+                if (FP64_EMU_LIKELY(
+                        detail::math::try_finish_rne_q93<T>(q.hi, q.lo, q.exp_bias, tan_margin, out)
+                    )) {
+                    return (neg_res ^ tr.neg_x) ? -out : out;
+                }
+            } else {
+                auto sr_dd = detail::math::eval_sin_small_dd(tr.r_small, tr.y_small);
+                auto cr_dd = detail::math::eval_cos_small_dd(tr.r_small, tr.y_small);
+                auto q_dd = ((tr.q & 1u) == 0u)
+                                ? detail::math::dd_div(sr_dd.hi, sr_dd.lo, cr_dd.hi, cr_dd.lo)
+                                : detail::math::dd_div(-cr_dd.hi, -cr_dd.lo, sr_dd.hi, sr_dd.lo);
+                if (FP64_EMU_LIKELY(
+                        detail::math::try_finish_rne_dd<T>(q_dd.hi, q_dd.lo, 1u << 16, out)
+                    )) {
+                    return tr.neg_x ? -out : out;
+                }
             }
         }
-        return T{detail::math::cr::tan_exact_rne(static_cast<double>(x))};
+        return T{
+            detail::math::cr::call_cold<detail::math::cr::tan_exact_rne>(static_cast<double>(x))
+        };
     }
 
     detail::math::trig_reduction tr = detail::math::trig_reduce_fast(detail::math::to_fast(x));
@@ -330,15 +334,46 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan(T x) noexcept {
     }
     if (x.exp < -27.0f) return x;
     if constexpr (detail::unpacked::is_exact_v<T>) {
-        ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
-        auto dd = detail::math::atan_pos_dd(detail::math::to_fast(abs(x)), zero);
-        // atan_pos_dd: |t| < 2^-7 has rel err <= 2^-69.6 (2^-16.6 ULP); |t| >= 2^-7 Q82 has
-        // rel err <= 2^-73 (2^-20 ULP). Margin 1u<<18 (2^-14 ULP).
+        ufp64_fast ax = detail::math::to_fast(abs(x));
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(dd.hi, dd.lo, 1u << 18, out))) {
-            return signbit(x) ? -out : out;
+        if (ax.exp >= 85.0f) {
+            if (FP64_EMU_LIKELY(
+                    detail::math::try_finish_rne_q93<T>(
+                        detail::math::kAtanAnchorQ62[3],
+                        detail::math::kAtanAnchorLo32[3],
+                        -2,
+                        1u << 11,
+                        out
+                    )
+                )) {
+                return signbit(x) ? -out : out;
+            }
+        } else {
+            const ufp64_fast one = ufp64_fast::from_raw(detail::unpacked::kOne, 0.0f);
+            bool recip = (ax > one);
+            bool is_small = false;
+            ufp64_fast lo = recip ? one : ax;
+            ufp64_fast hi = recip ? ax : one;
+            auto z = detail::math::atan_ratio_q94(lo, hi, is_small);
+            uint32_t margin = is_small ? (1u << 15) : (1u << 13);
+            if (recip) {
+                int64_t zh = 0LL, zl = 0LL;
+                detail::math::q93_to_q94(z, zh, zl);
+                int64_t d_lo = static_cast<int64_t>(detail::math::kAtanAnchorLo32[3]) - zl;
+                z.hi = detail::math::kAtanAnchorQ62[3] - zh + (d_lo >> 32);
+                z.lo = static_cast<int64_t>(static_cast<uint32_t>(d_lo));
+                z.exp_bias = -2;
+            }
+            // 65-anchor atan_ratio_q94: rel err <= 2^-75.96 (j>=1) / <= 2^-71 (j==0).
+            if (FP64_EMU_LIKELY(
+                    detail::math::try_finish_rne_q93<T>(z.hi, z.lo, z.exp_bias, margin, out)
+                )) {
+                return signbit(x) ? -out : out;
+            }
         }
-        return T{detail::math::cr::atan_exact_rne(static_cast<double>(x))};
+        return T{
+            detail::math::cr::call_cold<detail::math::cr::atan_exact_rne>(static_cast<double>(x))
+        };
     }
     ufp64_fast res = detail::math::atan_pos_fast(detail::math::to_fast(abs(x)));
     ufp64_fast out = signbit(x) ? -res : res;
@@ -391,18 +426,18 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
     if (diff_e < -60.0f) {
         if (!nx) {
             if constexpr (detail::unpacked::is_exact_v<T>) {
-                ufp64_fast zero =
-                    ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
-                auto ratio = detail::math::dd_div(ay, zero, ax, zero);
-                // |q| < 2^-59: |atan(q) - q| < q^3/3 < 2^-119 * q and dd_div err <= 2^-105
-                // (<< 1u<<14 = 2^-18 ULP); exact midpoints fall through to atan2_exact_rne.
+                auto ratio = detail::math::div_q94(ay.m, 0LL, ax.m, 0LL);
+                ratio.exp_bias += static_cast<int32_t>(ay.exp) - static_cast<int32_t>(ax.exp);
+                // |q| < 2^-59: |atan(q) - q| < 2^-119*q and div_q94 rel err <= 2^-90.
                 T out{};
                 if (FP64_EMU_LIKELY(
-                        detail::math::try_finish_rne_dd<T>(ratio.hi, ratio.lo, 1u << 14, out)
+                        detail::math::try_finish_rne_q93<T>(
+                            ratio.hi, ratio.lo, ratio.exp_bias, 1u << 12, out
+                        )
                     )) {
                     return ny ? -out : out;
                 }
-                return T{detail::math::cr::atan2_exact_rne(
+                return T{detail::math::cr::call_cold2<detail::math::cr::atan2_exact_rne>(
                     static_cast<double>(y), static_cast<double>(x)
                 )};
             }
@@ -414,27 +449,41 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE T atan2(T y, T x) noexcept {
     }
 
     if constexpr (detail::unpacked::is_exact_v<T>) {
-        ufp64_fast zero = ufp64_fast::from_raw(detail::unpacked::kOne, -detail::unpacked::kInf);
-        auto ratio = detail::math::dd_div(ay, zero, ax, zero);
-        auto z = detail::math::atan_pos_dd(ratio.hi, ratio.lo);
-        ufp64_fast r_hi = z.hi;
-        ufp64_fast r_lo = z.lo;
-        if (nx) {
-            auto pi_dd = detail::math::q94_to_dd(
-                detail::math::kAtanAnchorQ62[3], detail::math::kAtanAnchorLo32[3], 1.0f
-            );
-            ufp64_fast s_hi{};
-            ufp64_fast s_e{};
-            detail::math::two_sum_fast(pi_dd.hi, -z.hi, s_hi, s_e);
-            r_hi = s_hi;
-            r_lo = detail::math::fast_add(s_e, detail::math::fast_sub(pi_dd.lo, z.lo));
+        // Single-division 65-anchor atan(min(|y|,|x|) / max(|y|,|x|)) in Q62+Q94.
+        bool swap_xy = (ay > ax);
+        bool is_small = false;
+        ufp64_fast lo_arg = swap_xy ? ax : ay;
+        ufp64_fast hi_arg = swap_xy ? ay : ax;
+        auto z = detail::math::atan_ratio_q94(lo_arg, hi_arg, is_small);
+        uint32_t margin = is_small ? (1u << 15) : (1u << 13);
+        if (swap_xy || nx) {
+            // Convert z to Q61+Q93 (exp_bias = -1) so pi/2 + z <= 3*pi/4 and pi - z <= pi fit
+            // signed int64 without overflow.
+            int64_t zh = 0LL, zl = 0LL;
+            detail::math::q93_to_q94({z.hi, z.lo, z.exp_bias - 1}, zh, zl);
+            if (swap_xy) {
+                int64_t pio2_hi = detail::math::kAtanAnchorQ62[3] >> 1;
+                int64_t pio2_lo = static_cast<int64_t>(detail::math::kAtanAnchorLo32[3]) >> 1;
+                int64_t lo = nx ? (pio2_lo + zl) : (pio2_lo - zl);
+                z.hi = (nx ? (pio2_hi + zh) : (pio2_hi - zh)) + (lo >> 32);
+                z.lo = static_cast<int64_t>(static_cast<uint32_t>(lo));
+                z.exp_bias = -1;
+            } else {
+                int64_t lo = static_cast<int64_t>(detail::math::kAtanAnchorLo32[3]) - zl;
+                z.hi = detail::math::kAtanAnchorQ62[3] - zh + (lo >> 32);
+                z.lo = static_cast<int64_t>(static_cast<uint32_t>(lo));
+                z.exp_bias = -1;
+            }
         }
-        // atan_pos_dd rel err <= 2^-69.6 (2^-16.6 ULP); pi - z adds <= 2^-85. Margin 1u<<18.
         T out{};
-        if (FP64_EMU_LIKELY(detail::math::try_finish_rne_dd<T>(r_hi, r_lo, 1u << 18, out))) {
+        if (FP64_EMU_LIKELY(
+                detail::math::try_finish_rne_q93<T>(z.hi, z.lo, z.exp_bias, margin, out)
+            )) {
             return ny ? -out : out;
         }
-        return T{detail::math::cr::atan2_exact_rne(static_cast<double>(y), static_cast<double>(x))};
+        return T{detail::math::cr::call_cold2<detail::math::cr::atan2_exact_rne>(
+            static_cast<double>(y), static_cast<double>(x)
+        )};
     }
     ufp64_fast z = detail::math::atan_pos_fast(detail::math::fast_div(ay, ax));
     if (nx) z = detail::math::fast_sub(pi, z);

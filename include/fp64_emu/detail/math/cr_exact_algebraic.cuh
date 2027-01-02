@@ -312,6 +312,216 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double cbrt_exact_rne(double x)
     return mp::bits_to_f64(out_bits);
 }
 
+// Multiply u256 by uint64_t (exact when product < 2^256).
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE u256 u256_mul_u64(const u256& a, uint64_t b) noexcept {
+    u256 r{{0ULL, 0ULL, 0ULL, 0ULL}};
+    uint64_t carry = 0ULL;
+    for (int i = 0; i < 4; ++i) {
+        uint64_t lo = 0ULL, hi = 0ULL;
+        mp::mul64_wide(a.w[i], b, lo, hi);
+        uint64_t s = lo + carry;
+        carry = hi + ((s < lo) ? 1ULL : 0ULL);
+        r.w[i] = s;
+    }
+    return r;
+}
+
+// Exact IEEE-754 binary64 RNE rcbrt(x) = x^(-1/3) (0 FP64 SASS, exact 256-bit (2y+1)^3 * m test).
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double rcbrt_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
+    uint64_t bits = mp::f64_to_bits(x);
+    uint64_t sign_bit = bits & (1ULL << 63);
+    uint64_t abs_bits = bits & 0x7FFFFFFFFFFFFFFFULL;
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
+
+    if (abs_bits > kInf) return mp::bits_to_f64(kQNaN);
+    if (abs_bits == 0ULL) return mp::bits_to_f64(sign_bit | kInf);
+    if (abs_bits == kInf) return mp::bits_to_f64(sign_bit);
+
+    uint64_t m = 0ULL;
+    int32_t e = 0;
+    unpack_pos_double(abs_bits, m, e);
+    int32_t q = e / 3;
+    int32_t r = e - 3 * q;
+    if (r < 0) {
+        --q;
+        r += 3;
+    }
+    if (r == 0 && m == (1ULL << 52)) {
+        return mp::bits_to_f64(sign_bit | (static_cast<uint64_t>(-q + 1023) << 52));
+    }
+
+    // Solve u * y^3 = 1 for u = m * 2^(r - 52) in (1, 8), so w = 2*y in (1, 2).
+    mp::mpf_val u{};
+    mp::mpf_from_u64(u, m, 2);
+    u.exp += r - 52;
+    mp::mpf_val y{};
+    mp::mpf_set_one(y, 2, false);
+    y.exp = -1;
+    mp::mpf_val one{};
+    mp::mpf_set_one(one, 2, false);
+    mp::mpf_val two{};
+    mp::mpf_from_u64(two, 2ULL, 2);
+    mp::mpf_val y3{};
+    mp::mpf_val num{};
+    mp::mpf_val den{};
+    for (int it = 0; it < 7; ++it) {
+        mp::mpf_sqr(y3, y);
+        mp::mpf_mul(y3, y3, y);
+        mp::mpf_mul(y3, y3, u);
+        mp::mpf_add(num, two, y3);
+        mp::mpf_copy(den, y3);
+        mp::mpf_ldexp_inplace(den, 1);
+        mp::mpf_add(den, one, den);
+        mp::mpf_div(num, num, den);
+        mp::mpf_mul(y, y, num);
+    }
+
+    // Extract candidate 53-bit yi for w = 2*y in [1, 2).
+    mp::mpf_ldexp_inplace(y, 1);
+    uint64_t yi = y.w[1] >> 11;
+    if (y.exp < 0) yi = 1ULL << 52;
+    if (y.exp > 0) yi = (1ULL << 53) - 1ULL;
+
+    // Exact 256-bit comparison: (2*yi + 1)^3 * m <=> 2^(214 - r).
+    int target_bit = 214 - r;  // 214, 213, or 212 -> sits in word 3 (bit 22, 21, or 20)
+    u256 rhs = {{0ULL, 0ULL, 0ULL, 1ULL << (target_bit - 192)}};
+    while (yi > (1ULL << 52)) {
+        u256 p = u256_mul_u64(u64_cube(yi << 1), m);
+        if (u256_cmp(p, rhs) <= 0) break;
+        --yi;
+    }
+    while (yi + 1ULL < (1ULL << 53)) {
+        u256 p = u256_mul_u64(u64_cube((yi + 1ULL) << 1), m);
+        if (u256_cmp(p, rhs) > 0) break;
+        ++yi;
+    }
+    u256 mid_p = u256_mul_u64(u64_cube((yi << 1) | 1ULL), m);
+    int32_t out_exp = -q - 1;
+    if (u256_cmp(mid_p, rhs) < 0) {
+        ++yi;
+        if (yi == (1ULL << 53)) {
+            yi >>= 1;
+            ++out_exp;
+        }
+    }
+    uint64_t out_bits =
+        sign_bit | (static_cast<uint64_t>(out_exp + 1023) << 52) | (yi & 0x000FFFFFFFFFFFFFULL);
+    return mp::bits_to_f64(out_bits);
+}
+
+// Exact IEEE-754 binary64 RNE k-term Euclidean norm / reciprocal norm (0 FP64 SASS).
+template <int K, bool Recip>
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double norm_k_exact_rne(
+    const double (&v)[K]
+) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
+    uint64_t ab[K];
+    bool any_inf = false;
+    bool any_nan = false;
+    bool all_zero = true;
+    for (int i = 0; i < K; ++i) {
+        ab[i] = mp::f64_to_bits(v[i]) & 0x7FFFFFFFFFFFFFFFULL;
+        if (ab[i] == kInf) any_inf = true;
+        if (ab[i] > kInf) any_nan = true;
+        if (ab[i] != 0ULL) all_zero = false;
+    }
+    if (any_inf) return Recip ? 0.0 : mp::bits_to_f64(kInf);
+    if (any_nan) return mp::bits_to_f64(kQNaN);
+    if (all_zero) return Recip ? mp::bits_to_f64(kInf) : 0.0;
+
+    // Escalate mpf limbs (4 -> 8 -> 16). At n=8 (512 bits) exact sums of squares of shifted 53-bit
+    // terms and exact midpoint squares resolve any tie cleanly.
+    double out = 0.0;
+    for (int n = 4; n <= 16; n <<= 1) {
+        mp::mpf_val sum{};
+        mp::mpf_set_zero(sum, n, false);
+        mp::mpf_val t{};
+        for (int i = 0; i < K; ++i) {
+            if (ab[i] == 0ULL) continue;
+            mp::mpf_from_bits(t, ab[i], n);
+            mp::mpf_sqr(t, t);
+            mp::mpf_add(sum, sum, t);
+        }
+        mp::mpf_val r{};
+        mp::mpf_sqrt(r, sum);
+        if constexpr (Recip) {
+            mp::mpf_rcp(r, r);
+        }
+        if (mp::mpf_try_round_rne(r, 1ULL << 20, out)) return out;
+        if (n == 16) {
+            // Exact midpoint tie resolution at 1024-bit precision.
+            uint64_t cand = mp::mpf_to_double_bits_rne(r);
+            if (cand == kInf || cand == 0ULL) return mp::bits_to_f64(cand);
+            mp::mpf_val cm{};
+            mp::mpf_from_bits(cm, cand, 16);
+            uint64_t lo_bits = cand;
+            uint64_t hi_bits = cand;
+            if (mp::mpf_cmp(r, cm) >= 0) {
+                hi_bits = cand + 1ULL;
+            } else {
+                lo_bits = cand - 1ULL;
+            }
+            uint64_t lm = 0ULL;
+            int32_t le = 0;
+            unpack_pos_double(lo_bits, lm, le);
+            mp::mpf_val mid{};
+            mp::mpf_from_u64(mid, (lm << 1) | 1ULL, 16);
+            mp::mpf_ldexp_inplace(mid, le - 53);
+            mp::mpf_val mid2{};
+            mp::mpf_sqr(mid2, mid);
+            int cmp = 0;
+            if constexpr (!Recip) {
+                cmp = mp::mpf_cmp(sum, mid2);
+            } else {
+                mp::mpf_val prod{};
+                mp::mpf_mul(prod, mid2, sum);
+                mp::mpf_val one{};
+                mp::mpf_set_one(one, 16, false);
+                // If mid^2 * sum < 1 then mid < 1/sqrt(sum), so round UP (cmp > 0).
+                cmp = mp::mpf_cmp(one, prod);
+            }
+            if (cmp > 0) return mp::bits_to_f64(hi_bits);
+            if (cmp < 0) return mp::bits_to_f64(lo_bits);
+            return mp::bits_to_f64(((lo_bits & 1ULL) == 0ULL) ? lo_bits : hi_bits);
+        }
+    }
+    return out;
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+rhypot_exact_rne(double x, double y) noexcept {
+    double v[2] = {x, y};
+    return norm_k_exact_rne<2, true>(v);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+norm3d_exact_rne(double a, double b, double c) noexcept {
+    double v[3] = {a, b, c};
+    return norm_k_exact_rne<3, false>(v);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+norm4d_exact_rne(double a, double b, double c, double d) noexcept {
+    double v[4] = {a, b, c, d};
+    return norm_k_exact_rne<4, false>(v);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+rnorm3d_exact_rne(double a, double b, double c) noexcept {
+    double v[3] = {a, b, c};
+    return norm_k_exact_rne<3, true>(v);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+rnorm4d_exact_rne(double a, double b, double c, double d) noexcept {
+    double v[4] = {a, b, c, d};
+    return norm_k_exact_rne<4, true>(v);
+}
+
 // Exact IEEE-754 binary64 RNE tgamma(n) = (n - 1)! for integer 1 <= n <= 171.
 // 170! has 1019 bits < 1024 bits, so n = 16 computes (n - 1)! with 0 truncation error.
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double tgamma_exact_int(int n) noexcept {

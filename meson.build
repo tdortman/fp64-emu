@@ -138,12 +138,17 @@ install_headers(
 )
 install_headers(
     'include/fp64_emu/detail/math/cr.cuh',
+    'include/fp64_emu/detail/math/bessel.cuh',
+    'include/fp64_emu/detail/math/bessel_tables.cuh',
     'include/fp64_emu/detail/math/cr_exact_algebraic.cuh',
+    'include/fp64_emu/detail/math/cr_mpf_bessel.cuh',
     'include/fp64_emu/detail/math/cr_mpf_exp_log.cuh',
     'include/fp64_emu/detail/math/cr_mpf_special.cuh',
     'include/fp64_emu/detail/math/cr_mpf_trig.cuh',
+    'include/fp64_emu/detail/math/cuda_extra.cuh',
     'include/fp64_emu/detail/math/exp_log.cuh',
     'include/fp64_emu/detail/math/extra.cuh',
+    'include/fp64_emu/detail/math/extra_tables.cuh',
     'include/fp64_emu/detail/math/hyperbolic.cuh',
     'include/fp64_emu/detail/math/kernels.cuh',
     'include/fp64_emu/detail/math/mpf.cuh',

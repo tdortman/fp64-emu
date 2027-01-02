@@ -318,6 +318,58 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double expm1_exact_rne(double x
     return out;
 }
 
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double exp10_exact_rne(double x) noexcept {
+    FP64_EMU_MATH_SLOWPATH_HOOK();
+    uint64_t bx = mp::f64_to_bits(x);
+    uint64_t abs_x = bx & 0x7FFFFFFFFFFFFFFFULL;
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    constexpr uint64_t kQNaN = 0x7FF8000000000000ULL;
+    if (abs_x > kInf) return mp::bits_to_f64(kQNaN);
+    if (abs_x == 0ULL) return 1.0;
+    if (abs_x == kInf) return (bx >> 63) ? 0.0 : mp::bits_to_f64(kInf);
+    if ((bx >> 63) == 0ULL) {
+        // 10^308.25471555991675 overflows binary64.
+        if (abs_x >= 0x4073500000000000ULL) return mp::bits_to_f64(kInf);
+        // Exact non-negative integer powers 10^0..10^22 fit exactly in 53 bits.
+        if (abs_x <= 0x4036000000000000ULL) {
+            auto biased = static_cast<uint32_t>(abs_x >> 52);
+            if (biased >= 1023u) {
+                int shift = 52 - static_cast<int>(biased - 1023u);
+                uint64_t sig = (1ULL << 52) | (abs_x & 0x000FFFFFFFFFFFFFULL);
+                uint64_t mask = (shift == 0) ? 0ULL : ((1ULL << shift) - 1ULL);
+                if ((sig & mask) == 0ULL) {
+                    int k = static_cast<int>(sig >> shift);
+                    if (k <= 22) {
+                        mp::mpf_val p{};
+                        mp::mpf_set_one(p, 2, false);
+                        for (int i = 0; i < k; ++i) mp::mpf_mul_u64(p, p, 10ULL);
+                        return mp::mpf_to_double_rne(p);
+                    }
+                }
+            }
+        }
+    } else {
+        // 10^-323.60724533877976 underflows below 0.5 * 2^-1074.
+        if (abs_x >= 0x4074500000000000ULL) return 0.0;
+    }
+
+    mp::mpf_val mx{};
+    mp::mpf_val ln10{};
+    mp::mpf_val prod{};
+    mp::mpf_val my{};
+    double out = 0.0;
+    int err_sh = 18;
+    for (int n = 2; n <= 16; n <<= 1, err_sh += 4) {
+        mp::mpf_from_bits(mx, bx, n);
+        mp::mpf_from_const(ln10, mpf_const::kLn10, n);
+        mp::mpf_mul(prod, mx, ln10);
+        mpf_exp_core(my, prod);
+        if (n == 16) return mp::mpf_to_double_rne(my);
+        if (mp::mpf_try_round_rne(my, 1ULL << err_sh, out)) return out;
+    }
+    return out;
+}
+
 FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log_exact_rne(double x) noexcept {
     FP64_EMU_MATH_SLOWPATH_HOOK();
     uint64_t bx = mp::f64_to_bits(x);
@@ -445,22 +497,25 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double log1p_exact_rne(double x
     return out;
 }
 
-FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE bool u64_exact_isqrt(uint64_t v, uint64_t& root) noexcept {
-    if (v == 0ULL) {
-        root = 0ULL;
-        return true;
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE bool
+u64_exact_isqrt(uint64_t v, uint64_t& root) noexcept {
+    uint64_t rem = v;
+    uint64_t res = 0ULL;
+    uint64_t bit = 1ULL << 62;
+    FP64_EMU_NOUNROLL
+    while (bit > rem) bit >>= 2;
+    FP64_EMU_NOUNROLL
+    while (bit != 0ULL) {
+        if (rem >= res + bit) {
+            rem -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
     }
-    int bits = 64 - detail::ptx::clz64(v);
-    uint64_t r = 1ULL << ((bits + 1) >> 1);
-    for (int i = 0; i < 8; ++i) {
-        uint64_t nr = (r + v / r) >> 1;
-        if (nr >= r) break;
-        r = nr;
-    }
-    while ((r + 1ULL) * (r + 1ULL) <= v) ++r;
-    while (r * r > v) --r;
-    root = r;
-    return (r * r == v);
+    root = res;
+    return (rem == 0ULL);
 }
 
 FP64_EMU_HOST_DEVICE void
@@ -487,6 +542,155 @@ classify_double_int(uint64_t abs_by, bool& is_int, bool& is_odd_int) noexcept {
     }
     is_int = true;
     is_odd_int = (((sig >> frac_bits) & 1ULL) != 0ULL);
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+pow_exact_pow2(int32_t sx, uint64_t by, uint64_t res_sign) noexcept {
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    mp::mpf_val a_mp{};
+    mp::mpf_val b_mp{};
+    mp::mpf_from_i64(a_mp, sx, 2);
+    mp::mpf_from_bits(b_mp, by, 2);
+    mp::mpf_mul(b_mp, a_mp, b_mp);
+    if (b_mp.exp >= 12) {
+        return mp::bits_to_f64(res_sign | (b_mp.neg ? 0ULL : kInf));
+    }
+    int64_t k = mp::mpf_to_nearest_i64(b_mp);
+    mp::mpf_from_i64(a_mp, k, 2);
+    mp::mpf_sub(a_mp, b_mp, a_mp);
+    if (a_mp.zero) {
+        mp::mpf_set_one(b_mp, 2, false);
+        mp::mpf_ldexp_inplace(b_mp, static_cast<int32_t>(k));
+        return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(b_mp));
+    }
+    double out = 0.0;
+    int err_sh = 18;
+    FP64_EMU_NOUNROLL
+    for (int n = 2; n <= 16; n <<= 1, err_sh += 4) {
+        mp::mpf_from_i64(a_mp, sx, n);
+        mp::mpf_from_bits(b_mp, by, n);
+        mp::mpf_mul(a_mp, a_mp, b_mp);
+        mpf_exp2_core(b_mp, a_mp);
+        if (n == 16) return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(b_mp));
+        if (mp::mpf_try_round_rne(b_mp, 1ULL << err_sh, out)) {
+            return mp::bits_to_f64(res_sign | mp::f64_to_bits(out));
+        }
+    }
+    return out;
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE bool pow_exact_dyadic(
+    uint64_t mx_odd,
+    int32_t sx,
+    uint64_t ay,
+    uint64_t res_sign,
+    double& out
+) noexcept {
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    uint64_t my = 0ULL;
+    int32_t ey = 0;
+    unpack_pos_double(ay, my, ey);
+    int tz_y = mp::ctz64(my);
+    uint64_t my_odd = my >> tz_y;
+    int32_t sy = (ey - 52) + tz_y;
+
+    uint64_t base_odd = mx_odd;
+    int32_t base_s = sx;
+    uint64_t exp_int = 0ULL;
+    bool check_exact_pow = false;
+
+    if (sy >= 0 && ey <= 5) {
+        uint64_t y_u = my_odd << sy;
+        if (y_u <= 34ULL) {
+            exp_int = y_u;
+            check_exact_pow = true;
+        }
+    } else if (sy < 0 && sy >= -5 && my_odd <= 34ULL) {
+        int r = -sy;
+        int32_t div = 1 << r;
+        if ((sx & (div - 1)) == 0) {
+            uint64_t cur = mx_odd;
+            bool ok = true;
+            FP64_EMU_NOUNROLL
+            for (int step = 0; step < r; ++step) {
+                uint64_t rt = 0ULL;
+                if (!u64_exact_isqrt(cur, rt)) {
+                    ok = false;
+                    break;
+                }
+                cur = rt;
+            }
+            if (ok) {
+                base_odd = cur;
+                base_s = sx >> r;
+                exp_int = my_odd;
+                check_exact_pow = true;
+            }
+        }
+    }
+
+    if (!check_exact_pow) return false;
+    uint64_t bits_base = 64u - static_cast<uint64_t>(detail::ptx::clz64(base_odd));
+    if (bits_base * exp_int > 1020ULL) return false;
+
+    mp::mpf_val a_mp{};
+    mp::mpf_val b_mp{};
+    mp::mpf_set_one(a_mp, 16, false);
+    mp::mpf_from_u64(b_mp, base_odd, 16);
+    uint64_t e_rem = exp_int;
+    FP64_EMU_NOUNROLL
+    while (e_rem > 0ULL) {
+        if ((e_rem & 1ULL) != 0ULL) mp::mpf_mul(a_mp, a_mp, b_mp);
+        e_rem >>= 1;
+        if (e_rem > 0ULL) mp::mpf_mul(b_mp, b_mp, b_mp);
+    }
+    int64_t total_shift = static_cast<int64_t>(base_s) * static_cast<int64_t>(exp_int);
+    if (total_shift > 10000LL) {
+        out = mp::bits_to_f64(res_sign | kInf);
+        return true;
+    }
+    if (total_shift < -10000LL) {
+        out = mp::bits_to_f64(res_sign);
+        return true;
+    }
+    mp::mpf_ldexp_inplace(a_mp, static_cast<int32_t>(total_shift));
+    out = mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(a_mp));
+    return true;
+}
+
+FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double
+pow_exact_general(uint64_t ax, uint64_t by, uint64_t res_sign) noexcept {
+    constexpr uint64_t kInf = 0x7FF0000000000000ULL;
+    mp::mpf_val a_mp{};
+    mp::mpf_val b_mp{};
+    // Coarse overflow / underflow guard using n = 2: y * log2(|x|).
+    {
+        mp::mpf_from_bits(a_mp, ax, 2);
+        mpf_log_core(a_mp, a_mp);
+        mp::mpf_from_const(b_mp, mpf_const::kInvLn2, 2);
+        mp::mpf_mul(a_mp, a_mp, b_mp);
+        mp::mpf_from_bits(b_mp, by, 2);
+        mp::mpf_mul(a_mp, b_mp, a_mp);
+        if (!a_mp.zero && a_mp.exp >= 11) {
+            return mp::bits_to_f64(res_sign | (a_mp.neg ? 0ULL : kInf));
+        }
+    }
+
+    double out = 0.0;
+    int err_sh = 26;
+    FP64_EMU_NOUNROLL
+    for (int n = 2; n <= 16; n <<= 1, err_sh += 4) {
+        mp::mpf_from_bits(a_mp, ax, n);
+        mpf_log_core(a_mp, a_mp);
+        mp::mpf_from_bits(b_mp, by, n);
+        mp::mpf_mul(a_mp, b_mp, a_mp);
+        mpf_exp_core(b_mp, a_mp);
+        if (n == 16) return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(b_mp));
+        if (mp::mpf_try_round_rne(b_mp, 1ULL << err_sh, out)) {
+            return mp::bits_to_f64(res_sign | mp::f64_to_bits(out));
+        }
+    }
+    return out;
 }
 
 // Exact IEEE-754 binary64 RNE pow(x, y) (0 FP64 SASS, C99 Annex F specials + exact dyadic
@@ -542,128 +746,10 @@ FP64_EMU_NODISCARD FP64_EMU_HOST_DEVICE_NOINLINE double pow_exact_rne(double x, 
     uint64_t mx_odd = mx >> tz_x;
     int32_t sx = (ex - 52) + tz_x;
 
-    mp::mpf_val a_mp{};
-    mp::mpf_val b_mp{};
-    mp::mpf_val res_mp{};
-
-    if (mx_odd == 1ULL) {
-        mp::mpf_from_i64(a_mp, sx, 2);
-        mp::mpf_from_bits(b_mp, by, 2);
-        mp::mpf_mul(res_mp, a_mp, b_mp);
-        if (res_mp.exp >= 12) {
-            return mp::bits_to_f64(res_sign | (res_mp.neg ? 0ULL : kInf));
-        }
-        int64_t k = mp::mpf_to_nearest_i64(res_mp);
-        mp::mpf_from_i64(a_mp, k, 2);
-        mp::mpf_sub(a_mp, res_mp, a_mp);
-        if (a_mp.zero) {
-            mp::mpf_set_one(res_mp, 2, false);
-            mp::mpf_ldexp_inplace(res_mp, static_cast<int32_t>(k));
-            return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(res_mp));
-        }
-        double out = 0.0;
-        int err_sh = 18;
-        for (int n = 2; n <= 16; n <<= 1, err_sh += 4) {
-            mp::mpf_from_i64(a_mp, sx, n);
-            mp::mpf_from_bits(b_mp, by, n);
-            mp::mpf_mul(a_mp, a_mp, b_mp);
-            mpf_exp2_core(res_mp, a_mp);
-            if (n == 16) return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(res_mp));
-            if (mp::mpf_try_round_rne(res_mp, 1ULL << err_sh, out)) {
-                return mp::bits_to_f64(res_sign | mp::f64_to_bits(out));
-            }
-        }
-    }
-
-    if (!ny) {
-        uint64_t my = 0ULL;
-        int32_t ey = 0;
-        unpack_pos_double(ay, my, ey);
-        int tz_y = mp::ctz64(my);
-        uint64_t my_odd = my >> tz_y;
-        int32_t sy = (ey - 52) + tz_y;
-
-        uint64_t base_odd = mx_odd;
-        int32_t base_s = sx;
-        uint64_t exp_int = 0ULL;
-        bool check_exact_pow = false;
-
-        if (sy >= 0 && ey <= 5) {
-            uint64_t y_u = my_odd << sy;
-            if (y_u <= 34ULL) {
-                exp_int = y_u;
-                check_exact_pow = true;
-            }
-        } else if (sy < 0 && sy >= -5 && my_odd <= 34ULL) {
-            int r = -sy;
-            int32_t div = 1 << r;
-            if ((sx & (div - 1)) == 0) {
-                uint64_t cur = mx_odd;
-                bool ok = true;
-                for (int step = 0; step < r; ++step) {
-                    uint64_t rt = 0ULL;
-                    if (!u64_exact_isqrt(cur, rt)) {
-                        ok = false;
-                        break;
-                    }
-                    cur = rt;
-                }
-                if (ok) {
-                    base_odd = cur;
-                    base_s = sx >> r;
-                    exp_int = my_odd;
-                    check_exact_pow = true;
-                }
-            }
-        }
-
-        if (check_exact_pow) {
-            uint64_t bits_base = 64u - static_cast<uint64_t>(detail::ptx::clz64(base_odd));
-            if (bits_base * exp_int <= 1020ULL) {
-                mp::mpf_set_one(res_mp, 16, false);
-                mp::mpf_from_u64(b_mp, base_odd, 16);
-                uint64_t e_rem = exp_int;
-                while (e_rem > 0ULL) {
-                    if ((e_rem & 1ULL) != 0ULL) mp::mpf_mul(res_mp, res_mp, b_mp);
-                    e_rem >>= 1;
-                    if (e_rem > 0ULL) mp::mpf_mul(b_mp, b_mp, b_mp);
-                }
-                int64_t total_shift = static_cast<int64_t>(base_s) * static_cast<int64_t>(exp_int);
-                if (total_shift > 10000LL) return mp::bits_to_f64(res_sign | kInf);
-                if (total_shift < -10000LL) return mp::bits_to_f64(res_sign);
-                mp::mpf_ldexp_inplace(res_mp, static_cast<int32_t>(total_shift));
-                return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(res_mp));
-            }
-        }
-    }
-
-    // Coarse overflow / underflow guard using n = 2: y * log2(|x|).
-    {
-        mp::mpf_from_bits(a_mp, ax, 2);
-        mpf_log_core(a_mp, a_mp);
-        mp::mpf_from_const(b_mp, mpf_const::kInvLn2, 2);
-        mp::mpf_mul(a_mp, a_mp, b_mp);
-        mp::mpf_from_bits(b_mp, by, 2);
-        mp::mpf_mul(res_mp, b_mp, a_mp);
-        if (!res_mp.zero && res_mp.exp >= 11) {
-            return mp::bits_to_f64(res_sign | (res_mp.neg ? 0ULL : kInf));
-        }
-    }
-
+    if (mx_odd == 1ULL) return pow_exact_pow2(sx, by, res_sign);
     double out = 0.0;
-    int err_sh = 26;
-    for (int n = 2; n <= 16; n <<= 1, err_sh += 4) {
-        mp::mpf_from_bits(a_mp, ax, n);
-        mpf_log_core(a_mp, a_mp);
-        mp::mpf_from_bits(b_mp, by, n);
-        mp::mpf_mul(a_mp, b_mp, a_mp);
-        mpf_exp_core(res_mp, a_mp);
-        if (n == 16) return mp::bits_to_f64(res_sign | mp::mpf_to_double_bits_rne(res_mp));
-        if (mp::mpf_try_round_rne(res_mp, 1ULL << err_sh, out)) {
-            return mp::bits_to_f64(res_sign | mp::f64_to_bits(out));
-        }
-    }
-    return out;
+    if (!ny && pow_exact_dyadic(mx_odd, sx, ay, res_sign, out)) return out;
+    return pow_exact_general(ax, by, res_sign);
 }
 
 }  // namespace fp64_emu::detail::math::cr

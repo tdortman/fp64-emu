@@ -22,6 +22,12 @@
 #ifndef FP64_EMU_DETAIL_MATH_CR_CUH
     #include <fp64_emu/detail/math/cr.cuh>
 #endif
+#ifndef FP64_EMU_DETAIL_MATH_CUDA_EXTRA_CUH
+    #include <fp64_emu/detail/math/cuda_extra.cuh>
+#endif
+#ifndef FP64_EMU_DETAIL_MATH_BESSEL_CUH
+    #include <fp64_emu/detail/math/bessel.cuh>
+#endif
 #ifndef FP64_EMU_DETAIL_MATH_EXTRA_CUH
     #include <fp64_emu/detail/math/extra.cuh>
 #endif
