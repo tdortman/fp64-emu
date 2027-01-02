@@ -6,9 +6,21 @@ executable(
     install: false,
 )
 
+bench_math_shards = []
+foreach shard : [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    bench_math_shards += static_library(
+        f'bench_math_shard_@shard@',
+        ['detail/ops/math_bench_shard.cu', 'detail/ops/math_slowpath_probe.cu'],
+        dependencies: [internal_research_dep, cccl_dep],
+        cuda_args: cuda_args + [f'-DFP64_EMU_MATH_SHARD=@shard@'],
+        install: false,
+    )
+endforeach
+
 executable(
     'bench-ops',
-    ['bench_ops.cu', 'detail/ops/math_slowpath_probe.cu'],
+    ['bench_ops.cu'],
+    link_with: bench_math_shards,
     dependencies: [internal_research_dep, cccl_dep, nvbench_dep, nvbench_main],
     cuda_args: cuda_args,
     install: false,

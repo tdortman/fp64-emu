@@ -45,6 +45,7 @@ static constexpr int kWsBlocksPerSm = 12;
 #include "detail/ops/arith_kernels.cuh"
 #include "detail/ops/divsqrt_kernels.cuh"
 #include "detail/ops/math_kernels.cuh"
+#include "detail/ops/math_launch.cuh"
 #include "detail/ops/math_slowpath_probe.cuh"
 
 namespace {
@@ -127,25 +128,10 @@ void verify_ops_slice(
 }
 
 MathOp parse_math_op(const std::string& op) {
-    if (op == "log") return MathOp::Log;
-    if (op == "log2") return MathOp::Log2;
-    if (op == "log10") return MathOp::Log10;
-    if (op == "log1p") return MathOp::Log1p;
-    if (op == "exp") return MathOp::Exp;
-    if (op == "exp2") return MathOp::Exp2;
-    if (op == "expm1") return MathOp::Expm1;
-    if (op == "sin") return MathOp::Sin;
-    if (op == "cos") return MathOp::Cos;
-    if (op == "tan") return MathOp::Tan;
-    if (op == "atan") return MathOp::Atan;
-    if (op == "atan2") return MathOp::Atan2;
-    if (op == "pow") return MathOp::Pow;
-    if (op == "cbrt") return MathOp::Cbrt;
-    if (op == "hypot") return MathOp::Hypot;
-    if (op == "sinh") return MathOp::Sinh;
-    if (op == "cosh") return MathOp::Cosh;
-    if (op == "tanh") return MathOp::Tanh;
-    if (op == "erfc") return MathOp::Erfc;
+#define FP64_EMU_PARSE_OP(E, Name) \
+    if (op == (Name)) return MathOp::E;
+    FP64_EMU_MATH_OPS(FP64_EMU_PARSE_OP)
+#undef FP64_EMU_PARSE_OP
     throw std::runtime_error("unknown math op " + op);
 }
 
@@ -953,7 +939,6 @@ void bench_math(nvbench::state& state) {
     const auto num_threads =
         static_cast<std::size_t>(num_blocks) * static_cast<std::size_t>(kBlockSize);
     auto d_out = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
-    auto cfg = cuda::make_config(cuda::grid_dims(num_blocks), cuda::block_dims<kBlockSize>());
 
     const std::size_t total_ops = num_threads * static_cast<std::size_t>(ITERS) * 4ULL;
     state.add_element_count(total_ops, "Ops");
@@ -962,119 +947,73 @@ void bench_math(nvbench::state& state) {
     static std::map<std::pair<std::string, std::string>, std::vector<double>> math_exact_refs;
     const auto key = std::make_pair(op, domain);
 
-    auto run_for = [&]<MathOp Op>() {
-        auto launch_domain = [&]<bool Wide>() {
-            state.exec([&](nvbench::launch& launch) {
-                cuda::stream_ref s{launch.get_stream()};
-                if (method == "Native_FP64") {
-                    cuda::launch(s, cfg, k_math_native<Op, ITERS, Wide>, d_out.data());
-                } else if (method == "uFP64_Exact") {
-                    cuda::launch(s, cfg, k_math_ufp64<ufp64, Op, ITERS, Wide>, d_out.data());
-                } else if (method == "uFP64_Exact_Native") {
-                    cuda::launch(s, cfg, k_math_ufp64<ufp64_native, Op, ITERS, Wide>, d_out.data());
-                } else if (method == "uFP64_Fast") {
-                    cuda::launch(s, cfg, k_math_ufp64<ufp64_fast, Op, ITERS, Wide>, d_out.data());
-                }
-            });
-            auto& nat_ref = math_nat_refs[key];
-            if (nat_ref.empty()) {
-                auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
-                cuda::launch(stream, cfg, k_math_native<Op, ITERS, Wide>, d_ref.data());
-                nat_ref.resize(kBlockSize);
-                cuda::copy_bytes(
-                    stream,
-                    cuda::std::span<const double>{d_ref.data(), kBlockSize},
-                    cuda::std::span<double>{nat_ref.data(), nat_ref.size()}
-                );
-                stream.sync();
-            }
-            verify_ops_slice(
-                state,
-                stream,
-                d_out.data(),
-                "bench_math/" + op + "/" + domain + "/" + method,
-                &nat_ref,
-                method == "Native_FP64",
-                (method == "uFP64_Fast") ? 1e-6 : 1e-12
-            );
-            if (method == "uFP64_Exact" || method == "uFP64_Exact_Native") {
-                auto& ex_ref = math_exact_refs[key];
-                if (ex_ref.empty()) {
-                    auto d_ex = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
-                    cuda::launch(stream, cfg, k_math_ufp64<ufp64, Op, ITERS, Wide>, d_ex.data());
-                    ex_ref.resize(kBlockSize);
-                    cuda::copy_bytes(
-                        stream,
-                        cuda::std::span<const double>{d_ex.data(), kBlockSize},
-                        cuda::std::span<double>{ex_ref.data(), ex_ref.size()}
-                    );
-                    stream.sync();
-                }
-                if (method == "uFP64_Exact_Native") {
-                    std::vector<double> h_cur(kBlockSize);
-                    cuda::copy_bytes(
-                        stream,
-                        cuda::std::span<const double>{d_out.data(), kBlockSize},
-                        cuda::std::span<double>{h_cur.data(), h_cur.size()}
-                    );
-                    stream.sync();
-                    for (std::size_t i = 0; i < h_cur.size(); ++i) {
-                        if (std::bit_cast<uint64_t>(h_cur[i]) !=
-                            std::bit_cast<uint64_t>(ex_ref[i])) {
-                            throw std::runtime_error(
-                                "bench_math/" + op + "/" + domain +
-                                " uFP64_Exact_Native diverged from uFP64_Exact at lane " +
-                                std::to_string(i)
-                            );
-                        }
-                    }
-                }
-            }
-        };
-        if (wide)
-            launch_domain.template operator()<true>();
-        else
-            launch_domain.template operator()<false>();
-    };
+    const int op_idx = static_cast<int>(parse_math_op(op));
+    const MathBenchMethod method_enum = (method == "Native_FP64")   ? MathBenchMethod::Native
+                                        : (method == "uFP64_Exact") ? MathBenchMethod::Exact
+                                        : (method == "uFP64_Exact_Native")
+                                            ? MathBenchMethod::ExactNative
+                                            : MathBenchMethod::Fast;
 
-    if (op == "log")
-        run_for.template operator()<MathOp::Log>();
-    else if (op == "log2")
-        run_for.template operator()<MathOp::Log2>();
-    else if (op == "log10")
-        run_for.template operator()<MathOp::Log10>();
-    else if (op == "log1p")
-        run_for.template operator()<MathOp::Log1p>();
-    else if (op == "exp")
-        run_for.template operator()<MathOp::Exp>();
-    else if (op == "exp2")
-        run_for.template operator()<MathOp::Exp2>();
-    else if (op == "expm1")
-        run_for.template operator()<MathOp::Expm1>();
-    else if (op == "sin")
-        run_for.template operator()<MathOp::Sin>();
-    else if (op == "cos")
-        run_for.template operator()<MathOp::Cos>();
-    else if (op == "tan")
-        run_for.template operator()<MathOp::Tan>();
-    else if (op == "atan")
-        run_for.template operator()<MathOp::Atan>();
-    else if (op == "atan2")
-        run_for.template operator()<MathOp::Atan2>();
-    else if (op == "pow")
-        run_for.template operator()<MathOp::Pow>();
-    else if (op == "cbrt")
-        run_for.template operator()<MathOp::Cbrt>();
-    else if (op == "hypot")
-        run_for.template operator()<MathOp::Hypot>();
-    else if (op == "sinh")
-        run_for.template operator()<MathOp::Sinh>();
-    else if (op == "cosh")
-        run_for.template operator()<MathOp::Cosh>();
-    else if (op == "tanh")
-        run_for.template operator()<MathOp::Tanh>();
-    else if (op == "erfc")
-        run_for.template operator()<MathOp::Erfc>();
+    state.exec([&](nvbench::launch& launch) {
+        cuda::stream_ref s{launch.get_stream()};
+        launch_math_bench(s, op_idx, wide, method_enum, num_blocks, kBlockSize, d_out.data());
+    });
+    auto& nat_ref = math_nat_refs[key];
+    if (nat_ref.empty()) {
+        auto d_ref = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+        launch_math_bench(
+            stream, op_idx, wide, MathBenchMethod::Native, num_blocks, kBlockSize, d_ref.data()
+        );
+        nat_ref.resize(kBlockSize);
+        cuda::copy_bytes(
+            stream,
+            cuda::std::span<const double>{d_ref.data(), kBlockSize},
+            cuda::std::span<double>{nat_ref.data(), nat_ref.size()}
+        );
+        stream.sync();
+    }
+    verify_ops_slice(
+        state,
+        stream,
+        d_out.data(),
+        "bench_math/" + op + "/" + domain + "/" + method,
+        &nat_ref,
+        method == "Native_FP64",
+        (method == "uFP64_Fast") ? 1e-6 : 1e-12
+    );
+    if (method == "uFP64_Exact" || method == "uFP64_Exact_Native") {
+        auto& ex_ref = math_exact_refs[key];
+        if (ex_ref.empty()) {
+            auto d_ex = cuda::make_buffer<double>(stream, pool, num_threads, cuda::no_init);
+            launch_math_bench(
+                stream, op_idx, wide, MathBenchMethod::Exact, num_blocks, kBlockSize, d_ex.data()
+            );
+            ex_ref.resize(kBlockSize);
+            cuda::copy_bytes(
+                stream,
+                cuda::std::span<const double>{d_ex.data(), kBlockSize},
+                cuda::std::span<double>{ex_ref.data(), ex_ref.size()}
+            );
+            stream.sync();
+        }
+        if (method == "uFP64_Exact_Native") {
+            std::vector<double> h_cur(kBlockSize);
+            cuda::copy_bytes(
+                stream,
+                cuda::std::span<const double>{d_out.data(), kBlockSize},
+                cuda::std::span<double>{h_cur.data(), h_cur.size()}
+            );
+            stream.sync();
+            for (std::size_t i = 0; i < h_cur.size(); ++i) {
+                if (std::bit_cast<uint64_t>(h_cur[i]) != std::bit_cast<uint64_t>(ex_ref[i])) {
+                    throw std::runtime_error(
+                        "bench_math/" + op + "/" + domain +
+                        " uFP64_Exact_Native diverged from uFP64_Exact at lane " + std::to_string(i)
+                    );
+                }
+            }
+        }
+    }
 
     auto& s_sp = state.add_summary("ops/slowpath");
     s_sp.set_string("name", "SlowPath");
@@ -1103,8 +1042,9 @@ NVBENCH_BENCH(bench_math)
     .add_string_axis(
         "Op",
         {
-            "log",  "log2",  "log10", "log1p", "exp",   "exp2", "expm1", "sin",  "cos",  "tan",
-            "atan", "atan2", "pow",   "cbrt",  "hypot", "sinh", "cosh",  "tanh", "erfc",
+#define FP64_EMU_AXIS_ITEM(E, Name) Name,
+            FP64_EMU_MATH_OPS(FP64_EMU_AXIS_ITEM)
+#undef FP64_EMU_AXIS_ITEM
         }
     )
     .add_string_axis("Domain", {"Narrow", "Wide"})

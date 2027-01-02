@@ -1,3 +1,4 @@
+#include "math_launch.cuh"
 #include "math_slowpath_probe.cuh"
 
 #include <cuda/algorithm>
@@ -7,6 +8,11 @@
 #include <cuda/std/span>
 
 #include <cstdint>
+#include <stdexcept>
+
+#ifndef FP64_EMU_MATH_SHARD
+    #define FP64_EMU_MATH_SHARD 0
+#endif
 
 namespace {
 
@@ -70,69 +76,21 @@ void dispatch_op(
     double* d_out
 ) {
     switch (static_cast<MathOp>(op_idx)) {
-        case MathOp::Log:
-            dispatch_wide<U, MathOp::Log>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Log2:
-            dispatch_wide<U, MathOp::Log2>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Log10:
-            dispatch_wide<U, MathOp::Log10>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Log1p:
-            dispatch_wide<U, MathOp::Log1p>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Exp:
-            dispatch_wide<U, MathOp::Exp>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Exp2:
-            dispatch_wide<U, MathOp::Exp2>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Expm1:
-            dispatch_wide<U, MathOp::Expm1>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Sin:
-            dispatch_wide<U, MathOp::Sin>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Cos:
-            dispatch_wide<U, MathOp::Cos>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Tan:
-            dispatch_wide<U, MathOp::Tan>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Atan:
-            dispatch_wide<U, MathOp::Atan>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Atan2:
-            dispatch_wide<U, MathOp::Atan2>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Pow:
-            dispatch_wide<U, MathOp::Pow>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Cbrt:
-            dispatch_wide<U, MathOp::Cbrt>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Hypot:
-            dispatch_wide<U, MathOp::Hypot>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Sinh:
-            dispatch_wide<U, MathOp::Sinh>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Cosh:
-            dispatch_wide<U, MathOp::Cosh>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Tanh:
-            dispatch_wide<U, MathOp::Tanh>(stream, wide, num_blocks, block_size, d_out);
-            break;
-        case MathOp::Erfc:
-            dispatch_wide<U, MathOp::Erfc>(stream, wide, num_blocks, block_size, d_out);
-            break;
+#define FP64_EMU_PROBE_CASE(E, Name)                                                              \
+    case MathOp::E:                                                                               \
+        if constexpr (static_cast<int>(MathOp::E) / kMathBenchShardSize == FP64_EMU_MATH_SHARD) { \
+            dispatch_wide<U, MathOp::E>(stream, wide, num_blocks, block_size, d_out);             \
+        }                                                                                         \
+        break;
+        FP64_EMU_MATH_OPS(FP64_EMU_PROBE_CASE)
+#undef FP64_EMU_PROBE_CASE
     }
 }
 
 }  // namespace
 
-uint64_t probe_math_slowpath_hits(
+template <>
+uint64_t probe_math_slowpath_shard<FP64_EMU_MATH_SHARD>(
     cuda::device_ref dev,
     cuda::stream_ref stream,
     int op_idx,
@@ -165,3 +123,57 @@ uint64_t probe_math_slowpath_hits(
     stream.sync();
     return static_cast<uint64_t>(h_hits);
 }
+
+#if FP64_EMU_MATH_SHARD == 0
+uint64_t probe_math_slowpath_hits(
+    cuda::device_ref dev,
+    cuda::stream_ref stream,
+    int op_idx,
+    bool wide,
+    bool native_fallback,
+    int num_blocks,
+    int block_size,
+    double* d_out
+) {
+    switch (op_idx / kMathBenchShardSize) {
+        case 0:
+            return probe_math_slowpath_shard<0>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 1:
+            return probe_math_slowpath_shard<1>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 2:
+            return probe_math_slowpath_shard<2>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 3:
+            return probe_math_slowpath_shard<3>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 4:
+            return probe_math_slowpath_shard<4>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 5:
+            return probe_math_slowpath_shard<5>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 6:
+            return probe_math_slowpath_shard<6>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 7:
+            return probe_math_slowpath_shard<7>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        case 8:
+            return probe_math_slowpath_shard<8>(
+                dev, stream, op_idx, wide, native_fallback, num_blocks, block_size, d_out
+            );
+        default:
+            throw std::runtime_error("invalid math probe shard");
+    }
+}
+#endif
