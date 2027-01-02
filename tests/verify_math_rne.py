@@ -1,15 +1,14 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mpmath"]
+# dependencies = ["mpmath", "typer"]
 # ///
-"""Verify all 34 public ufp64 math functions (36 entry points) for 0-ULP IEEE-754 RNE against
-an independent oracle (MPFR when --mpfr-oracle is provided, else mpmath) and verify Tier 1
-fast-path acceptance on GPU."""
+"""Verify all 50 public ufp64 math entry points for 0-ULP IEEE-754 RNE against an independent
+oracle (MPFR when --mpfr-oracle is provided, else mpmath) and verify Tier 1 fast-path acceptance
+on GPU."""
 
 from __future__ import annotations
 
-import argparse
 import math
 import random
 import struct
@@ -17,9 +16,10 @@ import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import mpmath as mp
+import typer
 
 FUNCS = [
     (0, "exp", 1),
@@ -58,6 +58,20 @@ FUNCS = [
     (33, "sincos_c", 1),
     (34, "sincospi_s", 1),
     (35, "sincospi_c", 1),
+    (36, "exp10", 1),
+    (37, "rcbrt", 1),
+    (38, "erfcx", 1),
+    (39, "normcdfinv", 1),
+    (40, "rhypot", 2),
+    (41, "powi", 2),
+    (42, "cyl_bessel_i0", 1),
+    (43, "cyl_bessel_i1", 1),
+    (44, "j0", 1),
+    (45, "j1", 1),
+    (46, "y0", 1),
+    (47, "y1", 1),
+    (48, "jn", 2),
+    (49, "yn", 2),
 ]
 FUNC_NAMES = {fid: name for fid, name, _ in FUNCS}
 
@@ -170,7 +184,9 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
     y = u64_to_f64(by)
     nx = (bx >> 63) != 0
     ny = (by >> 63) != 0
-    if is_nan_bits(bx) or (name in ("pow", "atan2", "hypot") and is_nan_bits(by)):
+    if is_nan_bits(bx) or (
+        name in ("pow", "atan2", "hypot", "rhypot") and is_nan_bits(by)
+    ):
         if name == "pow":
             if y == 0.0:
                 return f64_to_u64(1.0)
@@ -180,11 +196,78 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
             return PINF_BITS
         return NAN_BITS
 
-    if name in ("exp", "exp2"):
+    if name in ("exp", "exp2", "exp10"):
         if math.isinf(x):
             return PZERO_BITS if nx else PINF_BITS
         if x == 0.0:
             return f64_to_u64(1.0)
+    elif name == "rcbrt":
+        if x == 0.0:
+            return NINF_BITS if nx else PINF_BITS
+        if math.isinf(x):
+            return NZERO_BITS if nx else PZERO_BITS
+    elif name == "erfcx":
+        if x == 0.0:
+            return f64_to_u64(1.0)
+        if math.isinf(x):
+            return PINF_BITS if nx else PZERO_BITS
+    elif name == "normcdfinv":
+        if x < 0.0 or x > 1.0:
+            return NAN_BITS
+        if x == 0.0:
+            return NINF_BITS
+        if x == 1.0:
+            return PINF_BITS
+        if x == 0.5:
+            return PZERO_BITS
+    elif name == "rhypot":
+        if math.isinf(x) or math.isinf(y):
+            return PZERO_BITS
+        if x == 0.0 and y == 0.0:
+            return PINF_BITS
+    elif name == "powi":
+        n = int(y)
+        if n == 0:
+            return f64_to_u64(1.0)
+        odd_neg = nx and ((n & 1) != 0)
+        if x == 0.0:
+            return (
+                (NINF_BITS if odd_neg else PINF_BITS)
+                if n < 0
+                else (NZERO_BITS if odd_neg else PZERO_BITS)
+            )
+        if math.isinf(x):
+            return (
+                (NINF_BITS if odd_neg else PINF_BITS)
+                if n > 0
+                else (NZERO_BITS if odd_neg else PZERO_BITS)
+            )
+    elif name in ("cyl_bessel_i0", "cyl_bessel_i1"):
+        if x == 0.0:
+            return f64_to_u64(1.0) if name == "cyl_bessel_i0" else bx
+        if math.isinf(x):
+            return NINF_BITS if (name == "cyl_bessel_i1" and nx) else PINF_BITS
+    elif name in ("j0", "j1", "jn"):
+        if math.isinf(x):
+            return PZERO_BITS
+        if x == 0.0:
+            if name == "j0":
+                return f64_to_u64(1.0)
+            if name == "j1":
+                return bx
+            n = int(y)
+            if n == 0:
+                return f64_to_u64(1.0)
+            flip_sign = ((abs(n) & 1) != 0) and ((n < 0) != nx)
+            return NZERO_BITS if flip_sign else PZERO_BITS
+    elif name in ("y0", "y1", "yn"):
+        if x < 0.0:
+            return NAN_BITS
+        if x == 0.0:
+            n = 0 if name == "y0" else 1 if name == "y1" else int(y)
+            return PINF_BITS if (n < 0 and ((-n) & 1) != 0) else NINF_BITS
+        if math.isinf(x):
+            return PZERO_BITS
     elif name == "expm1":
         if math.isinf(x):
             return f64_to_u64(-1.0) if nx else PINF_BITS
@@ -346,6 +429,7 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
         if (
             (name in ("sin", "cos", "tan", "sincos_s", "sincos_c") and abs(x) > 1e10)
             or (name == "erfcinv" and 0.0 < x < 1e-50)
+            or (name == "normcdfinv" and (x < 1e-50 or x > 1.0 - 1e-50))
             or (name == "lgamma" and abs(x) > 1e6)
         )
         else 450
@@ -429,6 +513,47 @@ def oracle_bits_mpmath(fid: int, name: str, bx: int, by: int) -> int:
             v = mp.loggamma(mx) if abs(x) >= 1e6 else mp.log(abs(mp.gamma(mx)))
         elif name == "tgamma":
             v = mp.gamma(mx)
+        elif name == "exp10":
+            v = mp.power(10, mx)
+        elif name == "rcbrt":
+            v = -mp.mpf(1) / mp.cbrt(-mx) if mx < 0 else mp.mpf(1) / mp.cbrt(mx)
+        elif name == "erfcx":
+            if x > 1e8:
+                inv2 = mp.mpf(1) / (2 * mx * mx)
+                s = mp.mpf(1)
+                term = mp.mpf(1)
+                for k in range(1, 9):
+                    term = -term * (2 * k - 1) * inv2
+                    s += term
+                v = s / (mp.sqrt(mp.pi) * mx)
+            else:
+                v = mp.exp(mx * mx) * mp.erfc(mx)
+        elif name == "normcdfinv":
+            v = (
+                -mp.sqrt(2) * mp.erfinv(mp.mpf(1) - 2 * mx)
+                if x < 0.5
+                else mp.sqrt(2) * mp.erfinv(2 * mx - 1)
+            )
+        elif name == "rhypot":
+            v = mp.mpf(1) / mp.hypot(mx, my)
+        elif name == "powi":
+            v = mp.power(mx, int(y))
+        elif name == "cyl_bessel_i0":
+            v = mp.besseli(0, mx)
+        elif name == "cyl_bessel_i1":
+            v = mp.besseli(1, mx)
+        elif name == "j0":
+            v = mp.besselj(0, mx)
+        elif name == "j1":
+            v = mp.besselj(1, mx)
+        elif name == "y0":
+            v = mp.bessely(0, mx)
+        elif name == "y1":
+            v = mp.bessely(1, mx)
+        elif name == "jn":
+            v = mp.besselj(int(y), mx)
+        elif name == "yn":
+            v = mp.bessely(int(y), mx)
         else:
             raise ValueError(name)
         return mp_to_f64_bits_rne(v)
@@ -643,18 +768,94 @@ def generate_vectors(per_func: int) -> list[tuple[int, str, int, int]]:
                 add(fid, name, x)
             for _ in range(per_func):
                 add(fid, name, rng.uniform(-20.0, 100.0))
+        elif name == "exp10":
+            for x in (-323.5, -308.0, -0.5, 0.5, 1.0, 22.0, 308.25):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-307.0, 307.0))
+        elif name == "rcbrt":
+            for x in (8.0, -27.0, 2**-1074, 1e300, -1e-200):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-1e4, 1e4))
+        elif name == "erfcx":
+            for x in (-26.5, -5.0, -0.5, 0.5, 1.25, 10.0, 1e4, 1e100):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-25.0, 50.0))
+        elif name == "normcdfinv":
+            for x in (2**-1074, 1e-100, 0.001, 0.125, 0.5, 0.875, 0.999, 1.0 - 2**-53):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(1e-6, 1.0 - 1e-6))
+        elif name == "rhypot":
+            for x, y in ((3.0, 4.0), (1e200, 1e200), (1e-200, 1e-200), (1.0, 2**-55)):
+                add(fid, name, x, y)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-1e5, 1e5), rng.uniform(-1e5, 1e5))
+        elif name == "powi":
+            for x, n in (
+                (2.0, 0),
+                (2.0, 10),
+                (2.0, -10),
+                (-3.0, 3),
+                (-3.0, 4),
+                (1.0001, 100),
+            ):
+                add(fid, name, x, float(n))
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-10.0, 10.0), float(rng.randint(-40, 40)))
+        elif name in ("cyl_bessel_i0", "cyl_bessel_i1"):
+            for x in (-20.0, -0.5, 1e-9, 0.5, 3.75, 7.5, 15.0, 100.0, 700.0):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-50.0, 50.0))
+        elif name in ("j0", "j1"):
+            for x in (
+                -50.0,
+                -2.4048255576957729,
+                1e-9,
+                0.5,
+                1.0,
+                3.8317059702075125,
+                16.0,
+                100.0,
+            ):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(-50.0, 50.0))
+        elif name in ("y0", "y1"):
+            for x in (
+                1e-9,
+                0.25,
+                0.8935769662791675,
+                1.0,
+                2.197141326031017,
+                16.0,
+                100.0,
+            ):
+                add(fid, name, x)
+            for _ in range(per_func):
+                add(fid, name, rng.uniform(1e-4, 50.0))
+        elif name in ("jn", "yn"):
+            for n in (-3, 0, 1, 2, 5, 7, 12):
+                for x in (0.35, 1.5, 7.0, 25.0):
+                    add(fid, name, x, float(n))
+            for _ in range(per_func // 4):
+                x = rng.uniform(0.1, 40.0) if name == "yn" else rng.uniform(-40.0, 40.0)
+                add(fid, name, x, float(rng.randint(-4, 15)))
 
     return vecs
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("exe", type=Path)
-    parser.add_argument("--mpfr-oracle", type=Path, default=None)
-    args = parser.parse_args()
-
-    exe = args.exe
-    mpfr_cli = args.mpfr_oracle
+def run(
+    exe: Annotated[Path, typer.Argument(help="Path to verify-math-rne binary.")],
+    mpfr_oracle: Annotated[
+        Path | None,
+        typer.Option("--mpfr-oracle", help="Path to mpfr-oracle-cli binary."),
+    ] = None,
+) -> None:
+    mpfr_cli = mpfr_oracle
     if mpfr_cli is None:
         candidate = exe.parent / "mpfr-oracle-cli"
         if candidate.is_file():
@@ -668,9 +869,9 @@ def main() -> int:
         print(t1.stderr.strip())
     if t1.returncode != 0:
         print("FAIL: Tier 1 fast-path miss rate exceeded threshold!", file=sys.stderr)
-        return 1
+        raise typer.Exit(code=1)
 
-    # 2. Full 36-entry-point 0-ULP RNE check (high-volume with MPFR, fallback to mpmath)
+    # 2. Full 50-entry-point 0-ULP RNE check (high-volume with MPFR, fallback to mpmath)
     per_func = 1024 if mpfr_cli is not None else 64
     vecs = generate_vectors(per_func)
     stdin_text = "".join(f"{fid} {bx:016x} {by:016x}\n" for fid, _, bx, by in vecs)
@@ -681,12 +882,12 @@ def main() -> int:
         print(proc.stderr.strip())
     if proc.returncode != 0:
         print("FAIL: Host != GPU mismatch detected!", file=sys.stderr)
-        return 1
+        raise typer.Exit(code=1)
 
     lines = proc.stdout.strip().splitlines()
     if len(lines) != len(vecs):
         print(f"FAIL: expected {len(vecs)} lines, got {len(lines)}", file=sys.stderr)
-        return 1
+        raise typer.Exit(code=1)
 
     if mpfr_cli is not None:
         ref_proc = subprocess.run(
@@ -701,14 +902,14 @@ def main() -> int:
                 f"FAIL: mpfr-oracle-cli exited {ref_proc.returncode}: {ref_proc.stderr}",
                 file=sys.stderr,
             )
-            return 1
+            raise typer.Exit(code=1)
         ref_lines = ref_proc.stdout.strip().splitlines()
         if len(ref_lines) != len(vecs):
             print(
                 f"FAIL: mpfr-oracle-cli returned {len(ref_lines)} lines, expected {len(vecs)}",
                 file=sys.stderr,
             )
-            return 1
+            raise typer.Exit(code=1)
         refs = [int(h, 16) for h in ref_lines]
         oracle_label = "MPFR"
     else:
@@ -739,13 +940,13 @@ def main() -> int:
                 )
     if mismatches == 0:
         print(
-            f"PASS: {len(vecs)}/{len(vecs)} vectors across 36 public ufp64 entry points are "
+            f"PASS: {len(vecs)}/{len(vecs)} vectors across {len(FUNCS)} public ufp64 entry points are "
             f"0-ULP RNE (Host == GPU == {oracle_label}, incl. all {len(AUDIT_REGRESSIONS)} audit regressions)."
         )
-        return 0
+        return
     print(f"FAIL: {mismatches}/{len(vecs)} mismatches!", file=sys.stderr)
-    return 1
+    raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    typer.run(run)

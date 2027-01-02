@@ -1,6 +1,7 @@
 // Dedicated zero-FP64-SASS probe covering every public pure operation in fp64_emu:
-//   - ufp64 RNE arithmetic, directed rounding, rounding/remainder, conversions, comparisons
-//   - all 34 math functions in <fp64_emu/math.cuh>
+//   - ufp64 RNE arithmetic, directed rounding, rounding/remainder, conversions, comparisons,
+//   helpers
+//   - all public math functions in <fp64_emu/math.cuh> (CUDA 13.5 double-precision libm parity)
 //   - complex<ufp64> arithmetic and elementary functions
 //   - atomic_add, atomic_min, atomic_max on double*
 //
@@ -159,13 +160,31 @@ __global__ void k_pure_sass_probe_arith(
         case 42:
             atomic_max(out + i, ua);
             return;
+        case 43:
+            iout[i] = lrint(ua);
+            return;
+        case 44:
+            iout[i] = llrint(ua);
+            return;
+        case 45:
+            r = scalbln(ua, static_cast<long>(iout[i]));
+            break;
+        case 46:
+            r = fp64_emu::nan("");
+            break;
+        case 47:
+            iout[i] = fpclassify(ua) + static_cast<int>(isnormal(ua));
+            return;
+        case 48:
+            r = min(ua, ub) + max(ua, uc);
+            break;
         default: {
             complex<ufp64> za(ua, ub), zb(ub, uc);
-            complex<ufp64> zr = (op == 43)   ? (za * zb)
-                                : (op == 44) ? (za / zb)
-                                : (op == 45) ? exp(za)
-                                : (op == 46) ? log(za)
-                                : (op == 47) ? sqrt(za)
+            complex<ufp64> zr = (op == 49)   ? (za * zb)
+                                : (op == 50) ? (za / zb)
+                                : (op == 51) ? exp(za)
+                                : (op == 52) ? log(za)
+                                : (op == 53) ? sqrt(za)
                                              : sin(za);
             r = zr.real() + zr.imag();
             break;
@@ -283,9 +302,73 @@ __global__ void k_pure_sass_probe_math(
             sincos(x, s, c);
             r = s + c;
             break;
-        default:
+        case 33:
             sincospi(x, s, c);
             r = s + c;
+            break;
+        case 34:
+            r = exp10(x);
+            break;
+        case 35:
+            r = rcbrt(x);
+            break;
+        case 36:
+            r = erfcx(x);
+            break;
+        case 37:
+            r = normcdfinv(x);
+            break;
+        case 38:
+            r = powi(x, i & 7);
+            break;
+        case 39:
+            r = rhypot(x, y);
+            break;
+        case 40:
+            r = norm3d(x, y, x + y);
+            break;
+        case 41:
+            r = norm4d(x, y, x + y, x - y);
+            break;
+        case 42:
+            r = rnorm3d(x, y, x + y);
+            break;
+        case 43:
+            r = rnorm4d(x, y, x + y, x - y);
+            break;
+        case 44: {
+            ufp64 v[4] = {x, y, x + y, x - y};
+            r = norm(4, v);
+            break;
+        }
+        case 45: {
+            ufp64 v[4] = {x, y, x + y, x - y};
+            r = rnorm(4, v);
+            break;
+        }
+        case 46:
+            r = cyl_bessel_i0(x);
+            break;
+        case 47:
+            r = cyl_bessel_i1(x);
+            break;
+        case 48:
+            r = j0(x);
+            break;
+        case 49:
+            r = j1(x);
+            break;
+        case 50:
+            r = y0(x);
+            break;
+        case 51:
+            r = y1(x);
+            break;
+        case 52:
+            r = jn((i & 7) - 2, x);
+            break;
+        default:
+            r = yn((i & 7) - 2, x);
             break;
     }
     out[i] = static_cast<double>(r);

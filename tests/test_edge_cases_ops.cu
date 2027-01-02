@@ -1882,3 +1882,117 @@ TEST(Ufp64EcosystemTest, AtomicsComplexAndCcclLimits) {
         );
     }
 }
+
+namespace {
+
+struct Cuda135HelperOut {
+    int fails;
+    double n3_big;
+    double n4_small;
+    double rn3_exact;
+    double rn4_exact;
+    double norm5;
+    double rnorm5;
+    long lr_tie_even;
+    long lr_tie_odd;
+    long long llr_big;
+};
+
+__host__ __device__ void eval_cuda135_helpers(Cuda135HelperOut& out) noexcept {
+    int fails = 0;
+    auto check = [&](bool ok) {
+        if (!ok) ++fails;
+    };
+
+    const ufp64 pzero(0.0);
+    const ufp64 nzero(-0.0);
+    const ufp64 subn(0x1p-1050);
+    const ufp64 one(1.0);
+    const ufp64 pinf(INFINITY);
+    const ufp64 qnan = fp64_emu::nan("");
+
+    check(isnan(qnan));
+    check(
+        !isnormal(pzero) && !isnormal(nzero) && !isnormal(subn) && !isnormal(pinf) &&
+        !isnormal(qnan) && isnormal(one)
+    );
+    check(fpclassify(pzero) == FP_ZERO && fpclassify(nzero) == FP_ZERO);
+    check(fpclassify(subn) == FP_SUBNORMAL);
+    check(fpclassify(one) == FP_NORMAL);
+    check(fpclassify(pinf) == FP_INFINITE);
+    check(fpclassify(qnan) == FP_NAN);
+
+    check(static_cast<double>(min(ufp64(2.0), ufp64(-3.0))) == -3.0);
+    check(static_cast<double>(max(ufp64(2.0), ufp64(-3.0))) == 2.0);
+    check(static_cast<double>(min(qnan, one)) == 1.0);
+    check(static_cast<double>(max(one, qnan)) == 1.0);
+    check(static_cast<double>(scalbln(ufp64(1.5), 10L)) == 1536.0);
+    check(static_cast<double>(scalbln(ufp64(1.0), -1074L)) == 0x1p-1074);
+
+    out.lr_tie_even = lrint(ufp64(2.5));
+    out.lr_tie_odd = lrint(ufp64(3.5));
+    out.llr_big = llrint(ufp64(-1099511627776.5));
+    check(out.lr_tie_even == 2L && out.lr_tie_odd == 4L);
+    check(out.llr_big == -1099511627776LL);
+
+    // Overflow/underflow-safe exact 3D/4D/N-D norms.
+    out.n3_big = static_cast<double>(norm3d(ufp64(3e200), ufp64(4e200), ufp64(12e200)));
+    out.n4_small =
+        static_cast<double>(norm4d(ufp64(1e-200), ufp64(2e-200), ufp64(2e-200), ufp64(4e-200)));
+    out.rn3_exact = static_cast<double>(rnorm3d(ufp64(3.0), ufp64(4.0), ufp64(12.0)));
+    out.rn4_exact = static_cast<double>(rnorm4d(ufp64(1.0), ufp64(2.0), ufp64(2.0), ufp64(4.0)));
+    ufp64 vec[5] = {ufp64(1.0), ufp64(2.0), ufp64(2.0), ufp64(4.0), ufp64(0.0)};
+    out.norm5 = static_cast<double>(norm(5, vec));
+    out.rnorm5 = static_cast<double>(rnorm(5, vec));
+    out.fails = fails;
+}
+
+__global__ void k_test_cuda135_helpers(Cuda135HelperOut* out) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        eval_cuda135_helpers(*out);
+    }
+}
+
+}  // namespace
+
+TEST(EdgeCasesOps, Cuda135HelpersAndNorms) {
+    Cuda135HelperOut host_out{};
+    eval_cuda135_helpers(host_out);
+    EXPECT_EQ(host_out.fails, 0);
+
+    cuda::device_ref dev = cuda::devices[0];
+    cuda::stream stream{dev};
+    auto pool = cuda::device_default_memory_pool(dev);
+    auto d_out = cuda::make_buffer<Cuda135HelperOut>(stream, pool, 1, cuda::no_init);
+    cuda::launch(
+        stream,
+        cuda::make_config(cuda::grid_dims(1), cuda::block_dims<1>()),
+        k_test_cuda135_helpers,
+        d_out.data()
+    );
+    Cuda135HelperOut gpu_out{};
+    cuda::copy_bytes(
+        stream,
+        cuda::std::span<const Cuda135HelperOut>{d_out.data(), 1},
+        cuda::std::span<Cuda135HelperOut>{&gpu_out, 1}
+    );
+    stream.sync();
+
+    EXPECT_EQ(gpu_out.fails, 0);
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.n3_big), std::bit_cast<uint64_t>(host_out.n3_big));
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.n3_big), std::bit_cast<uint64_t>(13e200));
+    EXPECT_EQ(
+        std::bit_cast<uint64_t>(gpu_out.n4_small), std::bit_cast<uint64_t>(host_out.n4_small)
+    );
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.n4_small), std::bit_cast<uint64_t>(5e-200));
+    EXPECT_EQ(
+        std::bit_cast<uint64_t>(gpu_out.rn3_exact), std::bit_cast<uint64_t>(host_out.rn3_exact)
+    );
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.rn3_exact), std::bit_cast<uint64_t>(1.0 / 13.0));
+    EXPECT_EQ(
+        std::bit_cast<uint64_t>(gpu_out.rn4_exact), std::bit_cast<uint64_t>(host_out.rn4_exact)
+    );
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.rn4_exact), std::bit_cast<uint64_t>(0.2));
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.norm5), std::bit_cast<uint64_t>(5.0));
+    EXPECT_EQ(std::bit_cast<uint64_t>(gpu_out.rnorm5), std::bit_cast<uint64_t>(0.2));
+}

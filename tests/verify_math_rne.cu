@@ -109,6 +109,34 @@ __host__ __device__ double eval_public_36(int id, double xd, double yd) noexcept
             sincospi(x, s, c);
             return static_cast<double>(c);
         }
+        case 36:
+            return static_cast<double>(exp10(x));
+        case 37:
+            return static_cast<double>(rcbrt(x));
+        case 38:
+            return static_cast<double>(erfcx(x));
+        case 39:
+            return static_cast<double>(normcdfinv(x));
+        case 40:
+            return static_cast<double>(rhypot(x, y));
+        case 41:
+            return static_cast<double>(powi(x, static_cast<int>(yd)));
+        case 42:
+            return static_cast<double>(cyl_bessel_i0(x));
+        case 43:
+            return static_cast<double>(cyl_bessel_i1(x));
+        case 44:
+            return static_cast<double>(j0(x));
+        case 45:
+            return static_cast<double>(j1(x));
+        case 46:
+            return static_cast<double>(y0(x));
+        case 47:
+            return static_cast<double>(y1(x));
+        case 48:
+            return static_cast<double>(jn(static_cast<int>(yd), x));
+        case 49:
+            return static_cast<double>(yn(static_cast<int>(yd), x));
         default:
             return 0.0;
     }
