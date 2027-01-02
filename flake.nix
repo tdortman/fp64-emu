@@ -178,7 +178,9 @@
               "check"
               "--python"
               "${pkgs.python3.withPackages (packages: [
+                packages.matplotlib
                 packages.mpmath
+                packages.numpy
                 packages.typer
               ])}"
               "--config"
@@ -193,6 +195,7 @@
             "benchmarks/results/**/bench_*.md"
             "benchmarks/results/**/*.txt"
             "benchmarks/results/**/*.log"
+            "paper/figures/**"
             "subprojects/packagefiles/**/*.patch"
             "subprojects/*.wrap"
             "flake.lock"
@@ -237,6 +240,7 @@
             cmake
             elan
             cadical
+            texliveFull
             treefmtEval.${system}.config.build.wrapper
           ];
         in
